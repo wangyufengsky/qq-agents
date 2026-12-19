@@ -1,3 +1,4 @@
+import { seriesButton, pastSeries } from "./astral-series-panel.mjs";
 import { updateGamePanel } from "./astral-game-panel.mjs";
 import {
   astralHref,
@@ -669,22 +670,26 @@ export function createAstralPlace({
       );
     }
     const shows = place.exhibitions ?? [];
-    const key = JSON.stringify(shows);
+    const key = JSON.stringify([shows, place.exhibitionSeries]);
     if (placeView.showKey !== key) {
       placeView.showKey = key;
-      placeView.exhibitionPanel.hidden = !shows.length;
+      placeView.exhibitionPanel.hidden =
+        !shows.length && !place.exhibitionSeries;
       placeView.exhibitionPanel.replaceChildren(
         element("h3", {}, "展场进度"),
-        ...shows.map((show) =>
-          appendExhibits(
+        ...shows.map((show) => {
+          const row = appendExhibits(
             element(
               show.quiet ? "small" : "p",
               {},
               [showTitle(show), show.statusLabel].filter(Boolean).join(" · "),
             ),
             show,
-          ),
-        ),
+          );
+          if (show.series) row.append(seriesButton(data, show.series.id));
+          return row;
+        }),
+        ...(place.exhibitionSeries ? [pastSeries(data, place.id)] : []),
       );
     }
     const subtitle = [
@@ -1520,6 +1525,7 @@ export function createAstralPlace({
         sky,
         growth,
         exhibitions,
+        exhibitionSeries,
         placedItems,
         games,
         litWindows,

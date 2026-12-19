@@ -6,7 +6,7 @@ import { astralGatheringWindow } from "./astral-seasonal.mjs";
 import { astralSeason, astralSeasonLength } from "./astral-town.mjs";
 import { activeAstralJourney } from "./astral-navigation.mjs";
 import { occupants } from "./astral-world.mjs";
-import { publicExhibitions } from "./exhibitions.mjs";
+import { publicExhibitions, seriesPage } from "./exhibitions.mjs";
 
 /** @typedef {import('node:sqlite').DatabaseSync} Db */
 const index = z.coerce.number().int().nonnegative();
@@ -21,9 +21,34 @@ export const todayQuery = z.strictObject({
   item: z.string().min(1).max(128).optional(),
 });
 /** @typedef {z.infer<typeof todayQuery>} Query */
-/** @typedef {{key:number,atMs:number,place:string|null,title:string,kind:string,dayOnly?:boolean,item?:string,photos?:string[],evidence:{source:string,seq:number,atMs?:number}[]}} Entry */
+/** @typedef {{key:number,atMs:number,place:string|null,title:string,kind:string,seriesId?:string,dayOnly?:boolean,item?:string,photos?:string[],evidence:{source:string,seq:number,atMs?:number}[]}} Entry */
 
+export const seriesQuery = z.strictObject({
+  id: z.string().min(1).max(128).optional(),
+  cursor: z.string().max(128).optional(),
+  edition: z.coerce.number().int().positive().optional(),
+  place: z.string().max(128).optional(),
+});
+/** @param {any} runtime @param {z.infer<typeof seriesQuery>} q */
+export function astralSeries(runtime, q) {
+  return runtime.gaia.readLayoutSnapshot(() =>
+    seriesPage(
+      {
+        db: runtime.gaia.layoutDatabase(),
+        eligible: new Set(runtime.config.gaia.avatarRoles),
+        exhibit: { runtime, bookAccess: true },
+      },
+      {
+        seriesId: q.id,
+        seriesEdition: q.edition,
+        seriesCursor: q.cursor,
+        place: q.place,
+      },
+    ),
+  );
+}
 const publicTypes = new Map([
+  ["society.series.concluded", "圆满停办"],
   ["society.game.created", "展厅寻宝上线"],
   ["society.game.solved", "展厅寻宝通关"],
   ["society.activity.created", "公开聚会开始招募"],
@@ -135,6 +160,20 @@ function community(db, q, shows) {
       seq = Number(row.seq),
       place = String(row.place),
       atMs = Number(row.at_ms);
+    if (type.startsWith("society.series.")) {
+      const series = shows.find((s) => s.series?.id === row.target)?.series;
+      if (series)
+        groups.set("series." + seq, {
+          key: seq * 2,
+          atMs,
+          place,
+          kind: "series",
+          seriesId: series.id,
+          title: "联展系列「" + series.name + "」圆满收官啦",
+          evidence: [{ source: "圆满停办", seq, atMs }],
+        });
+      continue;
+    }
     const show = shows.find(
       (x) => x.id === row.target || x.activityId === row.target,
     );

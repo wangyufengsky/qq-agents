@@ -232,6 +232,20 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     description: z.string().trim().min(1).max(500),
   }),
   existing("exhibition.close"),
+  existing("exhibition.series_update")
+    .extend({
+      editionId: key,
+      editionVersion: target.expectedVersion,
+      purpose: z.union([prose(240), z.literal("")]).optional(),
+      conventions: z.array(prose(120)).max(8).optional(),
+      note: prose(160).optional(),
+    })
+    .refine((v) => v.purpose !== undefined || v.conventions !== undefined),
+  existing("exhibition.series_conclude").extend({
+    editionId: key,
+    editionVersion: target.expectedVersion,
+    closingNote: prose(240).optional(),
+  }),
   z.strictObject({
     ...base,
     action: z.literal("care.request"),

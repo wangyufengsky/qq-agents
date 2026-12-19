@@ -1063,7 +1063,7 @@ test("Industry removes only changed readiness and its drafts while the revision 
 async function industryScene(t) {
   const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
   const { hunt } = await import("./fixtures/hall-game.mjs");
-  const { runtime } = fixture(t, {
+  const { runtime, store } = fixture(t, {
     cfg: configuration(),
     clock: () => new Date(100),
   });
@@ -1115,6 +1115,8 @@ async function industryScene(t) {
   act(first, "exhibition.create", { theme: "合展", placeId: "garden" });
   act(first, "game.create", hunt);
   return {
+    runtime,
+    store,
     requester,
     maker,
     act,
@@ -1301,3 +1303,478 @@ test("Industry pages the inbox before dropping local actions or offering blind c
     "fulfilled",
   );
 });
+
+test("Civilization paginates real MCP archives and only checks newly published prose", async (t) => {
+  const { runtime, requester, maker, act, observe } = await industryScene(t);
+  const { target } = act(first, "exhibition.create", {
+    theme: "晨光",
+    placeId: "garden",
+    fromMs: 900000,
+  });
+  const options = { seriesId: target };
+  for (let i = 0; i < 7; i++)
+    act(first, "exhibition.series_update", {
+      target,
+      expectedVersion: i + 1,
+      editionId: target,
+      editionVersion: 1,
+      purpose: "光".repeat(240),
+      conventions: Array(8).fill("花".repeat(120)),
+      note: "第" + i + "版",
+    });
+  const list = await observe(maker, { seriesList: true });
+  assert.ok(list.seriesList.some((x) => x.id === target));
+  const history = [];
+  let seriesCursor;
+  do {
+    const page = await observe(maker, { ...options, seriesCursor });
+    assert.deepEqual(page.availableActions, []);
+    history.push(...page.series.conventionHistory.map((x) => x.version));
+    seriesCursor = page.nextCursor;
+  } while (seriesCursor);
+  assert.deepEqual(history, [8, 7, 6, 5, 4, 3, 2]);
+  const update = (await observe(requester, options)).availableActions[0];
+  runtime.home.rooms.assertNoProtectedSource = () => {
+    throw Error("protected");
+  };
+  const submit = (extra) =>
+    runtime.callTool(requester, "gaia_act", {
+      ...update,
+      requestId: randomUUID(),
+      ...extra,
+    });
+  await assert.rejects(() => submit({ purpose: "新缘由" }), /protected/);
+  await submit({ purpose: "", conventions: [] });
+  assert.deepEqual((await observe(requester, options)).series.conventions, []);
+});
+
+test("Civilization rechecks a large edition on delivery and permits protected-source continuation and conclusion", async (t) => {
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const { runtime, requester, maker, act, observe } = await industryScene(t);
+  const { target } = act(first, "exhibition.create", {
+    placeId: "garden",
+    theme: "一排灯",
+  });
+  let version = 1;
+  for (let i = 0; i < 15; i++) {
+    const template = act(first, "template.create", {
+      name: "灯" + i,
+      description: "夜色",
+    });
+    const work = act(first, "template.craft", {
+      target: template.target,
+      expectedVersion: 1,
+    });
+    const placed = act(first, "item.place", {
+      target: work.target,
+      expectedVersion: work.version,
+      placement: "public",
+    });
+    version = act(first, "exhibition.contribute", {
+      target,
+      expectedVersion: version,
+      source: { kind: "item", id: work.target, version: placed.version },
+    }).version;
+  }
+  const entries = runtime.gaia
+    .observeFor(first)
+    .society.exhibitions.find((x) => x.id === target).entries;
+  version = act(first, "exhibition.arrange", {
+    target,
+    expectedVersion: version,
+    selection: entries.slice(0, 14).map((e) => ({ id: e.id, required: true })),
+  }).version;
+  version = act(first, "exhibition.open", {
+    target,
+    expectedVersion: version,
+  }).version;
+  const opts = { seriesId: target, seriesEdition: 1 };
+  const raw = await runtime.callTool(maker, "gaia_observe", opts, {
+    deferInput: true,
+  });
+  version = act(first, "exhibition.withdraw", {
+    target,
+    expectedVersion: version,
+    contributionId: entries[0].id,
+  }).version;
+  const { wire } = await finalizeMcpOutput(
+    { finalizeToolOutput: (v, o) => runtime.finalizeToolOutput(maker, v, o) },
+    raw,
+    undefined,
+    65024,
+  );
+  assert.equal(JSON.parse(wire.content[0].text).status, "withheld");
+  const slots = [];
+  let seriesCursor;
+  do {
+    const page = await observe(maker, { ...opts, seriesCursor });
+    slots.push(...page.series.editions[0].entries);
+    seriesCursor = page.nextCursor;
+  } while (seriesCursor);
+  assert.deepEqual(
+    slots.map((x) => x.slot),
+    Array.from({ length: 14 }, (_, i) => i + 1),
+  );
+  assert.deepEqual(slots[0], { slot: 1, vacant: true });
+  assert.doesNotMatch(JSON.stringify(slots), /灯14|灯0/);
+  version = act(first, "exhibition.close", {
+    target,
+    expectedVersion: version,
+  }).version;
+  runtime.home.rooms.assertNoProtectedSource = () => {
+    throw Error("protected");
+  };
+  const submit = (extra) =>
+    runtime.callTool(requester, "gaia_act", {
+      requestId: randomUUID(),
+      ...extra,
+    });
+  const next = await submit({
+    action: "exhibition.create",
+    continuedFrom: target,
+    expectedVersion: version,
+  });
+  assert.equal(next.status, "succeeded");
+  act(first, "exhibition.close", {
+    target: next.target,
+    expectedVersion: next.version,
+  });
+  const stop = {
+    action: "exhibition.series_conclude",
+    target,
+    editionId: target,
+    editionVersion: version,
+    expectedVersion: 1,
+  };
+  await assert.rejects(
+    () => submit({ ...stop, closingNote: "结语" }),
+    /protected/,
+  );
+  assert.equal((await submit(stop)).status, "succeeded");
+});
+test("Civilization keeps exhibition, inventory and game entrances in a busy hall without orders", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { act, maker, observe, itemId } = await industryScene(t);
+  act(first, "exhibition.create", {
+    placeId: "garden",
+    theme: "夜",
+    seriesName: "年展",
+    fromMs: 900000,
+  });
+  for (let i = 0; i < 3; i++)
+    act(first, "game.create", { ...hunt, title: "寻宝" + i });
+  for (let i = 2; i < 42; i++)
+    act(second, "template.create", {
+      name: "花架" + i,
+      description: "一".repeat(240),
+    });
+  for (const options of [
+    { detail: "full" },
+    { detail: "l1", focus: "society" },
+  ]) {
+    const { society: s } = await observe(maker, options);
+    assert.equal(s.games.length, 4);
+    assert.equal(s.templates.length, 42);
+    assert.ok(s.exhibitions.some((e) => e.series?.observe.seriesId));
+    assert.ok(
+      s.availableActions.some(
+        (d) => d.action === "item.place" && d.target === itemId,
+      ),
+    );
+    assert.ok(s.availableActions.some((d) => d.action === "template.craft"));
+  }
+});
+
+test("Civilization shrinks pointers before sacrificing actions across 36 scheduled exhibitions", async (t) => {
+  const { act, maker, observe, itemId, runtime, store } =
+    await industryScene(t);
+  for (let i = 0; i < 36; i++)
+    act(first, "exhibition.create", {
+      theme: "合展" + i,
+      ...(i === 0 && { seriesName: "合展0" }),
+      placeId: "garden",
+      fromMs: 900000,
+    });
+  for (let i = 2; i < 34; i++)
+    act(second, "template.create", {
+      name: "花架" + i,
+      description: "一".repeat(240),
+    });
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const stage = () =>
+    runtime.callTool(
+      maker,
+      "gaia_observe",
+      { detail: "full" },
+      { deferInput: true },
+    );
+  const deliver = (raw) =>
+    finalizeMcpOutput(
+      { finalizeToolOutput: (v, o) => runtime.finalizeToolOutput(maker, v, o) },
+      raw,
+      undefined,
+      65024,
+    );
+  const show = runtime.gaia.observeFor(second, maker).society.exhibitions[0];
+  const raw = await stage();
+  act(first, "exhibition.series_update", {
+    target: show.id,
+    editionId: show.id,
+    editionVersion: show.version,
+    expectedVersion: 1,
+    purpose: "不会交付的缘由",
+  });
+  const { wire, receipt } = await deliver(raw);
+  const data = JSON.parse(wire.content[0].text);
+  assert.equal(data.society.exhibitions.length, 36);
+  assert.equal(data.society.exhibitions[0].series, undefined);
+  const named = data.society.exhibitions.find((x) => x.theme === "合展0");
+  assert.deepEqual(named.series, { id: named.id, name: named.theme });
+  assert.equal(named.edition, 1);
+  assert.ok(runtime.commitToolOutput(maker, receipt, wire.content[0].text));
+  const delivered = historyRows(store, second).map((e) => e.eventSeq);
+  assert.ok(data.society.history.length);
+  assert.deepEqual(
+    delivered.sort(),
+    data.society.history.map((e) => e.seq).sort(),
+  );
+  const stale = await stage();
+  act(first, "exhibition.reschedule", {
+    target: show.id,
+    expectedVersion: show.version,
+    fromMs: 910000,
+  });
+  const withheld = await deliver(stale);
+  assert.equal(JSON.parse(withheld.wire.content[0].text).status, "withheld");
+  assert.equal(historyRows(store, second).length, delivered.length);
+  for (const orders of [0, 1]) {
+    if (orders)
+      act(first, "commission.create", { recipient: second, title: "帮忙" });
+    const prior = runtime.gaia.observeFor(second, maker);
+    for (const opts of [
+      { detail: "full" },
+      { detail: "l1", focus: "society" },
+    ]) {
+      const result = await observe(maker, opts);
+      const s = result.society;
+      assert.equal(s.exhibitions.length, 36);
+      assert.equal(s.templates.length, 34);
+      assert.equal(s.items.length, 2);
+      assert.equal(s.games.length, 1);
+      assert.equal(s.commissions.length, orders);
+      assert.deepEqual(s.availableActions, prior.society.availableActions);
+      assert.ok(
+        s.availableActions.some(
+          (d) => d.action === "item.place" && d.target === itemId,
+        ),
+      );
+      if (opts.detail === "full")
+        assert.deepEqual(
+          result.availableActions,
+          JSON.parse(JSON.stringify(prior.availableActions)),
+        );
+    }
+  }
+});
+
+test("Civilization preserves the original rows of an unnamed 36-edition series under wire pressure", async (t) => {
+  const { act, maker, observe, runtime, price, itemId } =
+    await industryScene(t);
+  const source = {
+    kind: "item",
+    id: price,
+    version: act(first, "item.place", {
+      target: price,
+      expectedVersion: 1,
+      placement: "public",
+    }).version,
+  };
+  let parent;
+  const ids = [];
+  for (let i = 0; i < 36; i++) {
+    const { target } = act(first, "exhibition.create", {
+      theme: i
+        ? "合展" + i
+        : "在春天最后一场雨里，沿着花园长廊寻找每一盏由小镇居民亲手制作的花灯",
+      placeId: "garden",
+      ...(parent && {
+        continuedFrom: parent.target,
+        expectedVersion: parent.version,
+      }),
+    });
+    ids.push(target);
+    act(first, "exhibition.contribute", { target, expectedVersion: 1, source });
+    const { entries } = runtime.gaia
+      .observeFor(first)
+      .society.exhibitions.find((s) => s.id === target);
+    act(first, "exhibition.arrange", {
+      target,
+      expectedVersion: 2,
+      selection: [{ id: entries[0].id, required: true }],
+    });
+    act(first, "exhibition.open", { target, expectedVersion: 3 });
+    parent = act(first, "exhibition.close", { target, expectedVersion: 4 });
+  }
+  for (let i = 2; i < 21; i++)
+    act(second, "template.create", {
+      name: "花架" + i,
+      description: "一".repeat(240),
+    });
+  for (const orders of [0, 1]) {
+    if (orders)
+      act(first, "commission.create", { recipient: second, title: "帮忙" });
+    const prior = runtime.gaia.observeFor(second, maker).society
+      .availableActions;
+    for (const opts of [
+      { detail: "full" },
+      { detail: "l1", focus: "society" },
+    ]) {
+      const { society: s } = await observe(maker, opts);
+      assert.equal(s.exhibitions.length, 36);
+      for (const [i, id] of ids.entries()) {
+        const row = s.exhibitions.find((x) => x.id === id);
+        assert.equal(row.series, undefined);
+        assert.equal(row.continuedFrom, ids[i - 1]);
+        assert.equal(row.edition, i ? i + 1 : undefined);
+      }
+      assert.equal(s.commissions.length, orders);
+      assert.equal(s.templates.length, 21);
+      assert.equal(s.games.length, 1);
+      assert.ok(s.items.some((x) => x.id === itemId));
+
+      assert.deepEqual(
+        s.availableActions.filter((d) => d.action !== "template.craft"),
+        prior.filter((d) => d.action !== "template.craft"),
+      );
+      assert.equal(
+        s.availableActions.filter((d) => d.action === "template.craft").length,
+        orders && opts.detail === "full" ? 1 : 21,
+      );
+    }
+  }
+});
+
+for (const operation of ["withdraw", "open", "both", "cancel", "recreate"])
+  test(
+    "Civilization MCP and Astral resume an arranged edition after " + operation,
+    async (t) => {
+      const { createServer } = await import("../src/server.mjs");
+      const { runtime, act, observe, maker, price } = await industryScene(t);
+      const token = randomUUID();
+      const app = createServer({ runtime, token, allowLive: true });
+      const url =
+        "http://127.0.0.1:" + (await app.listen()) + "/api/gaia/astral-series?";
+      t.after(() => app.close());
+      const place = (id) => ({
+        kind: "item",
+        id,
+        version: act(first, "item.place", {
+          target: id,
+          expectedVersion: 1,
+          placement: "public",
+        }).version,
+      });
+      const { target: seriesId } = act(first, "exhibition.create", {
+        theme: "初展",
+        placeId: "garden",
+      });
+      const entries = (target) =>
+        runtime.gaia
+          .observeFor(first)
+          .society.exhibitions.find((x) => x.id === target).entries;
+      const arrange = (target, expectedVersion) =>
+        act(first, "exhibition.arrange", {
+          target,
+          expectedVersion,
+          selection: entries(target).map(({ id }) => ({ id, required: false })),
+        });
+      act(first, "exhibition.contribute", {
+        target: seriesId,
+        expectedVersion: 1,
+        source: place(price),
+      });
+      arrange(seriesId, 2);
+      act(first, "exhibition.open", { target: seriesId, expectedVersion: 3 });
+      const { target } = act(first, "exhibition.create", {
+        continuedFrom: seriesId,
+        expectedVersion: 4,
+        fromMs: 900000,
+      });
+      for (let i = 1; i <= 8; i++) {
+        const template = act(first, "template.create", {
+          name: "灯" + i,
+          description: "夜色",
+        });
+        const item = act(first, "template.craft", {
+          target: template.target,
+          expectedVersion: 1,
+        });
+        act(first, "exhibition.contribute", {
+          target,
+          expectedVersion: i,
+          source: place(item.target),
+        });
+      }
+      const arranged = arrange(target, 9);
+      const opts = { seriesId, seriesEdition: 2 };
+      const api = async (cursor) => {
+        const response = await fetch(
+          url +
+            new URLSearchParams({
+              id: seriesId,
+              edition: "2",
+              ...(cursor && { cursor }),
+            }),
+          { headers: { "x-admin-token": token } },
+        );
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const firstPage = await observe(maker, opts);
+      assert.equal(firstPage.series.editions[0].entries.length, 6);
+      const cursor = firstPage.nextCursor;
+      assert.equal((await api()).nextCursor, cursor);
+      const pieces = entries(target);
+      for (const e of pieces) assert.ok(!cursor.includes(e.id));
+      if (operation === "open")
+        act(first, "exhibition.open", {
+          target,
+          expectedVersion: arranged.version,
+        });
+      else if (operation === "cancel" || operation === "recreate") {
+        act(first, "exhibition.close", {
+          target,
+          expectedVersion: arranged.version,
+        });
+        if (operation === "recreate")
+          act(first, "exhibition.create", {
+            continuedFrom: seriesId,
+            expectedVersion: 4,
+            fromMs: 900000,
+          });
+        const page = await observe(maker, { seriesId, seriesCursor: cursor });
+        assert.equal(page.restart, true);
+        assert.equal(page.series, undefined);
+      } else {
+        let version = arranged.version;
+        for (const i of operation === "both" ? [5, 6] : [0])
+          act(first, "exhibition.withdraw", {
+            target,
+            expectedVersion: version++,
+            contributionId: pieces[i].id,
+          });
+      }
+      for (const result of [
+        await observe(maker, { ...opts, seriesCursor: cursor }),
+        await api(cursor),
+      ]) {
+        if (["both", "cancel", "recreate"].includes(operation))
+          assert.equal(result.restart, true);
+        else
+          assert.deepEqual(
+            result.series.editions[0].entries.map((e) => e.title),
+            ["灯7", "灯8"],
+          );
+      }
+    },
+  );

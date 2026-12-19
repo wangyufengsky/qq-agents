@@ -398,6 +398,7 @@ export class GaiaLife {
                 " " +
                 JSON.stringify({
                   target: t.target,
+                  seriesId: "seriesId" in t ? t.seriesId : undefined,
                   expectedVersion: t.expectedVersion,
                   actions: t.actions,
                 }),

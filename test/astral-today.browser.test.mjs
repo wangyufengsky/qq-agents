@@ -619,3 +619,279 @@ test("Industry shows the commissioned piece and its public history without priva
   await reader.getByText(/私下约请.*已完成/).waitFor();
   assert.doesNotMatch(await reader.innerText(), /私密约定/);
 });
+
+test("Civilization keeps the place mounted and opens the archive from the venue and today", async (t) => {
+  const browser = await browserFor(t);
+  if (!browser) return;
+  const { runtime } = setup(t);
+  const who = "agent-0";
+  const act = (action, extra) => {
+    const result = runtime.gaia.societyActFor(who, {
+      requestId: action,
+      action,
+      ...extra,
+    });
+    assert.equal(result.status, "succeeded", result.reason);
+    return result;
+  };
+  const item = act("template.craft", {
+    target: act("template.create", { name: "小花架", description: "春天" })
+      .target,
+    expectedVersion: 1,
+  });
+  const placed = act("item.place", {
+    target: item.target,
+    expectedVersion: item.version,
+    placement: "public",
+  });
+  const { target } = act("exhibition.create", {
+    theme: "第一场",
+    seriesName: "四时",
+    placeId: "garden",
+  });
+  act("exhibition.contribute", {
+    target,
+    expectedVersion: 1,
+    source: { kind: "item", id: item.target, version: placed.version },
+  });
+  const entry = runtime.gaia.observeFor(who).society.exhibitions[0].entries[0];
+  act("exhibition.arrange", {
+    target,
+    expectedVersion: 2,
+    selection: [{ id: entry.id, required: true }],
+  });
+  act("exhibition.open", { target, expectedVersion: 3 });
+  act("exhibition.series_update", {
+    target,
+    expectedVersion: 1,
+    editionId: target,
+    editionVersion: 4,
+    purpose: "记住花期",
+    conventions: ["留一朵花"],
+  });
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  const page = await newTestPage(t, browser);
+  await page.addInitScript(
+    (v) => window.sessionStorage.setItem("qq-unified-token", v),
+    token,
+  );
+  await page.goto(base + "/home-space/#place/garden");
+  const panel = page.locator("aside .astral-exhibitions");
+  await panel.getByText("系列传承").click();
+  const dialog = page.locator("dialog.astral-series");
+  await dialog.getByText("记住花期", { exact: true }).waitFor();
+  await panel.evaluate((node) => (node.dataset.original = "yes"));
+  act("exhibition.close", { target, expectedVersion: 4 });
+  act("exhibition.series_conclude", {
+    target,
+    expectedVersion: 2,
+    editionId: target,
+    editionVersion: 5,
+    closingNote: "来年再相见",
+  });
+  await panel.getByText("曾在此办过的系列").waitFor();
+  assert.equal(await panel.getAttribute("data-original"), "yes");
+  assert.ok(await dialog.isVisible());
+  await dialog.getByText("关闭").click();
+  await panel.locator("summary").click();
+  await panel.getByText("四时").click();
+  await dialog.getByText(/来年再相见/).waitFor();
+  if (process.env.GAIA_SERIES_SCREENSHOTS)
+    await page.screenshot({
+      path: join(process.env.GAIA_SERIES_SCREENSHOTS, "archive.png"),
+    });
+  await dialog.getByText("关闭").click();
+  await page.goto(base + "/home-space/#today");
+  const row = page
+    .locator("#today-changes details")
+    .filter({ hasText: "联展系列「四时」圆满收官啦" });
+  await row.locator("summary").click();
+  await row.getByText("系列传承").click();
+  await dialog.getByText(/已圆满收官/).waitFor();
+  await dialog.getByText("关闭").click();
+  await page.goto(base + "/home-space/");
+  const directory = page.locator("#astral-home-directory");
+  if ((await directory.getAttribute("open")) === null)
+    await directory.locator("summary").click();
+  await directory.locator('[data-astral-directory-action="habitat"]').click();
+  const reader = page.locator("#astral-reader");
+  await reader.getByText(/四时.*已归档/).waitFor();
+  const facts = await reader.innerText();
+  assert.match(facts, /系列 · 更新约定/);
+  assert.match(facts, /展览 · 更新（/);
+  assert.doesNotMatch(facts, /(展览|委托|造物做法) · 更新约定/);
+  assert.doesNotMatch(await reader.innerText(), /记住花期|留一朵花/);
+  if (process.env.GAIA_SERIES_SCREENSHOTS)
+    await page.screenshot({
+      path: join(process.env.GAIA_SERIES_SCREENSHOTS, "habitat.png"),
+    });
+});
+
+for (const scenario of ["pieces", "removed", "four", "rebook", "history"])
+  test(
+    "Civilization removes canceled archive content on paging: " + scenario,
+    async (t) => {
+      const browser = await browserFor(t);
+      if (!browser) return;
+      const { runtime } = setup(t);
+      let request = 0;
+      const who = "agent-0";
+      const act = (action, extra) => {
+        const result = runtime.gaia.societyActFor(who, {
+          action,
+          requestId: "archive-" + ++request,
+          ...extra,
+        });
+        assert.equal(result.status, "succeeded", result.reason);
+        return result;
+      };
+      function arrange(theme, count, extra) {
+        const { target } = act("exhibition.create", {
+          theme,
+          placeId: "garden",
+          ...extra,
+        });
+        for (let i = 1; i <= count; i++) {
+          const item = act("template.craft", {
+            target: act("template.create", {
+              name: theme + i,
+              description: "夜色",
+            }).target,
+            expectedVersion: 1,
+          });
+          const placed = act("item.place", {
+            target: item.target,
+            expectedVersion: 1,
+            placement: "public",
+          });
+          act("exhibition.contribute", {
+            target,
+            expectedVersion: i,
+            source: { kind: "item", id: item.target, version: placed.version },
+          });
+        }
+        const { entries } = runtime.gaia
+          .observeFor(who)
+          .society.exhibitions.find((x) => x.id === target);
+        return act("exhibition.arrange", {
+          target,
+          expectedVersion: count + 1,
+          selection: entries.map(({ id }) => ({ id, required: false })),
+        });
+      }
+      const whole = scenario === "removed";
+      const cross = ["four", "rebook"].includes(scenario);
+      const history = scenario === "history";
+      const extra = { fromMs: 900000 };
+      let root;
+      for (let i = 0; i < (whole ? 0 : cross ? 3 : 1); i++) {
+        const previous = arrange(
+          "春灯" + i,
+          1,
+          i
+            ? {
+                continuedFrom: extra.continuedFrom,
+                expectedVersion: extra.expectedVersion,
+              }
+            : {},
+        );
+        root ??= previous.target;
+        const opened = act("exhibition.open", {
+          target: previous.target,
+          expectedVersion: previous.version,
+        });
+        extra.continuedFrom = opened.target;
+        extra.expectedVersion = opened.version;
+      }
+      const show = arrange("冬灯", cross || history ? 6 : 8, extra);
+      if (history)
+        for (let i = 1; i <= 4; i++)
+          act("exhibition.series_update", {
+            target: root,
+            editionId: show.target,
+            editionVersion: show.version,
+            expectedVersion: i,
+            purpose: "改约" + i,
+          });
+      const token = "test-admin-token-placeholder";
+      const app = createServer({ runtime, token, allowLive: true });
+      const base = "http://127.0.0.1:" + (await app.listen());
+      t.after(() => app.close());
+      const page = await newTestPage(t, browser);
+      await page.addInitScript(
+        (v) => window.sessionStorage.setItem("qq-unified-token", v),
+        token,
+      );
+      await page.goto(base + "/home-space/#place/garden");
+      await page
+        .locator("aside .astral-exhibitions")
+        .getByText("系列传承")
+        .first()
+        .click();
+      const dialog = page.locator("dialog.astral-series");
+      await dialog.getByText(/冬灯6/).waitFor();
+      const archive = async (cursor) => {
+        const query = new URLSearchParams({
+          id: root ?? show.target,
+          ...(cursor && { cursor }),
+        });
+        const result = await fetch(base + "/api/gaia/astral-series?" + query, {
+          headers: { "x-admin-token": token },
+        });
+        assert.equal(result.status, 200);
+        return result.json();
+      };
+      const initial = await archive();
+      assert.ok(initial.nextCursor);
+      const next = await archive(initial.nextCursor);
+      if (history) assert.equal(next.series.conventionHistory.length, 1);
+      else if (cross) assert.equal(next.series.editions[0].edition, 1);
+      else assert.equal(next.series.editions[0].entries.length, 2);
+      act("exhibition.close", {
+        target: show.target,
+        expectedVersion: show.version,
+      });
+      if (scenario === "rebook")
+        act("exhibition.create", {
+          ...extra,
+          theme: "重办新展",
+          fromMs: 990000,
+        });
+      const response = page.waitForResponse(
+        (r) =>
+          r.url().includes("astral-series?") && r.url().includes("cursor="),
+      );
+      await dialog.getByText(history ? "加载更早改动" : "加载更早届次").click();
+      if (whole) {
+        assert.equal((await response).status(), 404);
+        await dialog.waitFor({ state: "detached" });
+      } else {
+        const result = await (await response).json();
+        assert.equal(result.restart, true);
+        assert.equal(result.series, undefined);
+        const reload = dialog.getByText("展品有变化，重新查看");
+        await reload.waitFor();
+        assert.doesNotMatch(await dialog.innerText(), /冬灯|已办|改约/);
+        await reload.click();
+        await dialog
+          .getByText(scenario === "rebook" ? /重办新展/ : /春灯01/)
+          .waitFor();
+        await dialog
+          .getByText(
+            "已办 " + (scenario === "rebook" ? 4 : cross ? 3 : 1) + " 届",
+          )
+          .waitFor();
+        assert.doesNotMatch(await dialog.innerText(), /冬灯|已办 2 届/);
+      }
+      if (process.env.GAIA_SERIES_SCREENSHOTS)
+        await page.screenshot({
+          path: join(
+            process.env.GAIA_SERIES_SCREENSHOTS,
+            scenario + "-reread.png",
+          ),
+        });
+    },
+  );

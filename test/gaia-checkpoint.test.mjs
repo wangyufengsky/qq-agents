@@ -925,6 +925,49 @@ test("Continuum paired restore reconstructs the latest deadline and consumes it 
   const encore = societyView(recovered, "agent-b").exhibitions[0];
   assert.equal(encore.phase, "open");
   assert.equal(encore.entries[0].derivedFrom.originalAuthorName, "agent-a");
+  for (const [who, entry] of [
+    ["agent-b", view.exhibitions.find((x) => x.id === show.id)],
+    ["agent-b", encore],
+  ]) {
+    const closed = societyAct(recovered, who, {
+      action: "exhibition.close",
+      requestId: "finish-" + entry.id,
+      target: entry.id,
+      expectedVersion: entry.version,
+    });
+    assert.equal(closed.status, "succeeded", closed.reason);
+  }
+  const stop = {
+    action: "exhibition.series_conclude",
+    target: show.id,
+    expectedVersion: 1,
+    editionId: encore.id,
+    editionVersion: encore.version + 1,
+    requestId: "archive",
+    closingNote: "谢谢大家",
+  };
+  const receipt = societyAct(recovered, "agent-b", stop);
+  assert.equal(receipt.status, "succeeded", receipt.reason);
+  const archive = f.file("archive"),
+    final = f.file("final");
+  await createGaiaCheckpoint({
+    world: path.join(copy, "gaia.sqlite"),
+    memory: path.join(copy, "memory.sqlite"),
+    destination: archive,
+  });
+  await restoreGaiaCheckpoint({ source: archive, destination: final });
+  const restoredSeries = f.keep(
+    new WorldKernel(path.join(final, "gaia.sqlite"), { clock: () => 8000 }),
+  );
+  assert.deepEqual(societyAct(restoredSeries, "agent-b", stop), receipt);
+  assert.equal(
+    restoredSeries.db
+      .prepare(
+        "SELECT count(*) n FROM events WHERE type='society.series.concluded'",
+      )
+      .get().n,
+    1,
+  );
   assert.equal(
     reopened.db
       .prepare(

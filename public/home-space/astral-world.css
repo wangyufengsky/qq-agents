@@ -2368,3 +2368,47 @@ body:has(#astral-home:not([hidden])) {
   font-size: 1rem;
   margin: 0.5rem 0 0;
 }
+
+.astral-series {
+  width: min(34rem, calc(100% - 26px));
+  overflow-wrap: anywhere;
+  border-radius: 18px;
+  line-height: 1.65;
+}
+.astral-series > button:first-child {
+  float: right;
+}
+.astral-series h2 {
+  font: 600 1.65rem var(--astral-serif);
+}
+.astral-series h3 {
+  font-size: 1rem;
+  margin: 1.25rem 0 0.4rem;
+}
+.astral-series small,
+.astral-series summary {
+  color: var(--astral-muted);
+}
+.astral-series summary,
+.astral-exhibitions summary {
+  cursor: pointer;
+}
+.astral-series blockquote,
+.astral-series article {
+  margin: 0.8rem 0;
+  padding: 0.8rem 1rem;
+  background: #ffffff08;
+  border-radius: 0.6rem;
+}
+.astral-series blockquote {
+  border-left: 3px solid var(--astral-accent);
+}
+.astral-series article h4,
+.astral-series p {
+  margin: 0.25rem 0;
+}
+.astral-exhibitions button {
+  margin: 0.4rem 0 0.4rem 0.5rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

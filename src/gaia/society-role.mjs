@@ -134,7 +134,9 @@ export function societySnapshotStillVisible(current, prior) {
     const now = current.society.exhibitions.find(
       (show) => show.id === priorShow.id,
     );
-    if (!now || JSON.stringify(now) !== JSON.stringify(priorShow)) return false;
+    if (!now) return false;
+    const comparable = priorShow.series?.observe ? now : compactExhibition(now);
+    if (JSON.stringify(comparable) !== JSON.stringify(priorShow)) return false;
   }
   // stageExperiences checks each delivered fact by sequence, including those
   // pushed off the recent page by new activity during encoding.
@@ -200,6 +202,20 @@ function projectCommissions(runtime, ctx, value, limit, compact, trimCraft) {
   }
 }
 
+// Keep established series names and edition links when the optional archive
+// pointer would otherwise displace the local inventory or action menus.
+/** @param {any} show */
+function compactExhibition(show) {
+  if (!show.series?.observe) return show;
+  const { id, name } = show.series;
+  const row = { ...show };
+  if (!show.series.named) {
+    delete row.series;
+    if (!show.continuedFrom) delete row.edition;
+  } else row.series = { id, name };
+  return row;
+}
+
 // Only compare the fields actually offered. Game actions live under each game,
 // so removing a stale game removes its drafts without affecting the rest.
 /** @param {any} runtime @param {any} ctx @param {any} variant @param {{current:()=>boolean,part?:number}} [query] */
@@ -208,7 +224,11 @@ export function societyDelivery(runtime, ctx, variant, query) {
   const orders = output.society?.commissions?.length;
   const games =
     output.game || output.seen?.games?.length || output.society?.games?.length;
-  if (!orders && !games) return [variant];
+  const pointers = output.society?.exhibitions?.some(
+    (/** @type {any} */ s) => s.series?.observe,
+  );
+  const trim = pointers && output.society.templates?.length > 1;
+  if (!orders && !games && !pointers) return [variant];
   const render = (mode = "full", limit = 24, compact = false) => {
     const value = structuredClone(output);
     if (orders && mode !== "single" && mode !== "section")
@@ -220,6 +240,20 @@ export function societyDelivery(runtime, ctx, variant, query) {
         compact,
         mode === "lean" || compact,
       );
+    if (!orders && trim && ["lean", "summary"].includes(mode)) {
+      for (const section of [value, value.society]) {
+        let craft = false;
+        if (section.availableActions)
+          section.availableActions = section.availableActions.filter(
+            (/** @type {any} */ d) => {
+              if (d.action !== "template.craft") return true;
+              if (craft) return false;
+              craft = true;
+              return true;
+            },
+          );
+      }
+    }
     if (mode === "inbox")
       return {
         worldId: value.worldId,
@@ -284,8 +318,21 @@ export function societyDelivery(runtime, ctx, variant, query) {
     return value;
   };
   // Re-render once if visibility changed while the first wire was encoding.
-  const attempt = (mode = "full", limit = 24, compact = false) => {
-    const project = () => render(mode, limit, compact);
+  const stripped = pointers
+    ? output.society.exhibitions.map(compactExhibition)
+    : undefined;
+  const attempt = (
+    mode = "full",
+    limit = 24,
+    compact = false,
+    strip = false,
+  ) => {
+    const exhibits = strip ? stripped : undefined;
+    const project = () => {
+      const value = render(mode, limit, compact);
+      if (exhibits) value.society.exhibitions = exhibits;
+      return value;
+    };
     // Isolated reads convey no surroundings. A sectioned action receipt
     // still carries the player's own experience and must keep its commit.
     const isolated =
@@ -301,10 +348,11 @@ export function societyDelivery(runtime, ctx, variant, query) {
         sent = JSON.stringify(value);
         return value;
       },
-      current: () => current() && (!sent || sent === JSON.stringify(project())),
+      current: () =>
+        current(exhibits) && (!sent || sent === JSON.stringify(project())),
       commit: isolated
         ? undefined
-        : () => variant.commit(delivered && Boolean(project().game)),
+        : () => variant.commit(delivered && Boolean(project().game), exhibits),
     };
   };
   if (query) {
@@ -316,16 +364,20 @@ export function societyDelivery(runtime, ctx, variant, query) {
       attempt("section"),
     ];
   }
+  const local = (mode = "full", limit = 24, compact = false) => [
+    attempt(mode, limit, compact),
+    ...(pointers ? [attempt(mode, limit, compact, true)] : []),
+  ];
   if (orders)
     return [
       // Shrink the inbox before sacrificing any nearby game or local action.
-      attempt(),
-      attempt("full", 4),
-      attempt("full", 1),
-      ...(output.society.templates?.length > 1 ? [attempt("lean", 1)] : []),
-      attempt("full", 1, true),
+      ...local(),
+      ...local("full", 4),
+      ...local("full", 1),
+      ...(output.society.templates?.length > 1 ? local("lean", 1) : []),
+      ...local("full", 1, true),
       ...(games
-        ? [attempt("summary", 1, true), attempt("omitGames", 1, true)]
+        ? [...local("summary", 1, true), ...local("omitGames", 1, true)]
         : []),
       attempt("inbox", 24, true),
     ];
@@ -335,9 +387,9 @@ export function societyDelivery(runtime, ctx, variant, query) {
   if (stable.society) stable.society.games = [];
   if (stable.seen) delete stable.seen.games;
   return [
-    attempt(),
-    attempt(),
-    attempt(output.game ? "section" : "summary"),
+    ...local(),
+    ...(trim ? local("lean") : [attempt()]),
+    ...local(output.game ? "section" : "summary"),
     { ...variant, value: stable, expected: stable },
   ];
 }

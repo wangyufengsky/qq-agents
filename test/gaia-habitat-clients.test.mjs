@@ -101,7 +101,32 @@ test("Web and desktop read the same committed resident and room without generati
       owner: societyActor(world.db, "agent-0"),
     },
   );
+  const show = runtime.gaia.societyActFor("agent-0", {
+    action: "exhibition.create",
+    placeId: "garden",
+    theme: "晚风",
+    fromMs: 900000,
+    requestId: "evening",
+  });
+  runtime.gaia.societyActFor("agent-0", {
+    action: "exhibition.series_update",
+    target: show.target,
+    editionId: show.target,
+    expectedVersion: 1,
+    editionVersion: 1,
+    conventions: ["留白"],
+    requestId: "charter",
+  });
   const beforeGift = await web("agent-0");
+  assert.deepEqual((await desk()).value, beforeGift.value);
+  assert.equal(
+    beforeGift.value.view.society.exhibitions[0].series.conventionCount,
+    1,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(beforeGift.value),
+    /留白|series_update|series_conclude/,
+  );
   const giftAction = beforeGift.value.view.availableActions.find(
     ({ action, target, recipient }) =>
       action === "item.offer" && target === keepsake && recipient === "agent-1",
