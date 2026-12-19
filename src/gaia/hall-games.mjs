@@ -1,4 +1,5 @@
 // @ts-check
+import { activeAstralJourney } from "./astral-navigation.mjs";
 import { createHash } from "node:crypto";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
@@ -73,8 +74,34 @@ function validate(input) {
   }
   return d;
 }
+// Never convert an unchecked SQLite int64 in a batch read. Invalid metadata
+// remains addressable by ID for moderation, even if the definition is broken.
+const columns = `g.id,g.place_id,g.author_avatar_id,g.status,g.definition,
+ CASE WHEN g.revision BETWEEN 1 AND 9007199254740991 THEN g.revision END revision,
+ CASE WHEN g.game_version BETWEEN 1 AND 9007199254740991 THEN g.game_version END game_version,
+ CASE WHEN g.disabled_by_admin IN (0,1) THEN g.disabled_by_admin END disabled_by_admin`;
+/** @param {Db} db @param {string} avatar @param {string} place */
+function present(db, avatar, place) {
+  const trip = activeAstralJourney(db, avatar);
+  return (
+    (!trip || trip.destination === place) &&
+    Boolean(
+      db
+        .prepare("SELECT 1 FROM entities WHERE id=? AND place_id=?")
+        .get(avatar, place),
+    )
+  );
+}
 /** @param {Game} g */
 function definition(g) {
+  if (
+    !Number.isSafeInteger(g.revision) ||
+    !Number.isSafeInteger(g.game_version) ||
+    ![0, 1].includes(g.disabled_by_admin) ||
+    !["active", "disabled"].includes(g.status) ||
+    (g.disabled_by_admin && g.status === "active")
+  )
+    deny();
   try {
     return validate(JSON.parse(g.definition));
   } catch {
@@ -87,7 +114,7 @@ function lookup(db, id) {
     /** @type {Game|undefined} */ (
       db
         .prepare(
-          "SELECT g.* FROM hall_games g JOIN places p ON p.id=g.place_id AND p.access='public' WHERE g.id=?",
+          `SELECT ${columns} FROM hall_games g JOIN places p ON p.id=g.place_id AND p.access='public' WHERE g.id=?`,
         )
         .get(id)
     ) ?? deny()
@@ -96,16 +123,29 @@ function lookup(db, id) {
 /** @param {Db} db @param {Game} g @param {string} key @param {Definition} d */
 function progress(db, g, key, d) {
   const row = db
-    .prepare("SELECT * FROM hall_game_runs WHERE game_id=? AND player_key=?")
+    .prepare(
+      "SELECT run_id, CAST(game_version AS TEXT) AS version,status,discovered_clues,solved_puzzles,solved_at_ms IS NOT NULL AS finished FROM hall_game_runs WHERE game_id=? AND player_key=?",
+    )
     .get(g.id, key);
-  const stale = !!row && row.game_version !== g.game_version;
+  if (
+    row &&
+    (!Number.isSafeInteger(Number(row.version)) ||
+      Number(row.version) < 1 ||
+      Number(row.version) > g.game_version)
+  )
+    deny();
+  const stale = !!row && Number(row.version) !== g.game_version;
   /** @param {unknown} value @param {{id:string}[]} entries */
   function read(value, entries) {
     if (!row || stale) return [];
     try {
       const list = JSON.parse(String(value));
-      if (Array.isArray(list))
-        return entries.map((x) => x.id).filter((id) => list.includes(id));
+      if (Array.isArray(list)) {
+        const valid = entries
+          .map((x) => x.id)
+          .filter((id) => list.includes(id));
+        if (valid.length === list.length) return valid;
+      }
     } catch {
       /* A damaged run must not affect the rest of the hall. */
     }
@@ -113,13 +153,36 @@ function progress(db, g, key, d) {
   }
   const discovered = read(row?.discovered_clues, d.clues),
     solved = read(row?.solved_puzzles, d.puzzles);
+  const complete = solved.length === d.puzzles.length;
+  if (
+    row &&
+    !stale &&
+    (row.status !== (complete ? "solved" : "playing") ||
+      Boolean(row.finished) !== complete ||
+      d.clues.some(
+        (c) =>
+          discovered.includes(c.id) &&
+          c.requiresClueId &&
+          !discovered.includes(c.requiresClueId),
+      ) ||
+      d.puzzles.some(
+        (p) =>
+          solved.includes(p.id) &&
+          p.requiresClues?.some((id) => !discovered.includes(id)),
+      ))
+  )
+    deny();
   return {
     runId: row ? String(row.run_id) : null,
     stale,
     discovered,
     solved,
-    complete: solved.length === d.puzzles.length,
+    complete,
   };
+}
+/** @param {{id:string,title:string,status:string,progress:unknown,puzzleCount:number}} game */
+export function gameSummary({ id, title, status, progress, puzzleCount }) {
+  return { id, title, status, progress, puzzleCount };
 }
 /** @param {Db} db @param {Game} g @param {string} key @param {boolean} [summary] @param {boolean} [paused] */
 function project(db, g, key, summary = false, paused = false) {
@@ -212,10 +275,11 @@ export function hallGames(db, place, avatar, paused = false) {
       .get()?.n !== 2
   )
     return [];
+  if (avatar && !present(db, avatar, place)) return [];
   const rows = /** @type {Game[]} */ (
     db
       .prepare(
-        "SELECT g.* FROM hall_games g JOIN places p ON p.id=g.place_id WHERE p.access='public' AND p.id=?",
+        `SELECT ${columns} FROM hall_games g JOIN places p ON p.id=g.place_id WHERE p.access='public' AND p.id=?`,
       )
       .all(place)
   );
@@ -308,6 +372,7 @@ export function hallAction(ctx, a) {
   const g = lookup(db, target);
   if (action === "game.play") {
     local(ctx, g.place_id);
+    if (!present(db, actor.avatar, g.place_id)) deny();
     return play(ctx, g, "avatar:" + actor.avatar, a);
   }
   if (
@@ -365,7 +430,11 @@ function play(ctx, g, key, a) {
       if (!r.discovered.includes(clue.id)) r.discovered.push(clue.id);
     } else if (op === "solve" && puzzle && a.answer) {
       if (!answers(puzzle).map(normalize).includes(normalize(a.answer)))
-        return { ...receipt, feedback: "差一点点哦，再想想看～" };
+        return {
+          ...receipt,
+          wrongPuzzleId: puzzle.id,
+          feedback: "差一点点哦，再想想看～",
+        };
       if (!r.solved.includes(puzzle.id)) r.solved.push(puzzle.id);
     } else deny("GAIA_ACTION_INVALID");
   }
@@ -391,13 +460,7 @@ export function projectPlay(db, avatar, result) {
   if (!result.runId) return result;
   try {
     const g = lookup(db, result.target);
-    if (
-      avatar &&
-      !db
-        .prepare("SELECT 1 FROM entities WHERE id=? AND place_id=?")
-        .get(avatar, g.place_id)
-    )
-      return result;
+    if (avatar && !present(db, avatar, g.place_id)) return result;
     const game = project(db, g, avatar ? "avatar:" + avatar : human);
     if (
       "runId" in game &&
@@ -424,8 +487,8 @@ export function adminHallGame(runtime, input) {
   const world = runtime.gaia.publicWorld(),
     db = world.db;
   return withImmediateTransaction(db, () => {
-    const g = lookup(db, a.gameId);
-    if (a.operation === "read") return { game: project(db, g, human) };
+    if (a.operation === "read")
+      return { game: project(db, lookup(db, a.gameId), human) };
     if (!a.requestId) throw Error("GAIA_ACTION_INVALID");
     const digest = createHash("sha256").update(JSON.stringify(a)).digest("hex");
     const prior = db
@@ -443,14 +506,30 @@ export function adminHallGame(runtime, input) {
     const ctx = { ...state(world), requestId: a.requestId };
     let result;
     try {
-      const current = lookup(db, g.id);
       if (a.operation === "enable" || a.operation === "disable") {
         const off = a.operation === "disable";
-        db.prepare(
-          "UPDATE hall_games SET revision=revision+1,status=?,disabled_by_admin=? WHERE id=?",
-        ).run(off ? "disabled" : "active", Number(off), g.id);
-        result = publish(ctx, lookup(db, g.id), off ? "disabled" : "enabled");
-      } else result = play(ctx, current, human, a);
+        const row =
+          db
+            .prepare(
+              `UPDATE hall_games SET
+          revision=CASE WHEN revision BETWEEN 1 AND 9007199254740990 THEN revision+1 ELSE revision END,
+          status=?,disabled_by_admin=? WHERE id=? AND place_id IN (SELECT id FROM places WHERE access='public')
+          RETURNING place_id,CAST(revision AS TEXT) revision,CAST(game_version AS TEXT) version`,
+            )
+            .get(off ? "disabled" : "active", Number(off), a.gameId) ?? deny();
+        const revision = Number(row.revision),
+          gameVersion = Number(row.version);
+        const payload = {
+          ...(Number.isSafeInteger(revision) && { revision }),
+          ...(Number.isSafeInteger(gameVersion) && { gameVersion }),
+        };
+        const eventSeq = fact(
+          ctx,
+          off ? "society.game.disabled" : "society.game.enabled",
+          { target: a.gameId, publicPlace: String(row.place_id), payload },
+        );
+        result = { target: a.gameId, eventSeq, ...payload };
+      } else result = play(ctx, lookup(db, a.gameId), human, a);
       result = { ...result, status: "succeeded" };
     } catch (error) {
       if (!isRejection(error)) throw error;

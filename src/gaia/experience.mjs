@@ -607,7 +607,7 @@ function stageExperiences(
       value: projection,
       expected,
       current: authorized,
-      commit() {
+      commit(gameDelivered = false) {
         if (!authorized()) return false;
         const memory = runtime.memory.bind(ctx.agentId);
         if (
@@ -636,7 +636,15 @@ function stageExperiences(
           : undefined;
         memory.store.transaction(() => {
           const connectionId = runtime.agent(ctx.agentId).connectionId;
-          for (const entry of [...entries, ...history]) {
+          // A replay without a live game is still a valid receipt, but not a
+          // fresh experience. Solved facts are independent of the current run.
+          const actions =
+            expected.action === "game.play" &&
+            expected.status === "succeeded" &&
+            !gameDelivered
+              ? []
+              : entries;
+          for (const entry of [...actions, ...history]) {
             const source = societyFact(entry.payload.societyFact);
             if (source?.type === "society.item.delivered" && source.entityId) {
               const ref = propertyGiftRef({

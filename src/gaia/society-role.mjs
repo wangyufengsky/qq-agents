@@ -1,7 +1,7 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
-import { hallGames } from "./hall-games.mjs";
+import { hallGames, gameSummary } from "./hall-games.mjs";
 import { requireActor, state } from "./society-state.mjs";
 import { societyView } from "./society.mjs";
 
@@ -146,7 +146,7 @@ export function gameDelivery(runtime, ctx, variant) {
     !output.society?.games?.length
   )
     return [variant];
-  const render = () => {
+  const render = (compact = false) => {
     const world = runtime.gaia.worldFor(ctx.agentId);
     const actor = requireActor(world.db, ctx.agentId);
     const current = new Map(
@@ -169,21 +169,43 @@ export function gameDelivery(runtime, ctx, variant) {
     if (value.society?.games)
       value.society.games = value.society.games.filter(visible);
     if (value.seen?.games) value.seen.games = value.seen.games.filter(visible);
+    if (compact && value.society?.games) {
+      value.society.games = value.society.games.map(
+        (/** @type {any} */ game) => ({
+          ...gameSummary(game),
+          observe: { gameId: game.id },
+        }),
+      );
+    }
     return value;
   };
   // Re-render once if visibility changed while the first wire was encoding.
-  const attempt = () => {
+  const attempt = (compact = false) => {
+    let delivered = false;
     let sent = "";
     return {
       ...variant,
       render() {
-        const value = render();
+        const value = render(compact);
+        delivered = Boolean(value.game);
         sent = JSON.stringify(value);
         return value;
       },
       current: () =>
-        variant.current() && (!sent || sent === JSON.stringify(render())),
+        variant.current() &&
+        (!sent || sent === JSON.stringify(render(compact))),
+      commit: () => variant.commit(delivered && Boolean(render(compact).game)),
     };
   };
-  return [attempt(), attempt()];
+  // A busy hall must not take unrelated observations over the wire budget.
+  const stable = structuredClone(output);
+  delete stable.game;
+  if (stable.society) stable.society.games = [];
+  if (stable.seen) delete stable.seen.games;
+  return [
+    attempt(),
+    attempt(),
+    attempt(true),
+    { ...variant, value: stable, expected: stable },
+  ];
 }

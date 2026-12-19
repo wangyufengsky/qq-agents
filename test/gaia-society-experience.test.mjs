@@ -450,7 +450,9 @@ test("Genesis resident discovers and solves, with safe history and isolated deli
   const { worldEventPage } = await import("../src/gaia/event-page.mjs");
   const { astralToday, todayQuery } =
     await import("../src/gaia/astral-today.mjs");
-  const { runtime, store } = fixture(t, { cfg: configuration() });
+  const cfg = configuration();
+  cfg.desktopHome.enabled = true;
+  const { runtime, store } = fixture(t, { cfg });
   runtime.clock = () => new Date(100);
   runtime.initializeRuntime();
   const world = runtime.gaia.boundWorld(first),
@@ -504,6 +506,47 @@ test("Genesis resident discovers and solves, with safe history and isolated deli
   assert.match((await solve("wrong-marker")).feedback, /差一点/);
   for (let i = 0; i < 2; i++)
     assert.equal((await solve("secret-moon")).game.ending, hunt.ending);
+  const { createServer } = await import("../src/server.mjs");
+  const { desktopToken } = await import("../src/home/desktop-auth.mjs");
+  const token = randomUUID(),
+    client = randomUUID(),
+    server = createServer({ runtime, token, allowLive: true });
+  t.after(() => server.close());
+  const base = "http://127.0.0.1:" + (await server.listen());
+  const desktop = async (path, params) =>
+    (
+      await fetch(base + "/api/desktop-home/" + path, {
+        method: "POST",
+        headers: {
+          "x-desktop-home-token": desktopToken(token),
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ client, ...params }),
+      })
+    ).json();
+  const {
+    room: { roomEpoch },
+  } = await desktop("client", { action: "sync", data: false });
+  const web = await (
+    await fetch(base + "/api/home/habitat?agentId=" + second, {
+      headers: { "x-admin-token": token },
+    })
+  ).json();
+  for (const response of [
+    web,
+    await desktop("habitat", { agentId: second, roomEpoch }),
+  ]) {
+    assert.equal(response.view.society.games[0].progress.state, "solved");
+    assert.doesNotMatch(
+      JSON.stringify(response),
+      /hidden-|secret-|runId|game.play/,
+    );
+  }
+  assert.equal(
+    adminHallGame(runtime, { operation: "read", gameId: target }).game.progress
+      .state,
+    "new",
+  );
   const staged = await runtime.callTool(player, "gaia_observe", detail, {
     deferInput: true,
   });
@@ -548,4 +591,146 @@ test("Genesis resident discovers and solves, with safe history and isolated deli
     JSON.stringify(history),
     /secret-|hidden-|acceptedAnswers|wrong-marker/,
   );
+});
+
+test("Genesis delivery keeps regular observations and pages large games under the MCP limit", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const { adminHallGame } = await import("../src/gaia/hall-games.mjs");
+  const { runtime } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const player = context(runtime, second),
+    owner = context(runtime, first);
+  const create = (patch) =>
+    runtime.callTool(owner, "gaia_act", {
+      action: "game.create",
+      requestId: randomUUID(),
+      ...hunt,
+      ...patch,
+    });
+  const observe = (opts) =>
+    runtime.callTool(player, "gaia_observe", opts, { deferInput: true });
+  const deliver = async (value) => {
+    const { wire } = await finalizeMcpOutput(
+      {
+        finalizeToolOutput: (v, o) => runtime.finalizeToolOutput(player, v, o),
+      },
+      value,
+      undefined,
+      65024,
+    );
+    return JSON.parse(wire.content[0].text);
+  };
+  const choices = Array.from({ length: 20 }, (_, i) => "字".repeat(115) + i);
+  const puzzles = Array.from({ length: 5 }, (_, i) => ({
+    id: "p" + i,
+    prompt: "题".repeat(300),
+    choices,
+    correctAnswer: choices[0],
+  }));
+  for (let i = 0; i < 2; i++) await create({ puzzles });
+  for (const detail of ["l1", "full"]) {
+    const raw = await observe({ detail, focus: "society" });
+    assert.ok(Buffer.byteLength(JSON.stringify(raw)) > 80000);
+    const delivered = await deliver(raw);
+    for (const field of ["items", "exhibitions", "availableActions"])
+      assert.deepEqual(delivered.society[field], raw.society[field]);
+    assert.equal(delivered.society.games.length, 2);
+    const { id, observe: query } = delivered.society.games[1];
+    const single = await deliver(await observe(query));
+    assert.equal(single.society.games[0].availableActions[0].target, id);
+    assert.deepEqual(single.society.games[0].puzzles[0].choices, choices);
+  }
+  for (let i = 0; i < 15; i++) await create({});
+  const page = await deliver(await observe({ detail: "l0" }));
+  const next = await deliver(
+    await observe({ detail: "l0", gameAfter: page.gamePage.nextAfter }),
+  );
+  assert.equal(
+    new Set([...page.seen.games, ...next.seen.games].map((g) => g.id)).size,
+    17,
+  );
+  const staged = await observe({ detail: "full" });
+  let index = 0;
+  const { wire } = await runtime.finalizeToolOutput(player, staged, {
+    encode(value) {
+      if (index < 2)
+        adminHallGame(runtime, {
+          operation: "disable",
+          gameId: staged.society.games[index++].id,
+          requestId: randomUUID(),
+        });
+      const text = JSON.stringify(value);
+      return { text, wire: text };
+    },
+  });
+  assert.deepEqual(JSON.parse(wire).society.items, staged.society.items);
+});
+
+test("Genesis writes ordinary play experiences only for delivered live runs", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { adminHallGame } = await import("../src/gaia/hall-games.mjs");
+  const { runtime, store } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const player = context(runtime, second),
+    owner = context(runtime, first);
+  const act = (ctx, args, deferInput = false) =>
+    runtime.callTool(
+      ctx,
+      "gaia_act",
+      { requestId: randomUUID(), ...args },
+      { deferInput },
+    );
+  for (const change of ["reset", "update", "disable", "after-encode", "none"]) {
+    const { target } = await act(owner, { action: "game.create", ...hunt });
+    const play = { action: "game.play", target, gameVersion: 1 };
+    const { runId } = await act(player, { ...play, operation: "start" });
+    const requestId = randomUUID();
+    const pending = await act(
+      player,
+      { ...play, runId, requestId, operation: "inspect", clueId: "lamp" },
+      true,
+    );
+    const disable = () =>
+      adminHallGame(runtime, {
+        operation: "disable",
+        gameId: target,
+        requestId: randomUUID(),
+      });
+    if (change === "reset")
+      await act(player, { ...play, runId, operation: "reset" });
+    if (change === "update")
+      await act(owner, {
+        action: "game.update",
+        target,
+        expectedVersion: 1,
+        ending: "新版",
+      });
+    if (change === "disable") disable();
+    const { wire, receipt } = await finalize(runtime, player, pending);
+    assert.equal(
+      Boolean(JSON.parse(wire).game),
+      ["none", "after-encode"].includes(change),
+    );
+    if (change === "after-encode") disable();
+    assert.ok(runtime.commitToolOutput(player, receipt, wire));
+    const replay = await runtime.callTool(player, "gaia_action_status", {
+      requestId,
+    });
+    assert.equal(replay.status, "succeeded");
+    assert.equal(
+      store.db
+        .prepare(
+          "SELECT count(*) n FROM events WHERE kind='gaia.experience' AND json_extract(payload,'$.requestId')=?",
+        )
+        .get(requestId).n,
+      change === "none" ? 1 : 0,
+    );
+  }
 });

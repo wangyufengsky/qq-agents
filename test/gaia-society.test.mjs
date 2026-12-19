@@ -2258,3 +2258,30 @@ test("Genesis validates definitions, isolates versions, runs and author privileg
   );
   assert.deepEqual(f.view(guest).games, []);
 });
+
+test("Genesis isolates inconsistent clues, puzzle dependencies and completion metadata", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const f = fixture(t);
+  const { target } = f.act(owner, "game.create", hunt);
+  const neighbor = f.act(owner, "game.create", hunt);
+  succeeded(
+    f.act(guest, "game.play", { target, gameVersion: 1, operation: "start" }),
+  );
+  for (const [clues, solved] of [
+    [["box"], []],
+    [[], ["moon"]],
+    [["lamp", "box"], ["moon"]],
+  ]) {
+    f.world.db
+      .prepare(
+        "UPDATE hall_game_runs SET discovered_clues=?,solved_puzzles=? WHERE game_id=?",
+      )
+      .run(JSON.stringify(clues), JSON.stringify(solved), target);
+    const view = f.view(guest);
+    assert.deepEqual(
+      view.games.map((g) => g.id),
+      [neighbor.target],
+    );
+    assert.doesNotMatch(JSON.stringify(view), /hidden-|secret-ending/);
+  }
+});

@@ -464,6 +464,7 @@ test("Genesis visitor explores, solves, replays and suspends in the hall", async
       {
         id: "star",
         prompt: "哪颗星？",
+        hint: "沿着星轨找",
         choices: ["北星", "南星"],
         correctAnswer: "北星",
       },
@@ -493,6 +494,7 @@ test("Genesis visitor explores, solves, replays and suspends in the hall", async
   assert.doesNotMatch(await dialog.innerText(), /secret-|hidden-/);
   await click("查看线索 · 木匣");
   await dialog.getByText(/先去看看/).waitFor();
+  assert.doesNotMatch(await dialog.innerText(), /小提示/);
   await click("查看线索 · 小灯");
   await dialog.getByText(/hidden-lamp/).waitFor();
   assert.doesNotMatch(await dialog.innerText(), /secret-|hidden-box/);
@@ -502,6 +504,8 @@ test("Genesis visitor explores, solves, replays and suspends in the hall", async
   await input.fill("wrong-marker");
   await click("试试看");
   await dialog.getByText(/差一点/).waitFor();
+  assert.match(await dialog.innerText(), /想想夜色/);
+  assert.doesNotMatch(await dialog.innerText(), /沿着星轨找/);
   await input.fill("secret-moon");
   await page.waitForResponse((r) => r.url().includes("/api/gaia/astral-world"));
   assert.equal(await input.inputValue(), "secret-moon");
@@ -513,10 +517,23 @@ test("Genesis visitor explores, solves, replays and suspends in the hall", async
   await click("重玩一局");
   await dialog.getByRole("textbox").waitFor();
   await click("回到展厅");
+  await page.waitForFunction(
+    () => document.activeElement.textContent === "接着玩",
+  );
   await click("暂时停用");
   await click("恢复开放");
   await click("接着玩");
   await dialog.getByRole("textbox").waitFor();
+  await click("回到展厅");
+  const game = db.prepare("SELECT id,revision FROM hall_games").get();
+  runtime.gaia.societyActFor("agent-0", {
+    action: "game.update",
+    requestId: "revise",
+    target: game.id,
+    expectedVersion: game.revision,
+    ending: "新结局",
+  });
+  await page.getByRole("button", { name: /有新版/ }).waitFor();
   assert.doesNotMatch(
     JSON.stringify(db.prepare("SELECT * FROM hall_game_human_requests").all()),
     /secret-|hidden-|wrong-marker|acceptedAnswers/,

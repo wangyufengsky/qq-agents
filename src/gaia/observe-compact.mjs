@@ -291,7 +291,7 @@ export function compactAstralObservation(
     view.society
   )?.exhibitions?.length;
   const society =
-    /** @type {{games?:any[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
+    /** @type {{gamePage?:{nextAfter:string},games?:any[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
       view.society
     );
   const works = society?.items
@@ -319,6 +319,7 @@ export function compactAstralObservation(
       ...(shopSign && { sign: shopSign }),
       ...(counterTrace && { counterTrace }),
     },
+    ...(society?.gamePage && { gamePage: society.gamePage }),
     seen: {
       ...(society?.games?.length && {
         games: society.games.map(({ id, title, status, progress }) => ({

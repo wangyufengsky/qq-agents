@@ -6882,7 +6882,9 @@ test("Genesis HTTP enforces admin and origin, isolates a corrupt work and retain
   const { target } = create("first"),
     other = create("second");
   world()
-    .db.prepare("UPDATE hall_games SET definition='!' WHERE id=?")
+    .db.prepare(
+      "UPDATE hall_games SET definition='!',revision=9223372036854775807 WHERE id=?",
+    )
     .run(target);
   const games = () => astralWorld(runtime).places.flatMap((p) => p.games ?? []);
   assert.ok(games().find((g) => g.id === target).unavailable);
@@ -6965,8 +6967,36 @@ test("Genesis checks protected text and settles a ferry before the first play", 
       toAnchorId: "pier",
     },
   });
+  const origin = await f.act(b, {
+    ...command,
+    placeId: "garden",
+    requestId: "origin",
+  });
+  const start = { ...play, target: origin.target, requestId: "start-origin" };
+  const old = await f.act(c, start);
+  assert.ok(old.game);
   assert.equal((await f.move(c, f.island)).status, "running");
+  assert.equal(
+    (
+      await f.act(c, {
+        ...start,
+        requestId: "at-sea",
+        operation: "inspect",
+        clueId: "pier",
+        runId: old.runId,
+      })
+    ).reason,
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  assert.deepEqual(f.runtime.gaia.observeFor(c).society.games, []);
   f.elapseWithoutSync(8 * HOUR + 4001);
+  for (const receipt of [
+    await f.act(c, start),
+    await f.call(c, "gaia_action_status", { requestId: start.requestId }),
+  ]) {
+    assert.equal(receipt.runId, old.runId);
+    assert.equal(receipt.game, undefined);
+  }
   const started = f.runtime.gaia.societyActFor(c, {
     ...play,
     requestId: "arrival",

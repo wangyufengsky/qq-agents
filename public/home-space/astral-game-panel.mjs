@@ -42,9 +42,17 @@ function openGame(data, id, trigger) {
   footer.append(back);
   dialog.append(title, status, body, footer);
   trigger.closest("#astral-home").append(dialog);
-  dialog.onclose = () => {
+  const panel = trigger.closest(".astral-games");
+  dialog.onclose = async () => {
     dialog.remove();
-    trigger.focus();
+    await data.refresh({ afterWrite: true });
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === trigger
+    )
+      Array.from(panel.querySelectorAll("[data-game-id]"))
+        .find((node) => node.dataset.gameId === id)
+        ?.focus();
   };
   dialog.showModal();
   let busy = false;
@@ -70,7 +78,7 @@ function openGame(data, id, trigger) {
         });
         if (!result.game) result = await command("read");
       }
-      if (dialog.open) draw(result.game, result.feedback);
+      if (dialog.open) draw(result.game, result.feedback, result.wrongPuzzleId);
     } catch {
       status.textContent = "暂时没能打开，稍后再来看看吧。";
     } finally {
@@ -78,7 +86,7 @@ function openGame(data, id, trigger) {
       body.inert = false;
     }
   }
-  function draw(game, message) {
+  function draw(game, message, wrongPuzzleId) {
     title.textContent = game.title;
     status.textContent =
       game.feedback ||
@@ -144,7 +152,7 @@ function openGame(data, id, trigger) {
         row.append(input, button("试试看", submit));
       }
       body.append(row);
-      if (puzzle.hint && message)
+      if (puzzle.hint && puzzle.id === wrongPuzzleId)
         body.append(element("p", {}, "小提示 · " + puzzle.hint));
     }
   }
@@ -173,17 +181,20 @@ export function updateGamePanel(panel, games, data) {
           : ""),
     );
     panel.append(text, row);
-    if (active && !game.unavailable)
-      row.append(
-        button(
-          game.progress.state === "new"
-            ? "进入游玩"
+    if (active && !game.unavailable) {
+      const enter = button(
+        game.progress.state === "new"
+          ? "进入游玩"
+          : game.progress.state === "stale"
+            ? "有新版 · 重开一局"
             : game.progress.state === "solved"
               ? "查看结局"
               : "接着玩",
-          (e) => openGame(data, game.id, e.currentTarget),
-        ),
+        (e) => openGame(data, game.id, e.currentTarget),
       );
+      enter.dataset.gameId = game.id;
+      row.append(enter);
+    }
     if (admin)
       row.append(
         button(active ? "暂时停用" : "恢复开放", async (e) => {
@@ -194,7 +205,7 @@ export function updateGamePanel(panel, games, data) {
               gameId: game.id,
               operation: active ? "disable" : "enable",
             });
-            await data.refresh();
+            await data.refresh({ afterWrite: true });
           } catch {
             text.textContent = game.title + " · 稍后再试";
           } finally {

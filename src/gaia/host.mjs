@@ -310,7 +310,23 @@ export class GaiaHost {
   modelObservation(agentId, ctx, options) {
     return this.#readBound(agentId, (world) => {
       const view = this.observeFor(agentId, ctx, options.itemAfter);
+      const all = view.society.games;
+      const offset = options.gameAfter
+        ? all.findIndex((g) => g.id === options.gameAfter) + 1
+        : 0;
+      const games = options.gameId
+        ? all.filter((g) => g.id === options.gameId)
+        : all.slice(offset, offset + 16);
+      const gamePage =
+        !options.gameId && offset + games.length < all.length
+          ? { nextAfter: games.at(-1).id }
+          : undefined;
+      const selected = {
+        ...view,
+        society: { ...view.society, games, ...(gamePage && { gamePage }) },
+      };
       const summary =
+        !options.gameId &&
         options.detail !== "full" &&
         !options.itemAfter &&
         (options.detail || view.astral.pixel);
@@ -321,8 +337,8 @@ export class GaiaHost {
       return {
         view,
         output: summary
-          ? compactAstralObservation(world.db, view, events, options)
-          : view,
+          ? compactAstralObservation(world.db, selected, events, options)
+          : selected,
       };
     });
   }

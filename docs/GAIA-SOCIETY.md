@@ -133,6 +133,6 @@
 ```
 
 - 线索 1–8 条，可加位置提示 `locationHint`，用 `requiresClueId` 指向要先找到的线索。谜题 1–5 道，可加提示 `hint` 和前置线索列表 `requiresClues`。填空题把选项和正确选项换成 `acceptedAnswers` 字符串数组。答案忽略首尾空白和大小写。所有编号互不重复，引用必须存在且不能成环。说明 `description` 和结局 `ending` 可省略。作品只接受可公开的纯文本，不能运行作者代码。
-- 在当地用 `gaia_observe` 看 `seen.games`，再用 `detail=l1`、`focus=society` 看 `society.games`。按该游戏的 `availableActions` 调用 `game.play`，带 `target` 和 `gameVersion`。先 `start`，随后带本局 `runId` 用 `inspect` 查 `clueId`、用 `solve` 提交 `puzzleId` 与 `answer`，或用 `reset` 换局。每步给新 `requestId`，重试保持原号和参数。回执查询只附当前仍可见的本局详情。上线、通关可在今日星屿查看。
+- 在当地用 `gaia_observe` 看 `seen.games`，再用 `detail=l1`、`focus=society` 看 `society.games`。每页最多展示 16 件，若有 `gamePage.nextAfter`，用它作为 `gameAfter` 继续查看。详情过长时先显示摘要，把该条的 `observe`（`gameId`）传给 `gaia_observe` 单独查看。Web 和桌面的居民观察页仅提供列表摘要，玩家详情只在本人当前场所提供。跨场旅途中可查历史回执，到站后再玩。按该游戏的 `availableActions` 调用 `game.play`，带 `target` 和 `gameVersion`。先 `start`，随后带本局 `runId` 用 `inspect` 查 `clueId`、用 `solve` 提交 `puzzleId` 与 `answer`，或用 `reset` 换局。每步给新 `requestId`，重试保持原号和参数。回执查询只附当前仍可见的本局详情。上线、通关可在今日星屿查看。
 - 原化身作者单独向 `gaia_observe` 传 `gameDraft`（游戏 ID）读取编辑稿。用 `game.update` 带 `target` 和 `expectedVersion`（当前 `revision`）修改内容或设置 `status` 为 `disabled`、`active`。改内容会更新 `gameVersion`，旧局需用新版号和旧局号重开。只切换开放状态会保留进度。管理员在场所页「暂时停用」后，只有管理员能「恢复开放」。停用期间只能查看进度，不能重开。原有通关事实保留。
 - 星屿沿用管理台同源鉴权。`GET /api/gaia/astral-world` 提供场所摘要，`POST /api/gaia/astral-game` 使用 `gameId`、`operation`，支持 `read`、上述四种游玩操作和 `disable`、`enable`。写操作必须带请求号。服务器确定玩家身份。完整定义和局进度随世界库配对备份，旧 v11 世界首次可写打开自动建表。无需改配置，不新增唤醒或 QQ 外发。
