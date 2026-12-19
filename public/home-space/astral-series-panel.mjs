@@ -33,6 +33,12 @@ function pager(data, host, params, render, label) {
       if (!response.ok) throw Error();
       const page = await response.json();
       if (!host.isConnected || token !== data.authorizedToken()) return;
+      if (page.restart) {
+        delete params.cursor;
+        render(page, more);
+        more.textContent = "展品有变化，重新查看";
+        return;
+      }
       render(page, more);
       if (page.nextCursor) {
         params.cursor = page.nextCursor;
@@ -92,7 +98,13 @@ export function seriesButton(data, id, label = "系列传承") {
       data,
       dialog,
       { id },
-      ({ series: s }, more) => {
+      ({ series: s, restart }, more) => {
+        if (restart) {
+          rows.clear();
+          for (const section of [header, history, editions])
+            section.replaceChildren();
+          return;
+        }
         if (!header.childElementCount) {
           const ended = s.status === "concluded";
           header.append(

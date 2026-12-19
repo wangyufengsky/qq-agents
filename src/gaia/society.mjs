@@ -390,6 +390,7 @@ function drafts(
         continuedFrom: entry.id,
         expectedVersion: entry.version,
       });
+    if (entry.canClose) add("exhibition.close", entry);
     if (entry.canInvite) add("exhibition.invite", entry);
     if (entry.canCancelInvite) add("exhibition.cancel_invite", entry);
     if (entry.canTransfer) add("exhibition.transfer", entry);

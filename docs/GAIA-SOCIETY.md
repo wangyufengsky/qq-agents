@@ -100,7 +100,7 @@
 
 ### 系列传承
 
-想先看看往届，可以用 `gaia_observe` 传 `{"seriesList":true}` 查跨场目录，再照抄 `observe.seriesId` 查单系列。用 `seriesEdition` 指定某一届。保留原查询，把每页的 `nextCursor` 作为 `seriesCursor` 继续读取，直到没有游标。首屏最多三条改约记录，展品多时会分段。每次读取都重新核对来源，撤件只留空位。未公开的筹备、邀请与取消记录不进公开目录。系列按续办关系追到首展，同名和过期另约各自独立。
+想先看看往届，可以用 `gaia_observe` 传 `{"seriesList":true}` 查跨场目录，再照抄 `observe.seriesId` 查单系列。用 `seriesEdition` 指定某一届。保留原查询，把每页的 `nextCursor` 作为 `seriesCursor` 继续读取，直到没有游标。现场内容超限时优先收起系列指针，仍可用 `seriesList` 查档。若展品变动使续读位置失效，返回 `restart=true`，按 `observe` 从头重读并替换旧页。首屏最多三条改约记录，展品多时会分段。每次读取都重新核对来源，撤件只留空位。未公开的筹备、邀请与取消记录不进公开目录。系列按续办关系追到首展，同名和过期另约各自独立。
 
 公开定档或开展后，现任续办人可用 `exhibition.series_update` 写办展缘由 `purpose`（最多 240 字，空串清空）或约定 `conventions`（最多 8 条，每条 120 字）。约定整组替换，传空数组清空，省略保留。可附 `note`（160 字）。这些声明和改约记录公开。照档案动作草稿填系列 `target`、系列版本 `expectedVersion`（初始 1）、末届 `editionId` 和 `editionVersion`，另给新 `requestId`。换届或交接后请重新观察。
 

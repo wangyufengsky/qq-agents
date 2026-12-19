@@ -428,3 +428,29 @@ test("Civilization hands a traveling three-edition exhibition to a newcomer and 
     1,
   );
 });
+
+test("Civilization gives the remaining partner a private close draft before scheduling", (t) => {
+  const { act, step, retire, world, draft, opened, page } = scene(t);
+  step(a, "close", opened);
+  const invite = act(a, "exhibition.create", {
+    ...draft(a, "create"),
+    recipient: b,
+    theme: "只给伙伴",
+  });
+  const paired = step(b, "respond", invite, { decision: "accept" });
+  retire(a);
+  const close = {
+    action: "exhibition.close",
+    target: paired.target,
+    expectedVersion: paired.version,
+  };
+  assert.ok(!JSON.stringify(page()).includes(paired.target));
+  assert.ok(!JSON.stringify(societyView(world, c)).includes(paired.target));
+  assert.deepEqual(
+    societyView(world, b).availableActions.find(
+      (x) => x.action === close.action,
+    ),
+    close,
+  );
+  assert.equal(act(b, close.action, close).phase, "canceled");
+});

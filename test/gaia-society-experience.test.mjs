@@ -1063,7 +1063,7 @@ test("Industry removes only changed readiness and its drafts while the revision 
 async function industryScene(t) {
   const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
   const { hunt } = await import("./fixtures/hall-game.mjs");
-  const { runtime } = fixture(t, {
+  const { runtime, store } = fixture(t, {
     cfg: configuration(),
     clock: () => new Date(100),
   });
@@ -1116,6 +1116,7 @@ async function industryScene(t) {
   act(first, "game.create", hunt);
   return {
     runtime,
+    store,
     requester,
     maker,
     act,
@@ -1483,3 +1484,201 @@ test("Civilization keeps exhibition, inventory and game entrances in a busy hall
     assert.ok(s.availableActions.some((d) => d.action === "template.craft"));
   }
 });
+
+test("Civilization shrinks pointers before sacrificing actions across 36 scheduled exhibitions", async (t) => {
+  const { act, maker, observe, itemId, runtime, store } =
+    await industryScene(t);
+  for (let i = 0; i < 36; i++)
+    act(first, "exhibition.create", {
+      theme: "合展" + i,
+      placeId: "garden",
+      fromMs: 900000,
+    });
+  for (let i = 2; i < 34; i++)
+    act(second, "template.create", {
+      name: "花架" + i,
+      description: "一".repeat(240),
+    });
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const stage = () =>
+    runtime.callTool(
+      maker,
+      "gaia_observe",
+      { detail: "full" },
+      { deferInput: true },
+    );
+  const deliver = (raw) =>
+    finalizeMcpOutput(
+      { finalizeToolOutput: (v, o) => runtime.finalizeToolOutput(maker, v, o) },
+      raw,
+      undefined,
+      65024,
+    );
+  const show = runtime.gaia.observeFor(second, maker).society.exhibitions[0];
+  const raw = await stage();
+  act(first, "exhibition.series_update", {
+    target: show.id,
+    editionId: show.id,
+    editionVersion: show.version,
+    expectedVersion: 1,
+    purpose: "不会交付的缘由",
+  });
+  const { wire, receipt } = await deliver(raw);
+  const data = JSON.parse(wire.content[0].text);
+  assert.equal(data.society.exhibitions.length, 36);
+  assert.equal(data.society.exhibitions[0].series, undefined);
+  assert.ok(runtime.commitToolOutput(maker, receipt, wire.content[0].text));
+  const delivered = historyRows(store, second).map((e) => e.eventSeq);
+  assert.ok(data.society.history.length);
+  assert.deepEqual(
+    delivered.sort(),
+    data.society.history.map((e) => e.seq).sort(),
+  );
+  const stale = await stage();
+  act(first, "exhibition.reschedule", {
+    target: show.id,
+    expectedVersion: show.version,
+    fromMs: 910000,
+  });
+  const withheld = await deliver(stale);
+  assert.equal(JSON.parse(withheld.wire.content[0].text).status, "withheld");
+  assert.equal(historyRows(store, second).length, delivered.length);
+  for (const orders of [0, 1]) {
+    if (orders)
+      act(first, "commission.create", { recipient: second, title: "帮忙" });
+    const prior = runtime.gaia.observeFor(second, maker);
+    for (const opts of [
+      { detail: "full" },
+      { detail: "l1", focus: "society" },
+    ]) {
+      const result = await observe(maker, opts);
+      const s = result.society;
+      assert.equal(s.exhibitions.length, 36);
+      assert.equal(s.templates.length, 34);
+      assert.equal(s.items.length, 2);
+      assert.equal(s.games.length, 1);
+      assert.equal(s.commissions.length, orders);
+      assert.deepEqual(s.availableActions, prior.society.availableActions);
+      assert.ok(
+        s.availableActions.some(
+          (d) => d.action === "item.place" && d.target === itemId,
+        ),
+      );
+      if (opts.detail === "full")
+        assert.deepEqual(
+          result.availableActions,
+          JSON.parse(JSON.stringify(prior.availableActions)),
+        );
+    }
+  }
+});
+
+for (const operation of ["withdraw", "open", "both"])
+  test(
+    "Civilization MCP and Astral resume an arranged edition after " + operation,
+    async (t) => {
+      const { createServer } = await import("../src/server.mjs");
+      const { runtime, act, observe, maker, price } = await industryScene(t);
+      const token = randomUUID();
+      const app = createServer({ runtime, token, allowLive: true });
+      const url =
+        "http://127.0.0.1:" + (await app.listen()) + "/api/gaia/astral-series?";
+      t.after(() => app.close());
+      const place = (id) => ({
+        kind: "item",
+        id,
+        version: act(first, "item.place", {
+          target: id,
+          expectedVersion: 1,
+          placement: "public",
+        }).version,
+      });
+      const { target: seriesId } = act(first, "exhibition.create", {
+        theme: "初展",
+        placeId: "garden",
+      });
+      const entries = (target) =>
+        runtime.gaia
+          .observeFor(first)
+          .society.exhibitions.find((x) => x.id === target).entries;
+      const arrange = (target, expectedVersion) =>
+        act(first, "exhibition.arrange", {
+          target,
+          expectedVersion,
+          selection: entries(target).map(({ id }) => ({ id, required: false })),
+        });
+      act(first, "exhibition.contribute", {
+        target: seriesId,
+        expectedVersion: 1,
+        source: place(price),
+      });
+      arrange(seriesId, 2);
+      act(first, "exhibition.open", { target: seriesId, expectedVersion: 3 });
+      const { target } = act(first, "exhibition.create", {
+        continuedFrom: seriesId,
+        expectedVersion: 4,
+        fromMs: 900000,
+      });
+      for (let i = 1; i <= 8; i++) {
+        const template = act(first, "template.create", {
+          name: "灯" + i,
+          description: "夜色",
+        });
+        const item = act(first, "template.craft", {
+          target: template.target,
+          expectedVersion: 1,
+        });
+        act(first, "exhibition.contribute", {
+          target,
+          expectedVersion: i,
+          source: place(item.target),
+        });
+      }
+      const arranged = arrange(target, 9);
+      const opts = { seriesId, seriesEdition: 2 };
+      const api = async (cursor) => {
+        const response = await fetch(
+          url +
+            new URLSearchParams({
+              id: seriesId,
+              edition: "2",
+              ...(cursor && { cursor }),
+            }),
+          { headers: { "x-admin-token": token } },
+        );
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      const firstPage = await observe(maker, opts);
+      assert.equal(firstPage.series.editions[0].entries.length, 6);
+      const cursor = firstPage.nextCursor;
+      assert.equal((await api()).nextCursor, cursor);
+      const pieces = entries(target);
+      for (const e of pieces) assert.ok(!cursor.includes(e.id));
+      if (operation === "open")
+        act(first, "exhibition.open", {
+          target,
+          expectedVersion: arranged.version,
+        });
+      else {
+        let version = arranged.version;
+        for (const i of operation === "both" ? [5, 6] : [0])
+          act(first, "exhibition.withdraw", {
+            target,
+            expectedVersion: version++,
+            contributionId: pieces[i].id,
+          });
+      }
+      for (const result of [
+        await observe(maker, { ...opts, seriesCursor: cursor }),
+        await api(cursor),
+      ]) {
+        if (operation === "both") assert.equal(result.restart, true);
+        else
+          assert.deepEqual(
+            result.series.editions[0].entries.map((e) => e.title),
+            ["灯7", "灯8"],
+          );
+      }
+    },
+  );

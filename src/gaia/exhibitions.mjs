@@ -1,4 +1,5 @@
 // @ts-check
+import { createHash } from "node:crypto";
 import { createSocietyItem } from "./society-items.mjs";
 import { createActivity, openingView } from "./society-activities.mjs";
 import { itemRestrictions, propertyUnavailable } from "./property-state.mjs";
@@ -853,6 +854,10 @@ export function exhibitions(ctx) {
               ...(show.openBlockedReason && {
                 openBlockedReason: show.openBlockedReason,
               }),
+              ...(show.partner === me &&
+                ["preparing", "arranged", "open"].includes(show.phase) &&
+                curator(ctx, me) &&
+                !curator(ctx, show.owner) && { canClose: true }),
               canReschedule:
                 (member || invited) &&
                 !show.openedSeq &&
@@ -1516,7 +1521,9 @@ export function seriesPage(
   if (
     seriesId &&
     seriesCursor &&
-    !/^(?:e\.[1-9]\d*\.\d+|h\.[1-9]\d*)$/.test(seriesCursor)
+    !/^(?:p\.[1-9]\d*\.[a-f0-9]{32}\.[a-f0-9]{32}|e\.[1-9]\d*\.\d+|h\.[1-9]\d*)$/.test(
+      seriesCursor,
+    )
   )
     return;
   if (!seriesId && seriesEdition) return;
@@ -1539,14 +1546,14 @@ export function seriesPage(
   const g = index.get(seriesId);
   if (g?.pointer?.id !== seriesId) return;
   const { pointer, revision, history, published, tip } = g;
-  const [mode, n, k] = seriesCursor.split(".");
+  const [mode, n, k, next] = seriesCursor.split(".");
   const before = Number(n) || Infinity;
   const prior = history.filter((/** @type {any} */ h) => h.status === "active");
   const amendments = prior.filter(
     (/** @type {any} */ h) => h.version < (mode === "h" ? before : Infinity),
   );
   const conventionHistory =
-    seriesEdition || mode === "e"
+    seriesEdition || mode === "e" || mode === "p"
       ? []
       : amendments.slice(0, 3).map((/** @type {any} */ h) => ({
           version: h.version,
@@ -1619,6 +1626,14 @@ export function seriesPage(
         break;
       }
       const slots = new Map();
+      // A selected contribution can move when an earlier piece is withdrawn
+      // or the exhibition opens. Anchor the boundary to both neighbors.
+      const marks = new Map();
+      const mark = (/** @type {string} */ id) =>
+        createHash("sha256")
+          .update(s.id + "." + id)
+          .digest("hex")
+          .slice(0, 32);
       for (const slot of s.vacantSlots ?? [])
         slots.set(slot, { slot, vacant: true });
       for (const [i, e] of s.entries.entries()) {
@@ -1635,6 +1650,7 @@ export function seriesPage(
           if (e.slot) slots.set(slot, { slot, vacant: true });
           continue;
         }
+        marks.set(slot, mark(e.id));
         slots.set(slot, {
           slot: e.slot,
           title: live.title ?? (e.source.kind === "item" ? "物品" : "作品"),
@@ -1645,9 +1661,19 @@ export function seriesPage(
               : undefined,
         });
       }
-      const remaining = [...slots]
-        .filter(([slot]) => edition !== before || slot > Number(k ?? 0))
-        .sort(([a], [b]) => a - b);
+      let remaining = [...slots].sort(([a], [b]) => a - b);
+      if (edition === before) {
+        if (mode === "p") {
+          const left = remaining.findIndex(([slot]) => marks.get(slot) === k);
+          const start =
+            left >= 0
+              ? left + 1
+              : remaining.findIndex(([slot]) => marks.get(slot) === next);
+          if (start < 0)
+            return { restart: true, observe: { seriesId, seriesEdition } };
+          remaining = remaining.slice(start);
+        } else remaining = remaining.filter(([slot]) => slot > Number(k ?? 0));
+      }
       const entries = remaining.slice(0, 6).map(([, v]) => v);
       editions.push({
         edition,
@@ -1674,7 +1700,14 @@ export function seriesPage(
         observe: { seriesId, seriesEdition: edition },
       });
       if (remaining.length > 6) {
-        nextCursor = "e." + edition + "." + remaining[5][0];
+        nextCursor = !s.openedSeq
+          ? "p." +
+            edition +
+            "." +
+            marks.get(remaining[5][0]) +
+            "." +
+            marks.get(remaining[6][0])
+          : "e." + edition + "." + remaining[5][0];
         break;
       }
     }

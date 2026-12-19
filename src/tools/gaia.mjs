@@ -372,7 +372,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       ctx,
       name,
       view,
-      () => {
+      (exhibitions = view.society.exhibitions) => {
         try {
           runtime.assertActive(ctx);
           // Commission rows and their drafts are rechecked independently by societyDelivery.
@@ -380,7 +380,7 @@ export function gaiaTool(runtime, ctx, name, args) {
             available() &&
             runtime.gaia.sameLocalVisibility(ctx, {
               ...view,
-              society: { ...view.society, commissions: [] },
+              society: { ...view.society, exhibitions, commissions: [] },
             })
           );
         } catch {

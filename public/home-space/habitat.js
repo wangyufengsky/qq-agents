@@ -30,7 +30,7 @@ const communityNames = {
   ended: "结束",
   series: "系列",
   concluded: "圆满停办",
-  revised: "更新约定",
+  revised: "更新",
   rose: "玫瑰",
   proposal: "提案",
   space: "场所",
@@ -447,9 +447,11 @@ function showCommunity(view, element, content) {
         " " +
         communityName(subject) +
         " · " +
-        (subject === "materials" && verb === "claimed"
-          ? "领取"
-          : communityName(verb)) +
+        (subject === "series" && verb === "revised"
+          ? "更新约定"
+          : subject === "materials" && verb === "claimed"
+            ? "领取"
+            : communityName(verb)) +
         "（" +
         relation +
         "）"

@@ -719,6 +719,10 @@ test("Civilization keeps the place mounted and opens the archive from the venue 
   await directory.locator('[data-astral-directory-action="habitat"]').click();
   const reader = page.locator("#astral-reader");
   await reader.getByText(/四时.*已归档/).waitFor();
+  const facts = await reader.innerText();
+  assert.match(facts, /系列 · 更新约定/);
+  assert.match(facts, /展览 · 更新（/);
+  assert.doesNotMatch(facts, /(展览|委托|造物做法) · 更新约定/);
   assert.doesNotMatch(await reader.innerText(), /记住花期|留一朵花/);
   if (process.env.GAIA_SERIES_SCREENSHOTS)
     await page.screenshot({

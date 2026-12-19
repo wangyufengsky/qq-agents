@@ -337,7 +337,7 @@ export function offerSocietyHistory(
   );
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current @param {any} [output] @param {{current:()=>boolean,part?:number}} [gameQuery] */
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {(exhibitions?:any[])=>boolean} current @param {any} [output] @param {{current:()=>boolean,part?:number}} [gameQuery] */
 export function offerWorldExperience(
   runtime,
   ctx,
@@ -556,7 +556,7 @@ function experienceDedupe(memory, worldId, entry, avatarId) {
   return experienceKey([...key, avatarId]);
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {(exhibitions?:any[])=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
  * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:ReturnType<typeof import("./observe-compact.mjs").localAstralView>}} [scope]
  * @param {{current:()=>boolean,part?:number}} [gameQuery]
@@ -593,11 +593,13 @@ function stageExperiences(
     sources.set(fact.seq, fact);
   }
   const sourceFacts = [...sources.values()];
-  const authorized = () => {
+  const authorized = (
+    /** @type {any[]|undefined} */ exhibitions = undefined,
+  ) => {
     try {
       runtime.assertActive(ctx);
       return (
-        current() &&
+        current(exhibitions) &&
         sourceFacts.every((fact) =>
           currentSocietyFact(runtime, ctx.agentId, worldId, fact, ctx),
         )
@@ -611,8 +613,11 @@ function stageExperiences(
       value: projection,
       expected,
       current: authorized,
-      commit(gameDelivered = false) {
-        if (!authorized()) return false;
+      commit(
+        gameDelivered = false,
+        /** @type {any[]|undefined} */ exhibitions = undefined,
+      ) {
+        if (!authorized(exhibitions)) return false;
         const memory = runtime.memory.bind(ctx.agentId);
         if (
           tool === "gaia_observe" &&
