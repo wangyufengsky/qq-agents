@@ -1115,6 +1115,7 @@ async function industryScene(t) {
   act(first, "exhibition.create", { theme: "合展", placeId: "garden" });
   act(first, "game.create", hunt);
   return {
+    runtime,
     requester,
     maker,
     act,
@@ -1300,4 +1301,185 @@ test("Industry pages the inbox before dropping local actions or offering blind c
     act(first, confirm.action, confirm).commissionStatus,
     "fulfilled",
   );
+});
+
+test("Civilization paginates real MCP archives and only checks newly published prose", async (t) => {
+  const { runtime, requester, maker, act, observe } = await industryScene(t);
+  const { target } = act(first, "exhibition.create", {
+    theme: "晨光",
+    placeId: "garden",
+    fromMs: 900000,
+  });
+  const options = { seriesId: target };
+  for (let i = 0; i < 7; i++)
+    act(first, "exhibition.series_update", {
+      target,
+      expectedVersion: i + 1,
+      editionId: target,
+      editionVersion: 1,
+      purpose: "光".repeat(240),
+      conventions: Array(8).fill("花".repeat(120)),
+      note: "第" + i + "版",
+    });
+  const list = await observe(maker, { seriesList: true });
+  assert.ok(list.seriesList.some((x) => x.id === target));
+  const history = [];
+  let seriesCursor;
+  do {
+    const page = await observe(maker, { ...options, seriesCursor });
+    assert.deepEqual(page.availableActions, []);
+    history.push(...page.series.conventionHistory.map((x) => x.version));
+    seriesCursor = page.nextCursor;
+  } while (seriesCursor);
+  assert.deepEqual(history, [8, 7, 6, 5, 4, 3, 2]);
+  const update = (await observe(requester, options)).availableActions[0];
+  runtime.home.rooms.assertNoProtectedSource = () => {
+    throw Error("protected");
+  };
+  const submit = (extra) =>
+    runtime.callTool(requester, "gaia_act", {
+      ...update,
+      requestId: randomUUID(),
+      ...extra,
+    });
+  await assert.rejects(() => submit({ purpose: "新缘由" }), /protected/);
+  await submit({ purpose: "", conventions: [] });
+  assert.deepEqual((await observe(requester, options)).series.conventions, []);
+});
+
+test("Civilization rechecks a large edition on delivery and permits protected-source continuation and conclusion", async (t) => {
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const { runtime, requester, maker, act, observe } = await industryScene(t);
+  const { target } = act(first, "exhibition.create", {
+    placeId: "garden",
+    theme: "一排灯",
+  });
+  let version = 1;
+  for (let i = 0; i < 15; i++) {
+    const template = act(first, "template.create", {
+      name: "灯" + i,
+      description: "夜色",
+    });
+    const work = act(first, "template.craft", {
+      target: template.target,
+      expectedVersion: 1,
+    });
+    const placed = act(first, "item.place", {
+      target: work.target,
+      expectedVersion: work.version,
+      placement: "public",
+    });
+    version = act(first, "exhibition.contribute", {
+      target,
+      expectedVersion: version,
+      source: { kind: "item", id: work.target, version: placed.version },
+    }).version;
+  }
+  const entries = runtime.gaia
+    .observeFor(first)
+    .society.exhibitions.find((x) => x.id === target).entries;
+  version = act(first, "exhibition.arrange", {
+    target,
+    expectedVersion: version,
+    selection: entries.slice(0, 14).map((e) => ({ id: e.id, required: true })),
+  }).version;
+  version = act(first, "exhibition.open", {
+    target,
+    expectedVersion: version,
+  }).version;
+  const opts = { seriesId: target, seriesEdition: 1 };
+  const raw = await runtime.callTool(maker, "gaia_observe", opts, {
+    deferInput: true,
+  });
+  version = act(first, "exhibition.withdraw", {
+    target,
+    expectedVersion: version,
+    contributionId: entries[0].id,
+  }).version;
+  const { wire } = await finalizeMcpOutput(
+    { finalizeToolOutput: (v, o) => runtime.finalizeToolOutput(maker, v, o) },
+    raw,
+    undefined,
+    65024,
+  );
+  assert.equal(JSON.parse(wire.content[0].text).status, "withheld");
+  const slots = [];
+  let seriesCursor;
+  do {
+    const page = await observe(maker, { ...opts, seriesCursor });
+    slots.push(...page.series.editions[0].entries);
+    seriesCursor = page.nextCursor;
+  } while (seriesCursor);
+  assert.deepEqual(
+    slots.map((x) => x.slot),
+    Array.from({ length: 14 }, (_, i) => i + 1),
+  );
+  assert.deepEqual(slots[0], { slot: 1, vacant: true });
+  assert.doesNotMatch(JSON.stringify(slots), /灯14|灯0/);
+  version = act(first, "exhibition.close", {
+    target,
+    expectedVersion: version,
+  }).version;
+  runtime.home.rooms.assertNoProtectedSource = () => {
+    throw Error("protected");
+  };
+  const submit = (extra) =>
+    runtime.callTool(requester, "gaia_act", {
+      requestId: randomUUID(),
+      ...extra,
+    });
+  const next = await submit({
+    action: "exhibition.create",
+    continuedFrom: target,
+    expectedVersion: version,
+  });
+  assert.equal(next.status, "succeeded");
+  act(first, "exhibition.close", {
+    target: next.target,
+    expectedVersion: next.version,
+  });
+  const stop = {
+    action: "exhibition.series_conclude",
+    target,
+    editionId: target,
+    editionVersion: version,
+    expectedVersion: 1,
+  };
+  await assert.rejects(
+    () => submit({ ...stop, closingNote: "结语" }),
+    /protected/,
+  );
+  assert.equal((await submit(stop)).status, "succeeded");
+});
+test("Civilization keeps exhibition, inventory and game entrances in a busy hall without orders", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { act, maker, observe, itemId } = await industryScene(t);
+  act(first, "exhibition.create", {
+    placeId: "garden",
+    theme: "夜",
+    seriesName: "年展",
+    fromMs: 900000,
+  });
+  for (let i = 0; i < 3; i++)
+    act(first, "game.create", { ...hunt, title: "寻宝" + i });
+  for (let i = 2; i < 42; i++)
+    act(second, "template.create", {
+      name: "花架" + i,
+      description: "一".repeat(240),
+    });
+  for (const options of [
+    { detail: "full" },
+    { detail: "l1", focus: "society" },
+  ]) {
+    const { society: s } = await observe(maker, options);
+    assert.equal(s.games.length, 4);
+    assert.equal(s.templates.length, 42);
+    assert.ok(s.exhibitions.some((e) => e.series?.observe.seriesId));
+    assert.ok(
+      s.availableActions.some(
+        (d) => d.action === "item.place" && d.target === itemId,
+      ),
+    );
+    assert.ok(s.availableActions.some((d) => d.action === "template.craft"));
+  }
 });

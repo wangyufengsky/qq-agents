@@ -32,7 +32,12 @@ import {
 } from "./gaia/astral-workshop-npcs.mjs";
 import { adminHallGame } from "./gaia/hall-games.mjs";
 import { adminAstralPost } from "./gaia/astral-post.mjs";
-import { astralToday, todayQuery } from "./gaia/astral-today.mjs";
+import {
+  astralToday,
+  todayQuery,
+  astralSeries,
+  seriesQuery,
+} from "./gaia/astral-today.mjs";
 import { astralChronicle } from "./gaia/astral-town.mjs";
 import {
   astralAdminAction,
@@ -2174,6 +2179,15 @@ export function createServer({
       if (url.pathname === "/api/gaia/astral-post") {
         if (req.method !== "POST") return deny("METHOD", 405);
         return send(adminAstralPost(runtime, await readBody(4096)));
+      }
+      if (url.pathname === "/api/gaia/astral-series") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        const query = seriesQuery.safeParse(
+          Object.fromEntries(url.searchParams),
+        );
+        if (!query.success) return deny("INVALID_REQUEST", 400);
+        const archive = astralSeries(runtime, query.data);
+        return archive ? send(archive) : deny("GAIA_TARGET_UNAVAILABLE", 404);
       }
       if (url.pathname === "/api/gaia/astral-today") {
         if (req.method !== "GET") return deny("METHOD", 405);

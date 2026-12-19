@@ -28,7 +28,9 @@ const communityNames = {
   exhibition: "展览",
   opened: "开放",
   ended: "结束",
-  revised: "更新",
+  series: "系列",
+  concluded: "圆满停办",
+  revised: "更新约定",
   rose: "玫瑰",
   proposal: "提案",
   space: "场所",
@@ -181,6 +183,17 @@ function showCommunity(view, element, content) {
                 show.theme
               : show.theme,
           ];
+          if (show.series?.editionCount)
+            labels.push(
+              show.series.status === "concluded"
+                ? "已归档"
+                : "已办 " +
+                    show.series.editionCount +
+                    " 届" +
+                    (show.series.conventionCount
+                      ? " · 含 " + show.series.conventionCount + " 条约定"
+                      : ""),
+            );
           if (show.statusLabel && !show.pending) labels.push(show.statusLabel);
           if (show.expiredAtMs !== undefined)
             labels.push("邀请已过期 · 可另约");

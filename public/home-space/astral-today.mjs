@@ -1,3 +1,4 @@
+import { seriesButton } from "./astral-series-panel.mjs";
 import { byId, element as el } from "./astral-map.mjs";
 import {
   homeRequestSignal,
@@ -291,6 +292,7 @@ export function createToday(data) {
         ),
       );
     row.append(summary, proof);
+    if (e.seriesId) row.append(seriesButton(data, e.seriesId));
     for (const id of e.photos ?? [])
       row.append(
         button("查看当时的合影", (ev) => void photo(ev.currentTarget, id)),

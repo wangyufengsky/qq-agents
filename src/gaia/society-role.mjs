@@ -208,7 +208,10 @@ export function societyDelivery(runtime, ctx, variant, query) {
   const orders = output.society?.commissions?.length;
   const games =
     output.game || output.seen?.games?.length || output.society?.games?.length;
-  if (!orders && !games) return [variant];
+  const trim =
+    output.society?.templates?.length > 1 &&
+    output.society?.exhibitions?.some((/** @type {any} */ s) => s.series);
+  if (!orders && !games && !trim) return [variant];
   const render = (mode = "full", limit = 24, compact = false) => {
     const value = structuredClone(output);
     if (orders && mode !== "single" && mode !== "section")
@@ -220,6 +223,20 @@ export function societyDelivery(runtime, ctx, variant, query) {
         compact,
         mode === "lean" || compact,
       );
+    if (!orders && trim && ["lean", "summary"].includes(mode)) {
+      for (const section of [value, value.society]) {
+        let craft = false;
+        if (section.availableActions)
+          section.availableActions = section.availableActions.filter(
+            (/** @type {any} */ d) => {
+              if (d.action !== "template.craft") return true;
+              if (craft) return false;
+              craft = true;
+              return true;
+            },
+          );
+      }
+    }
     if (mode === "inbox")
       return {
         worldId: value.worldId,
@@ -336,7 +353,7 @@ export function societyDelivery(runtime, ctx, variant, query) {
   if (stable.seen) delete stable.seen.games;
   return [
     attempt(),
-    attempt(),
+    attempt(trim ? "lean" : "full"),
     attempt(output.game ? "section" : "summary"),
     { ...variant, value: stable, expected: stable },
   ];

@@ -9,6 +9,7 @@ import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { commissionPage } from "../gaia/society-role.mjs";
 import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
+import { seriesPage } from "../gaia/exhibitions.mjs";
 import { requireActor } from "../gaia/society-state.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { astralPost, astralPostCommand } from "../gaia/astral-post.mjs";
@@ -214,11 +215,22 @@ export function gaiaTool(runtime, ctx, name, args) {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         runtime.assertSafeOutput(ctx, data.title);
         if (data.note) runtime.assertSafeOutput(ctx, data.note);
-      } else if (social.data.action === "exhibition.create") {
-        runtime.home.rooms.assertNoProtectedSource(ctx);
-        if (social.data.seriesName)
-          runtime.assertSafeOutput(ctx, social.data.seriesName);
-        if (social.data.theme) runtime.assertSafeOutput(ctx, social.data.theme);
+      } else if (
+        data.action === "exhibition.create" ||
+        data.action === "exhibition.series_update" ||
+        data.action === "exhibition.series_conclude"
+      ) {
+        const texts =
+          data.action === "exhibition.create"
+            ? [data.theme, data.seriesName]
+            : data.action === "exhibition.series_update"
+              ? [data.purpose, data.note, ...(data.conventions ?? [])]
+              : [data.closingNote];
+        if (texts.some(Boolean)) {
+          runtime.home.rooms.assertNoProtectedSource(ctx);
+          for (const text of texts)
+            if (text) runtime.assertSafeOutput(ctx, text);
+        }
       } else if (social.data.action === "exhibition.derive") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         runtime.assertSafeOutput(ctx, social.data.title);
@@ -244,6 +256,49 @@ export function gaiaTool(runtime, ctx, name, args) {
         return false;
       }
     };
+    /** @param {()=>any} read */
+    const deliverPage = (read) => {
+      const result = read();
+      if (!result) throw Error("GAIA_TARGET_UNAVAILABLE");
+      const expected = JSON.parse(JSON.stringify(result));
+      runtime.stageToolOutput(ctx, result, [
+        {
+          value: result,
+          expected,
+          current: () =>
+            observationAccess() &&
+            JSON.stringify(read()) === JSON.stringify(expected),
+        },
+        { value: { status: "withheld" } },
+      ]);
+      return result;
+    };
+    if (options.seriesList || options.seriesId) {
+      return deliverPage(() =>
+        world.readSnapshot(() =>
+          seriesPage(
+            {
+              db: world.db,
+              actor: requireActor(world.db, ctx.agentId),
+              paused: world.clockState().paused,
+              eligible: new Set(
+                runtime.config.gaia.avatarRoles.filter(
+                  (/** @type {string} */ id) =>
+                    runtime.gaia.boundWorld(id) === world,
+                ),
+              ),
+              exhibit: {
+                runtime,
+                bookAccess:
+                  ctx.conversation === "@subject" ||
+                  ctx.conversation === "@world",
+              },
+            },
+            options,
+          ),
+        ),
+      );
+    }
     if (options.commissionId || options.commissionAfter) {
       const read = () => {
         const rows = runtime.gaia.observeFor(ctx.agentId, ctx).society
@@ -263,20 +318,7 @@ export function gaiaTool(runtime, ctx, name, args) {
             : commissionDrafts(commission),
         };
       };
-      const result = read();
-      if (!result) throw Error("GAIA_TARGET_UNAVAILABLE");
-      const expected = JSON.parse(JSON.stringify(result));
-      runtime.stageToolOutput(ctx, result, [
-        {
-          value: result,
-          expected,
-          current: () =>
-            observationAccess() &&
-            JSON.stringify(read()) === JSON.stringify(expected),
-        },
-        { value: { status: "withheld" } },
-      ]);
-      return result;
+      return deliverPage(read);
     }
     if (options.gamePart && !options.gameId && !options.gameDraft)
       throw Error("GAIA_ACTION_INVALID");

@@ -630,9 +630,8 @@ export function astralWorld(
     const livingExists = db
       .prepare("SELECT 1 FROM places WHERE id='living' AND access='public'")
       .get();
-    const shows = publicExhibitions(db, runtime).filter(
-      (s) => s.phase !== "ended",
-    );
+    const publicShows = publicExhibitions(db, runtime);
+    const shows = publicShows.filter((s) => s.phase !== "ended");
     const places = visiblePlaces(db, roles).map(
       ({ id, kind, name, owner, adminRoom }) => {
         const garden =
@@ -651,6 +650,9 @@ export function astralWorld(
           kind,
           name,
           games: hallGames(db, id),
+          exhibitionSeries: publicShows.some(
+            (s) => s.placeId === id && s.phase === "ended" && s.series,
+          ),
           exhibitions: shows.filter((s) => s.placeId === id),
           chatSummary: placeChatSummary(db, id),
           ...(owner

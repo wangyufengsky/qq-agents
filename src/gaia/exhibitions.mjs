@@ -114,7 +114,9 @@ export function publicExhibitions(db, runtime, eligible) {
     eligible,
     exhibit: runtime && { runtime, bookAccess: true },
   });
-  return shows({ db }).flatMap((show) => {
+  const all = shows({ db }),
+    groups = seriesIndex(ctx, all);
+  return all.flatMap((show) => {
     if (
       !db
         .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
@@ -185,7 +187,11 @@ export function publicExhibitions(db, runtime, eligible) {
     return [
       {
         id,
-        ...(!quiet && seriesView(show)),
+        ...(!quiet && {
+          ...seriesView(show),
+          series: groups.get(show.id)?.pointer,
+          edition: show.edition ?? 1,
+        }),
         vacantSlots: vacantSlots.sort((a, b) => a - b),
         theme: quiet ? "" : theme,
         placeId,
@@ -204,6 +210,22 @@ export function publicExhibitions(db, runtime, eligible) {
 function current(ctx, avatar) {
   const person = resident(ctx, avatar);
   if (person && (!ctx.eligible || ctx.eligible.has(person.id))) return person;
+}
+
+// Curatorial authority follows the same generation. A gifted exhibit can
+// still be held by its recipient even if its original creator has retired.
+/** @param {Sources} ctx @param {string} avatar */
+function curator(ctx, avatar) {
+  const person = current(ctx, avatar);
+  const runtime = ctx.exhibit?.runtime;
+  if (
+    person &&
+    runtime?.home?.generation &&
+    person.generation &&
+    runtime.home.generation(person.id) !== person.generation
+  )
+    return;
+  return person;
 }
 
 // A creator may have left the active roster. Never attribute an old work
@@ -303,7 +325,7 @@ function resolve(ctx, show, { source, by, placementSeq, authorName: signed }) {
     };
   }
 }
-/** @param {Context} ctx */
+/** @param {Pick<Context,"actor"|"exhibit">} ctx */
 function readsBooks(ctx) {
   return (
     ctx.exhibit?.bookAccess &&
@@ -348,6 +370,8 @@ export function exhibitionAction(ctx, args) {
   let show;
   let root;
   let previous;
+  if (args.action.startsWith("exhibition.series_"))
+    return writeSeries(ctx, args);
   let change = args.action.slice("exhibition.".length);
   if (args.action === "exhibition.create") {
     const old = args.renewedFrom && shows(ctx, args.renewedFrom)[0];
@@ -360,14 +384,19 @@ export function exhibitionAction(ctx, args) {
       deny();
     const parent = args.continuedFrom && shows(ctx, args.continuedFrom)[0];
     if (args.continuedFrom) {
+      const group = seriesIndex(ctx, shows(ctx)).get(args.continuedFrom);
+      if (!parent) deny();
       if (
-        old ||
-        !parent ||
-        (parent.continuationOwner ?? parent.owner) !== me ||
-        (parent.transfer && parent.phase !== "ended")
+        !group ||
+        group.broken ||
+        group.revision.status === "concluded" ||
+        group.tip.id !== parent.id
       )
-        deny();
+        deny("GAIA_SOCIETY_CONFLICT");
+      if (!rights(ctx, group, me).continue) deny();
+      if (old) deny();
       expected(parent, args.expectedVersion);
+      releaseOrphan(ctx, group);
       if (!latestEdition(shows(ctx), parent)) deny("GAIA_SOCIETY_CONFLICT");
       if (parent.transfer) {
         const { root, ...updated } = parent;
@@ -420,10 +449,26 @@ export function exhibitionAction(ctx, args) {
     const prior = shows(ctx, args.target)[0];
     if (!prior) deny();
     if (args.action === "exhibition.derive") return derive(ctx, prior, args);
+    if (["exhibition.transfer", "exhibition.respond"].includes(args.action)) {
+      const group = seriesIndex(ctx, shows(ctx)).get(prior.id);
+      if (
+        group?.broken ||
+        group?.revision.status === "concluded" ||
+        (!group && prior.phase !== "canceled")
+      )
+        deny("GAIA_SOCIETY_CONFLICT");
+    }
+    const rescue =
+      args.action === "exhibition.close" &&
+      !!curator(ctx, me) &&
+      !curator(ctx, prior.owner) &&
+      (prior.partner === me ||
+        (!steward(ctx, prior) && publishedShow(ctx, prior)));
     const ownWithdrawal =
       args.action === "exhibition.withdraw" &&
       prior.entries.some((e) => e.by === me && e.id === args.contributionId);
     if (
+      !rescue &&
       !ownWithdrawal &&
       ![prior.owner, prior.partner, prior.invite].includes(me)
     ) {
@@ -447,6 +492,7 @@ export function exhibitionAction(ctx, args) {
     const active = preparing || show.phase === "open";
     if (
       !ownWithdrawal &&
+      !rescue &&
       show.invite === me &&
       args.action !== "exhibition.respond" &&
       args.action !== "exhibition.reschedule"
@@ -633,7 +679,7 @@ export function exhibitionAction(ctx, args) {
         break;
       }
       case "exhibition.close":
-        if (!owner || !active) deny();
+        if ((!owner && !rescue) || !active) deny();
         show.phase = preparing ? "canceled" : "ended";
         show.endedAt = ctx.now;
         clearDates(show);
@@ -699,6 +745,7 @@ export function exhibitions(ctx) {
     ]),
   );
   const all = shows(ctx);
+  const groups = seriesIndex(ctx, all);
   return all.flatMap((show) => {
     const me = ctx.actor.avatar;
     const member = me === show.owner || me === show.partner;
@@ -706,7 +753,10 @@ export function exhibitions(ctx) {
     const expired = me === show.expired?.peer || (member && !!show.expired);
     const summary = visible.get(show.id);
     const response = !!show.pending && show.pending.by !== me;
-    const transfer = !!show.transfer && show.partner === me;
+    const group = groups.get(show.id);
+    const writable =
+      group && !group.broken && group.revision.status !== "concluded";
+    const transfer = !!writable && !!show.transfer && show.partner === me;
     const localPublic = publicOpening(ctx, show);
     if (
       !member &&
@@ -764,6 +814,10 @@ export function exhibitions(ctx) {
       {
         id: show.id,
         ...seriesView(show),
+        ...(summary?.series && {
+          series: summary.series,
+          edition: show.edition ?? 1,
+        }),
         vacantSlots: summary?.vacantSlots ?? [],
         theme: show.theme,
         version: show.version,
@@ -811,10 +865,9 @@ export function exhibitions(ctx) {
                 show.endedAt === undefined,
               canCancelInvite: me === show.owner && !!show.invite,
               canContinue:
-                (show.continuationOwner ?? show.owner) === me &&
-                (!show.transfer || show.phase === "ended") &&
-                latestEdition(all, show),
+                group?.tip.id === show.id && !!rights(ctx, group, me).continue,
               canTransfer:
+                !!writable &&
                 me === show.owner &&
                 !!show.partner &&
                 !show.transfer &&
@@ -831,7 +884,7 @@ export function exhibitions(ctx) {
                     ? (show.partner ?? show.invite ?? show.expired?.peer ?? "")
                     : show.owner,
                 )?.id ?? null,
-              transferPending: !!show.transfer,
+              transferPending: !!writable && !!show.transfer,
               canRespond: response || (!show.pending && invited) || transfer,
             }
           : {}),
@@ -1051,6 +1104,7 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
     exhibit: runtime && { runtime, bookAccess: true },
   });
   const latest = shows({ db });
+  const groups = seriesIndex(ctx, latest);
   const renewed = new Set(latest.map((s) => s.renewedFrom));
   return latest.flatMap((s) => {
     if (![s.owner, s.invite, s.partner, s.expired?.peer].includes(avatarId))
@@ -1227,6 +1281,407 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
           : ["exhibition.leave"]),
       ];
     } else return [];
+    const group = groups.get(s.id);
+    const seriesId = group?.pointer?.id;
+    if (
+      seriesId &&
+      (s.transfer ||
+        (s.continuedFrom && s.owner === avatarId && s.phase !== "canceled"))
+    ) {
+      if (group.revision.status === "concluded") return [];
+      text +=
+        avatarId === s.partner
+          ? "若想先了解往届缘由和约定，可以顺手看看系列档案（" +
+            seriesId +
+            "）；不看直接决定也行。"
+          : "前几届的缘由和约定都留着（" +
+            seriesId +
+            "），想沿用、改动或让它体面收尾，都可以由你决定。";
+      return [
+        { target: s.id, expectedVersion: s.version, text, actions, seriesId },
+      ];
+    }
     return [{ target: s.id, expectedVersion: s.version, text, actions }];
   });
+}
+
+// Follow edges, never revision order. A disconnected cycle has no root and
+// therefore gets no write capability. Canceled siblings do not count as forks.
+/** @param {Sources} ctx @param {ReturnType<typeof shows>} all */
+function seriesIndex(ctx, all) {
+  const children = new Map(),
+    index = new Map();
+  for (const s of all) {
+    if (s.phase === "canceled") continue;
+    if (!children.has(s.continuedFrom)) children.set(s.continuedFrom, []);
+    children.get(s.continuedFrom).push(s);
+  }
+  const records = new Map();
+  for (const row of ctx.db
+    .prepare(
+      "SELECT a.target,a.root_seq AS root,e.at_ms AS atMs,e.payload FROM events e JOIN society_event_audiences a USING(seq) WHERE e.type='society.series.revised' ORDER BY e.seq DESC",
+    )
+    .all()) {
+    if (!records.has(row.target)) records.set(row.target, []);
+    records
+      .get(row.target)
+      .push({ ...JSON.parse(row.payload), root: row.root, atMs: row.atMs });
+  }
+  for (const first of children.get(undefined) ?? []) {
+    const chain = [],
+      history = records.get(first.id) ?? [];
+    let last = first;
+    while (last) {
+      chain.push(last);
+      const next = children.get(last.id) ?? [];
+      if (next.length !== 1) break;
+      last = next[0];
+    }
+    const broken = children.has(last.id);
+    const published = chain.filter((s) => publishedShow(ctx, s));
+    const latest = published.at(-1);
+    const revision = history[0] ?? {
+      version: 1,
+      status: "active",
+      conventions: [],
+    };
+    const pointer = latest && {
+      id: first.id,
+      name: latest.series?.name ?? published[0].theme,
+      status: revision.status,
+      editionCount: published.length,
+      conventionCount: revision.conventions.length,
+      hasCharter: !!(revision.purpose || revision.conventions.length),
+      observe: { seriesId: first.id },
+    };
+    const orphan =
+      !published.includes(last) &&
+      !steward(ctx, last) &&
+      last.continuedFrom &&
+      ["preparing", "arranged"].includes(last.phase)
+        ? last
+        : undefined;
+    const tip = orphan ? chain.at(-2) : last;
+    const active = chain.some((s) => s !== orphan && s.phase !== "ended");
+    const value = {
+      chain,
+      history,
+      revision,
+      published,
+      pointer,
+      broken,
+      orphan,
+      tip,
+      active,
+      last,
+    };
+    for (const s of chain) index.set(s.id, value);
+  }
+  return index;
+}
+/** @param {Sources} ctx @param {Show} s */
+function publishedShow(ctx, s) {
+  if (
+    s.phase === "canceled" ||
+    !ctx.db
+      .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+      .get(s.placeId)
+  )
+    return false;
+  if (s.openedSeq)
+    return !!ctx.db
+      .prepare(
+        "SELECT 1 FROM society_event_audiences WHERE seq=? AND public_place=?",
+      )
+      .get(s.openedSeq, s.placeId);
+  return !!s.confirmed && ["preparing", "arranged"].includes(s.phase);
+}
+/** @param {Sources} ctx @param {Show} s */
+function steward(ctx, s) {
+  return [
+    ...new Set([s.continuationOwner ?? s.owner, s.owner, s.partner]),
+  ].find((id) => id && curator(ctx, id));
+}
+/** @param {Sources} ctx @param {any} group @param {string} me */
+function rights(ctx, group, me) {
+  if (
+    !group ||
+    group.broken ||
+    group.revision.status === "concluded" ||
+    !curator(ctx, me)
+  )
+    return {};
+  const { tip, active, published, last } = group;
+  const keeper = steward(ctx, tip);
+  const mayTake = keeper
+    ? keeper === me
+    : !active && tip.phase === "ended" && published.includes(tip);
+  return {
+    update: last === tip && keeper === me && published.includes(tip),
+    conclude:
+      mayTake &&
+      !active &&
+      published.some((/** @type {Show} */ s) => s.phase === "ended"),
+    continue:
+      mayTake &&
+      published.includes(tip) &&
+      ["open", "ended"].includes(tip.phase) &&
+      (!tip.transfer || tip.phase === "ended"),
+  };
+}
+/** @param {Context} ctx @param {any} group */
+function releaseOrphan(ctx, group) {
+  if (!group.orphan) return;
+  const { root, ...s } = group.orphan;
+  clearDates(s);
+  delete s.transfer;
+  delete s.invite;
+  delete s.additionalInvite;
+  s.phase = "canceled";
+  s.endedAt = ctx.now;
+  s.version++;
+  // Never enroll the successor in the private revision's audience.
+  save({ ...ctx, actor: undefined }, s, root, "canceled", group.orphan);
+}
+/** @param {Context} ctx @param {any} args */
+function writeSeries(ctx, args) {
+  const group = seriesIndex(ctx, shows(ctx)).get(args.target);
+  const me = ctx.actor.avatar;
+  if (!group || group.chain[0].id !== args.target) deny();
+  const { revision, tip, active, pointer } = group;
+  if (group.broken || revision.status === "concluded")
+    deny("GAIA_SOCIETY_CONFLICT");
+  const conclude = args.action === "exhibition.series_conclude";
+  if (!pointer && steward(ctx, tip) !== me) deny();
+  if (!conclude && !publishedShow(ctx, group.last))
+    deny(
+      "GAIA_SOCIETY_CONFLICT",
+      "等这一届公开定档或开场后，就可以写下这个系列的办展缘由和约定啦。",
+    );
+  if (conclude && active)
+    deny("GAIA_SOCIETY_CONFLICT", "请先闭展或取消筹备，再为系列收尾。");
+  expected(revision, args.expectedVersion);
+  if (args.editionId !== tip.id) deny("GAIA_VERSION_CONFLICT");
+  expected(tip, args.editionVersion);
+  const allowed = rights(ctx, group, me);
+  if (!(conclude ? allowed.conclude : allowed.update)) deny();
+  if (conclude) {
+    releaseOrphan(ctx, group);
+    for (const { root, ...s } of group.chain)
+      if (s.transfer && s.id !== group.orphan?.id) {
+        delete s.transfer;
+        s.version++;
+        save(ctx, s, root, "concluded", s);
+      }
+  }
+  const version = revision.version + 1;
+  const payload = {
+    seriesId: args.target,
+    version,
+    status: conclude ? "concluded" : "active",
+    purpose: args.purpose ?? revision.purpose,
+    conventions: args.conventions ?? revision.conventions,
+    note: args.note,
+    closingNote: args.closingNote,
+    editorAvatarId: me,
+    editorName: creatorName(ctx, me),
+    placeId: tip.placeId,
+  };
+  const eventSeq = fact(ctx, "society.series.revised", {
+    target: args.target,
+    members: [me],
+    root: revision.root,
+    payload,
+  });
+  if (conclude)
+    fact(ctx, "society.series.concluded", {
+      target: args.target,
+      publicPlace: tip.placeId,
+      payload: { seriesId: args.target },
+    });
+  return {
+    target: args.target,
+    version,
+    eventSeq,
+    change: conclude ? "concluded" : "revised",
+  };
+}
+
+/** @param {Sources & {actor?:Context["actor"],paused?:boolean}} ctx @param {{seriesId?:string,seriesEdition?:number,seriesCursor?:string,place?:string}} options */
+export function seriesPage(
+  ctx,
+  { seriesId, seriesEdition, seriesCursor = "", place },
+) {
+  const index = seriesIndex(ctx, shows(ctx));
+  if (
+    seriesId &&
+    seriesCursor &&
+    !/^(?:e\.[1-9]\d*\.\d+|h\.[1-9]\d*)$/.test(seriesCursor)
+  )
+    return;
+  if (!seriesId && seriesEdition) return;
+  if (!seriesId) {
+    const list = [...index]
+      .filter(
+        ([id, g]) =>
+          g.pointer?.id === id &&
+          id > seriesCursor &&
+          (!place ||
+            g.published.some((/** @type {Show} */ s) => s.placeId === place)),
+      )
+      .map(([, g]) => g.pointer)
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+    return {
+      seriesList: list.slice(0, 16),
+      nextCursor: list.length > 16 ? list[15].id : undefined,
+    };
+  }
+  const g = index.get(seriesId);
+  if (g?.pointer?.id !== seriesId) return;
+  const { pointer, revision, history, published, tip } = g;
+  const [mode, n, k] = seriesCursor.split(".");
+  const before = Number(n) || Infinity;
+  const prior = history.filter((/** @type {any} */ h) => h.status === "active");
+  const amendments = prior.filter(
+    (/** @type {any} */ h) => h.version < (mode === "h" ? before : Infinity),
+  );
+  const conventionHistory =
+    seriesEdition || mode === "e"
+      ? []
+      : amendments.slice(0, 3).map((/** @type {any} */ h) => ({
+          version: h.version,
+          atMs: h.atMs,
+          purpose: h.purpose,
+          conventions: h.conventions,
+          note: h.note,
+          editorName: h.editorName,
+        }));
+  const availableActions = [];
+  if (ctx.actor && !ctx.paused && curator(ctx, ctx.actor.avatar)) {
+    const allowed = rights(ctx, g, ctx.actor.avatar);
+    const binding = {
+      target: seriesId,
+      expectedVersion: revision.version,
+      editionId: tip.id,
+      editionVersion: tip.version,
+    };
+    if (allowed.update)
+      availableActions.push({ action: "exhibition.series_update", ...binding });
+    if (allowed.conclude)
+      availableActions.push({
+        action: "exhibition.series_conclude",
+        ...binding,
+      });
+    if (allowed.continue)
+      availableActions.push({
+        action: "exhibition.create",
+        continuedFrom: tip.id,
+        expectedVersion: tip.version,
+      });
+    for (const s of published)
+      if (
+        ["open", "preparing", "arranged"].includes(s.phase) &&
+        !curator(ctx, s.owner) &&
+        (!steward(ctx, s) || s.partner === ctx.actor.avatar)
+      )
+        availableActions.push({
+          action: "exhibition.close",
+          target: s.id,
+          expectedVersion: s.version,
+        });
+  }
+  const series = {
+    ...pointer,
+    version: revision.version,
+    purpose: revision.purpose,
+    conventions: revision.conventions,
+    closingNote: revision.closingNote,
+    editorName: revision.editorName,
+    historyCount: prior.length,
+    conventionHistory,
+  };
+  const editions = [];
+  let nextCursor;
+  if (mode !== "h") {
+    const rows = published
+      .slice()
+      .reverse()
+      .filter(
+        (/** @type {Show} */ s) =>
+          (!seriesEdition || (s.edition ?? 1) === seriesEdition) &&
+          (s.edition ?? 1) <= before,
+      );
+    if (seriesEdition && !rows.length) return;
+    for (const s of rows) {
+      const edition = s.edition ?? 1;
+      if (editions.length === 3) {
+        nextCursor = "e." + edition + ".0";
+        break;
+      }
+      const slots = new Map();
+      for (const slot of s.vacantSlots ?? [])
+        slots.set(slot, { slot, vacant: true });
+      for (const [i, e] of s.entries.entries()) {
+        if (!selected(s, e) || (!s.openedSeq && e.required === undefined))
+          continue;
+        const slot = e.slot ?? 1000000 + i;
+        const live =
+          e.source.kind === "book" &&
+          ctx.actor &&
+          !readsBooks({ ...ctx, actor: ctx.actor })
+            ? undefined
+            : resolve(ctx, s, e);
+        if (!live) {
+          if (e.slot) slots.set(slot, { slot, vacant: true });
+          continue;
+        }
+        slots.set(slot, {
+          slot: e.slot,
+          title: live.title ?? (e.source.kind === "item" ? "物品" : "作品"),
+          authorName: live.authorName,
+          credit:
+            "derivedFrom" in live
+              ? live.derivedFrom?.originalAuthorName
+              : undefined,
+        });
+      }
+      const remaining = [...slots]
+        .filter(([slot]) => edition !== before || slot > Number(k ?? 0))
+        .sort(([a], [b]) => a - b);
+      const entries = remaining.slice(0, 6).map(([, v]) => v);
+      editions.push({
+        edition,
+        theme: s.theme,
+        placeId: s.placeId,
+        placeName:
+          s.placeId === "garden"
+            ? "花园"
+            : s.placeId === "living"
+              ? "客厅"
+              : s.placeId === "hall"
+                ? "展厅"
+                : (ctx.db
+                    .prepare(
+                      "SELECT label FROM habitat_world_islands WHERE place_id=?",
+                    )
+                    .get(s.placeId)?.label ?? s.placeId),
+        phase: s.phase,
+        ownerName: curator(ctx, s.owner) && creatorName(ctx, s.owner),
+        partnerName:
+          s.partner && curator(ctx, s.partner) && creatorName(ctx, s.partner),
+        entries,
+        entryCount: slots.size,
+        observe: { seriesId, seriesEdition: edition },
+      });
+      if (remaining.length > 6) {
+        nextCursor = "e." + edition + "." + remaining[5][0];
+        break;
+      }
+    }
+  }
+  if (!nextCursor && !seriesEdition && prior.length > 3 && mode !== "h")
+    nextCursor = "h." + prior[2].version;
+  if (mode === "h" && amendments.length > 3)
+    nextCursor = "h." + amendments[2].version;
+  return { series: { ...series, editions }, availableActions, nextCursor };
 }

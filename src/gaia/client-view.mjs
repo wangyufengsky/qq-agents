@@ -42,21 +42,97 @@ export function habitatClientView(runtime, agentId, itemAfter) {
         ?.name ?? c.peer,
     exchange: c.exchange.kind,
   }));
-  const withoutDrafts = (/** @type {any[]} */ rows) =>
-    rows.filter((row) => !row.action.startsWith("commission."));
+  // This view may include actions in nested menus. Drop only private drafts
+  // and keep unrelated structured parameters intact.
+  /** @param {any} value @returns {any} */
+  function withoutDrafts(value) {
+    if (Array.isArray(value))
+      return value.map(withoutDrafts).filter((v) => v !== undefined);
+    if (!value || typeof value !== "object") return value;
+    if (
+      typeof value.action === "string" &&
+      /^(commission\.|exhibition\.series_)/.test(value.action)
+    )
+      return undefined;
+    return Object.fromEntries(
+      Object.entries(value)
+        .map(([key, v]) => [key, withoutDrafts(v)])
+        .filter(([, v]) => v !== undefined),
+    );
+  }
+  const exhibitions = view.society.exhibitions.map((/** @type {any} */ s) => {
+    const {
+      id,
+      theme,
+      version,
+      placeId,
+      phase,
+      edition,
+      statusLabel,
+      expiredAtMs,
+      renewedFrom,
+      canRespondTransfer,
+      invited,
+      owner,
+      vacantSlots,
+      series,
+    } = s;
+    return {
+      id,
+      theme,
+      version,
+      placeId,
+      phase,
+      edition,
+      statusLabel,
+      expiredAtMs,
+      renewedFrom,
+      canRespondTransfer,
+      invited,
+      owner,
+      vacantSlots,
+      pending: s.pending && { mine: s.pending.mine, fromMs: s.pending.fromMs },
+      confirmed: s.confirmed && { fromMs: s.confirmed.fromMs },
+      opening: s.opening && {
+        joined: s.opening.joined,
+        capacity: s.opening.capacity,
+      },
+      series: series && {
+        id: series.id,
+        name: series.name,
+        status: series.status,
+        editionCount: series.editionCount,
+        hasCharter: series.hasCharter,
+        conventionCount: series.conventionCount,
+      },
+      entries: s.entries.map((/** @type {any} */ e) => ({
+        mine: e.mine,
+        available: e.available,
+        slot: e.slot,
+        legacyVisible: e.legacyVisible,
+        restricted: e.restricted,
+        atVenue: e.atVenue,
+        title: e.title,
+        authorName: e.authorName,
+        kind: e.kind,
+        derivedFrom: e.derivedFrom && {
+          originalAuthorName: e.derivedFrom.originalAuthorName,
+        },
+      })),
+    };
+  });
   const games = view.society.games.map(gameSummary);
   return {
     available: true,
-    view: {
+    view: withoutDrafts({
       ...view,
-      availableActions: withoutDrafts(view.availableActions),
       society: {
         ...view.society,
+        exhibitions,
         games,
         commissions,
-        availableActions: withoutDrafts(view.society.availableActions),
       },
-    },
+    }),
   };
 }
 
