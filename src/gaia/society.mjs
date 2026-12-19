@@ -1,4 +1,5 @@
 // @ts-check
+import { commissionAction, commissions } from "./commissions.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
@@ -41,6 +42,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("commission.")) return commissionAction(ctx, args);
   if (args.action.startsWith("game.")) return hallAction(ctx, args);
   if (args.action.startsWith("template.")) return templateAction(ctx, args);
   if (args.action.startsWith("exhibition.")) return exhibitionAction(ctx, args);
@@ -278,7 +280,7 @@ export function personalHistory(world, agentId, query) {
        SELECT 1 FROM society_event_members other JOIN avatars v ON v.entity_id=other.avatar
        WHERE other.seq=a.seq AND v.agent_id=:peer AND v.resident_active=1 AND other.avatar<>:avatar
      )))
-     AND (:item IS NULL OR a.target=:item OR (e.type GLOB 'society.stand.*' AND json_extract(e.payload,'$.itemId')=:item) OR EXISTS(
+     AND (:item IS NULL OR (m.avatar IS NOT NULL AND e.type='society.commission.revised' AND json_extract(e.payload,'$.status')='fulfilled' AND :item IN (json_extract(e.payload,'$.delivery.itemId'),json_extract(e.payload,'$.exchange.itemId'))) OR (e.type<>'society.commission.revised' AND a.target=:item) OR (e.type GLOB 'society.stand.*' AND json_extract(e.payload,'$.itemId')=:item) OR EXISTS(
        SELECT 1 FROM society_gifts g WHERE g.id=a.target AND g.item=:item
      ))
    ORDER BY e.seq DESC LIMIT 21
@@ -327,7 +329,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -339,6 +341,7 @@ function drafts(
     appointments: meetings,
     careRequests: care,
     standLoans: loans,
+    commissions: orders,
     exhibitions: shows,
     templates,
   },
@@ -374,6 +377,18 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
+  for (const entry of orders) {
+    if (entry.pending) {
+      if (entry.status === "accepted") add("commission.fulfill", entry);
+      else
+        for (const decision of entry.status === "requested"
+          ? ["accept", "decline"]
+          : ["confirm", "return"])
+          add("commission.respond", entry, { decision });
+    }
+    if (entry.active) add("commission.cancel", entry);
+  }
+  const decisions = out.splice(0);
   for (const entry of shows) {
     if (entry.expiredAtMs !== undefined)
       out.push({ action: "exhibition.create", renewedFrom: entry.id });
@@ -532,7 +547,7 @@ function drafts(
     if (itemActions.length + out.length >= 64) break;
     add("template.craft", t);
   }
-  return [...itemActions, ...out].slice(0, 64);
+  return [...decisions, ...itemActions, ...out].slice(0, 64);
 }
 
 /** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
@@ -557,6 +572,7 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const result = {
+      commissions: commissions(ctx),
       games: hallGames(current.db, actor.place, actor.avatar, current.paused),
       templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),

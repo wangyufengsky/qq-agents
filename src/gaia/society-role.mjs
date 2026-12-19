@@ -92,6 +92,12 @@ export function projectSocietyRole(
  * @param {ReturnType<typeof projectSocietyRole>} prior
  */
 export function societySnapshotStillVisible(current, prior) {
+  if (
+    !prior.society.commissions.every((c) =>
+      current.society.commissions.some((now) => sameCommission(c, now)),
+    )
+  )
+    return false;
   const residents = new Set(current.residents.map(({ id }) => id));
   if (prior.residents.some(({ id }) => !residents.has(id))) return false;
   for (const key of /** @type {const} */ ([
@@ -133,6 +139,81 @@ export function societySnapshotStillVisible(current, prior) {
   // stageExperiences checks each delivered fact by sequence, including those
   // pushed off the recent page by new activity during encoding.
   return true;
+}
+
+/** @param {any} entry @param {any} latest */
+function sameCommission(entry, latest) {
+  return Object.keys(entry).every(
+    (k) =>
+      k === "observe" || JSON.stringify(entry[k]) === JSON.stringify(latest[k]),
+  );
+}
+
+// Revalidate only the offered fields, including readiness changes without a revision.
+/** @param {any} runtime @param {any} ctx @param {any[]} variants */
+export function commissionDelivery(runtime, ctx, variants) {
+  if (!variants[0].expected.society?.commissions?.length) return variants;
+  const wrap = (
+    /** @type {any} */ variant,
+    summary = false,
+    isolated = false,
+  ) => {
+    let sent = "";
+    function render() {
+      const value = structuredClone(variant.render?.() ?? variant.expected);
+      if (!value.society?.commissions) return value;
+      const current = new Map(
+        runtime.gaia
+          .observeFor(ctx.agentId, ctx)
+          .society.commissions.map((/** @type {any} */ c) => [c.id, c]),
+      );
+      const rows = summary
+        ? value.society.commissions
+            .slice(0, 24)
+            .map((/** @type {any} */ c) => ({
+              id: c.id,
+              version: c.version,
+              title: c.title,
+              role: c.role,
+              peer: c.peer,
+              status: c.status,
+              ready: c.ready,
+              observe: { commissionId: c.id },
+            }))
+        : value.society.commissions;
+      const commissions = rows.filter(
+        (/** @type {any} */ row) =>
+          current.has(row.id) && sameCommission(row, current.get(row.id)),
+      );
+      if (isolated) return { worldId: value.worldId, society: { commissions } };
+      value.society.commissions = commissions;
+      for (const section of [value, value.society])
+        if (section.availableActions)
+          section.availableActions = section.availableActions.filter(
+            (/** @type {any} */ d) =>
+              !d.action.startsWith("commission.") ||
+              commissions.some((/** @type {any} */ c) => c.id === d.target),
+          );
+      return value;
+    }
+    return {
+      ...variant,
+      render() {
+        const value = render();
+        sent = JSON.stringify(value);
+        return value;
+      },
+      current: () =>
+        variant.current() && (!sent || sent === JSON.stringify(render())),
+      commit: isolated ? undefined : variant.commit,
+    };
+  };
+  return [
+    wrap(variants[0]),
+    ...variants.map((v) => wrap(v)),
+    wrap(variants.at(-1), true),
+    wrap(variants[0], true, true),
+  ];
 }
 
 // Only compare the fields actually offered. Game actions live under each game,

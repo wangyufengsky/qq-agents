@@ -208,6 +208,10 @@ export function gaiaTool(runtime, ctx, name, args) {
           runtime.home.rooms.assertNoProtectedSource(ctx);
           for (const text of texts) runtime.assertSafeOutput(ctx, text);
         }
+      } else if (data.action === "commission.create") {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, data.title);
+        if (data.note) runtime.assertSafeOutput(ctx, data.note);
       } else if (social.data.action === "exhibition.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         if (social.data.seriesName)
@@ -238,6 +242,29 @@ export function gaiaTool(runtime, ctx, name, args) {
         return false;
       }
     };
+    if (options.commissionId) {
+      const read = () =>
+        runtime.gaia
+          .observeFor(ctx.agentId, ctx)
+          .society.commissions.find(
+            (/** @type {any} */ c) => c.id === options.commissionId,
+          );
+      const commission = read();
+      if (!commission) throw Error("GAIA_TARGET_UNAVAILABLE");
+      const result = { commission };
+      const expected = structuredClone(result);
+      runtime.stageToolOutput(ctx, result, [
+        {
+          value: result,
+          expected,
+          current: () =>
+            gameAccess() &&
+            JSON.stringify(read()) === JSON.stringify(expected.commission),
+        },
+        { value: { status: "withheld" } },
+      ]);
+      return result;
+    }
     if (options.gamePart && !options.gameId && !options.gameDraft)
       throw Error("GAIA_ACTION_INVALID");
     if (options.gameDraft) {
@@ -293,7 +320,14 @@ export function gaiaTool(runtime, ctx, name, args) {
       () => {
         try {
           runtime.assertActive(ctx);
-          return available() && runtime.gaia.sameLocalVisibility(ctx, view);
+          // Commission rows and their drafts are rechecked independently by commissionDelivery.
+          return (
+            available() &&
+            runtime.gaia.sameLocalVisibility(ctx, {
+              ...view,
+              society: { ...view.society, commissions: [] },
+            })
+          );
         } catch {
           return false;
         }

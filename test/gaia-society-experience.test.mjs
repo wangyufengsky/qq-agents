@@ -897,3 +897,165 @@ test("Genesis oversized clues, puzzles and author drafts remain playable through
   assert.deepEqual((await deliver(player, pending)).society.games, []);
   assert.equal((await deliver(author, pendingDraft)).status, "withheld");
 });
+
+test("Industry rechecks individual offers on delivery and keeps private actions usable", async (t) => {
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const { runtime } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const a = context(runtime, first),
+    b = context(runtime, second);
+  const act = (ctx, action, params) =>
+    runtime.callTool(ctx, "gaia_act", {
+      action,
+      requestId: randomUUID(),
+      ...params,
+    });
+  const ask = () =>
+    act(a, "commission.create", {
+      recipient: second,
+      title: "木花架",
+      note: "字".repeat(240),
+    });
+  const observe = (opts) =>
+    runtime.callTool(b, "gaia_observe", opts, { deferInput: true });
+  const deliver = async (value) => {
+    const { wire } = await finalizeMcpOutput(
+      { finalizeToolOutput: (v, o) => runtime.finalizeToolOutput(b, v, o) },
+      value,
+      undefined,
+      65024,
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(wire)) <= 65024);
+    return JSON.parse(wire.content[0].text);
+  };
+  const one = await ask();
+  await ask();
+  const opts = { detail: "l1", focus: "society" };
+  const pending = await observe(opts);
+  const template = await act(b, "template.create", {
+    name: "花架",
+    description: "木制",
+  });
+  const item = await act(b, "template.craft", {
+    target: template.target,
+    expectedVersion: 1,
+  });
+  const guard = runtime.home.rooms.assertNoProtectedSource;
+  runtime.home.rooms.assertNoProtectedSource = () => {
+    throw Error("protected");
+  };
+  await assert.rejects(ask, /protected/);
+  const accepted = await act(b, "commission.respond", {
+    target: one.target,
+    expectedVersion: 1,
+    decision: "accept",
+  });
+  assert.equal(accepted.status, "succeeded");
+  const rendered = await deliver(pending);
+  assert.equal(rendered.society.commissions.length, 1);
+  assert.ok(
+    !rendered.society.availableActions.some((d) => d.target === one.target),
+  );
+  assert.equal(
+    (
+      await act(b, "commission.fulfill", {
+        target: one.target,
+        expectedVersion: 2,
+        itemId: item.target,
+      })
+    ).status,
+    "succeeded",
+  );
+  runtime.home.rooms.assertNoProtectedSource = guard;
+  for (let i = 0; i < 65; i++) await ask();
+  for (const conversation of ["@subject", "@world"]) {
+    const opening = runtime.gaiaLife.personalOpening({
+      agentId: second,
+      turnId: randomUUID(),
+      conversation,
+      worldTurn: { useSharedModelBudget: true },
+    });
+    assert.equal(opening.match(/托你帮忙/g)?.length, 3);
+  }
+  const brief = await deliver(await observe({ detail: "l0" }));
+  assert.equal(brief.my.commissionCount, 67);
+  assert.doesNotMatch(JSON.stringify(brief), /托你帮忙|字{10}/);
+  const list = await deliver(await observe(opts));
+  const row = list.society.commissions[0];
+  assert.equal(row.status, "requested");
+  assert.equal(
+    (await deliver(await observe(row.observe))).commission.note.length,
+    240,
+  );
+});
+
+test("Industry removes only changed readiness and its drafts while the revision stays put", async (t) => {
+  const { runtime, store } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(first);
+  const a = context(runtime, first),
+    b = context(runtime, second);
+  const act = (action, params) =>
+    runtime.callTool(a, "gaia_act", {
+      action,
+      requestId: randomUUID(),
+      ...params,
+    });
+  const template = await act("template.create", {
+    name: "花盆",
+    description: "小花盆",
+  });
+  const item = await act("template.craft", {
+    target: template.target,
+    expectedVersion: 1,
+  });
+  const create = (title, exchange) =>
+    act("commission.create", { title, recipient: second, exchange });
+  const keep = await create("请做花架");
+  const changing = await create("另做一座", {
+    kind: "item",
+    itemId: item.target,
+  });
+  const opts = { detail: "l1", focus: "society" };
+  const prior = runtime.gaia.observeFor(second, b);
+  const observe = () =>
+    runtime.callTool(b, "gaia_observe", opts, { deferInput: true });
+  const value = await observe();
+  const before = historyRows(store, second).length;
+  let moved = false;
+  const { wire } = await runtime.finalizeToolOutput(b, value, {
+    maxBytes: 65024,
+    encode(data) {
+      if (!moved) {
+        moved = true;
+        const placed = runtime.gaia.societyActFor(first, {
+          action: "item.place",
+          requestId: "place",
+          target: item.target,
+          expectedVersion: 1,
+          placement: "public",
+        });
+        assert.equal(placed.status, "succeeded");
+      }
+      const text = JSON.stringify(data);
+      return { wire: text, text };
+    },
+  });
+  const result = JSON.parse(wire);
+  assert.equal(runtime.gaia.sameLocalVisibility(b, prior), false);
+  assert.equal(world.observe(second).avatar.id, prior.avatar.id);
+  assert.deepEqual(
+    result.society.commissions.map((c) => c.id),
+    [keep.target],
+  );
+  assert.ok(
+    !result.society.availableActions.some((d) => d.target === changing.target),
+  );
+  assert.equal(historyRows(store, second).length, before);
+});

@@ -33,10 +33,30 @@ export function habitatClientView(runtime, agentId, itemAfter) {
     societyItemCursor.optional().parse(itemAfter),
   );
   // The operator is observing a resident, not playing as that resident.
+  const commissions = view.society.commissions.map((/** @type {any} */ c) => ({
+    title: c.title,
+    status: c.status,
+    role: c.role,
+    peerName:
+      runtime.config.agents.find((/** @type {any} */ a) => a.id === c.peer)
+        ?.name ?? c.peer,
+    exchange: c.exchange.kind,
+  }));
+  const withoutDrafts = (/** @type {any[]} */ rows) =>
+    rows.filter((row) => !row.action.startsWith("commission."));
   const games = view.society.games.map(gameSummary);
   return {
     available: true,
-    view: { ...view, society: { ...view.society, games } },
+    view: {
+      ...view,
+      availableActions: withoutDrafts(view.availableActions),
+      society: {
+        ...view.society,
+        games,
+        commissions,
+        availableActions: withoutDrafts(view.society.availableActions),
+      },
+    },
   };
 }
 

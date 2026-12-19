@@ -1059,3 +1059,105 @@ test("Genesis paired recovery resumes distinct human and avatar runs", async (t)
       "hidden-lamp",
     );
 });
+
+test("Industry paired v11 restores before and after confirmation preserve ownership and the experience cut", async (t) => {
+  const { societyAct, societyView } = await import("../src/gaia/society.mjs");
+  const { installWorldPack, creationAct } =
+    await import("../src/gaia/world-packs.mjs");
+  const { default: pack } = await import(
+    "../src/gaia/packs/flower-stand.json",
+    { with: { type: "json" } }
+  );
+  const f = fixture(t),
+    w = f.kernel,
+    a = "agent-a",
+    b = "agent-b";
+  w.setupCommunity();
+  for (const role of [a, b]) w.bindAvatar(role, "gen-" + role);
+  installWorldPack(w, pack);
+  creationAct(w, a, {
+    action: "materials.claim",
+    packId: pack.packId,
+    version: 1,
+    requestId: "claim",
+  });
+  const act = (who, action, prior, params) => {
+    const r = societyAct(w, who, {
+      action,
+      requestId: action,
+      ...(prior && { target: prior.target, expectedVersion: prior.version }),
+      ...params,
+    });
+    assert.equal(r.status, "succeeded", r.reason);
+    return r;
+  };
+  const item = act(
+    b,
+    "template.craft",
+    act(b, "template.create", null, { name: "花架", description: "铃铛" }),
+  );
+  const created = act(a, "commission.create", null, {
+    recipient: b,
+    title: "木架",
+    exchange: {
+      kind: "materials",
+      materials: [
+        { packId: pack.packId, packVersion: 1, material: "wood", count: 1 },
+      ],
+    },
+  });
+  const d = act(
+    b,
+    "commission.fulfill",
+    act(b, "commission.respond", created, { decision: "accept" }),
+    { itemId: item.target },
+  );
+  for (const n of [0, 1]) {
+    const receipt = n
+      ? act(a, "commission.respond", d, { decision: "confirm" })
+      : d;
+    appendExperience(
+      f.store,
+      { worldId: f.status.worldId, eventSeq: receipt.eventSeq },
+      "commission-" + n,
+    );
+    const source = f.file("backup" + n),
+      destination = f.file("restored" + n);
+    const manifest = await createGaiaCheckpoint({
+      world: f.world,
+      memory: f.memory,
+      destination: source,
+    });
+    assert.equal(manifest.world.eventSeq, receipt.eventSeq);
+    assert.equal(manifest.memory.eventSeq, n + 1);
+    await restoreGaiaCheckpoint({ source, destination });
+    const restored = f.keep(
+      new WorldKernel(path.join(destination, "gaia.sqlite"), {
+        readOnly: true,
+      }),
+    );
+    assert.equal(
+      societyView(restored, a).commissions[0].status,
+      n ? "fulfilled" : "delivered",
+    );
+    assert.equal(
+      societyView(restored, n ? a : b).items.find(
+        (i) => i.id === item.target && i.owned,
+      ).version,
+      n + 1,
+    );
+    assert.equal(
+      restored.db
+        .prepare(
+          "SELECT count(*) n FROM property_transfers WHERE source='commission'",
+        )
+        .get().n,
+      n,
+    );
+    assert.equal(
+      restored.db.prepare("SELECT sum(quantity) n FROM pack_materials").get().n,
+      1,
+    );
+    assert.deepEqual(restored.db.prepare("PRAGMA foreign_key_check").all(), []);
+  }
+});
