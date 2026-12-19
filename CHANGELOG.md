@@ -8,7 +8,7 @@
 
 ## 0.8.0（2026-12-20）
 
-### 发布 QQ Agents 0.8.0 · Project Gaia II
+### 发布 QQ Agents 0.8.0 · Project Gaia II（[#593](https://github.com/wangyufengsky/qq-agents/pull/593)）
 
 本次同步应用和锁文件版本，完整落地 Project Gaia II 六阶段：跨回合联合办展（Continuum）、系列展与自由结社（Guild）、自由造物与展厅摆件（Forge）、展厅寻宝双端玩法（Genesis II）、邻里委托与自愿交换（Industry），以及系列传承与无死锁接棒（Civilization）。同时新增 OpenCode 2 与 Claude Code 的 ACP 后端支持和 DSH CLI 可选模式，修复 DSH 首次重连超时、世界 NPC 会话续接与输出上限问题；星屿新增日常纪念照与留言板背签，QQ 可回看世界对话并阅读书房小说（两项工具默认关闭、按需单独授权）。从 0.7.x 升级沿用世界库 v11，首次可写打开时自动补建相关表与索引，升级前请做完整备份；回退需配对升级前的数据与媒体备份，使用 DSH 的实例需同步更新完整 DSH bundle，Docker 部署需重建镜像，0.6.0 实例请先阅读统一世界升级指南。
 
