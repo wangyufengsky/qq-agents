@@ -1060,7 +1060,7 @@ test("Industry removes only changed readiness and its drafts while the revision 
   assert.equal(historyRows(store, second).length, before);
 });
 
-test("Industry pages the inbox before dropping local actions or offering blind confirmation", async (t) => {
+async function industryScene(t) {
   const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
   const { hunt } = await import("./fixtures/hall-game.mjs");
   const { runtime } = fixture(t, {
@@ -1114,6 +1114,95 @@ test("Industry pages the inbox before dropping local actions or offering blind c
     itemId = make(second);
   act(first, "exhibition.create", { theme: "合展", placeId: "garden" });
   act(first, "game.create", hunt);
+  return {
+    requester,
+    maker,
+    act,
+    observe,
+    price,
+    itemId,
+    wireBytes: () => bytes,
+  };
+}
+
+for (const [count, opts] of [
+  [47, { detail: "l1", focus: "society" }],
+  [42, { detail: "full" }],
+]) {
+  test(
+    "Industry keeps inventory and live actions at the " +
+      count +
+      " template wire boundary",
+    async (t) => {
+      const { maker, act, observe, itemId } = await industryScene(t);
+      for (let i = 2; i < count; i++)
+        act(second, "template.create", {
+          name: "花架" + i,
+          description: "一".repeat(240),
+        });
+      const drafts = (data) =>
+        [data.society, ...(opts.detail === "full" ? [data] : [])].map(
+          (section) => section.availableActions,
+        );
+      const craft = (d) => d.action === "template.craft";
+      const baseline = await observe(maker, opts);
+      for (const actions of drafts(baseline))
+        assert.equal(actions.filter(craft).length, count);
+      const target = act(first, "commission.create", {
+        title: "请帮我做一座带小铜铃的木花架，准备放在窗边展厅的入口处",
+        recipient: second,
+      }).target;
+      for (const status of ["requested", "accepted"]) {
+        const data = await observe(maker, opts);
+        const s = data.society;
+        assert.deepEqual(s.templates, baseline.society.templates);
+        assert.equal(s.games.length, 1);
+        assert.equal(s.items.length, 2);
+        const item = s.items.find((row) => row.id === itemId && row.owned);
+        assert.ok(item);
+        assert.equal(s.commissions[0].status, status);
+        for (const actions of drafts(data)) {
+          assert.ok(actions.some(craft));
+          assert.ok(actions.filter(craft).length < count);
+          assert.ok(
+            actions.some(
+              (d) => d.action === "item.place" && d.target === itemId,
+            ),
+          );
+          assert.ok(
+            actions.some(
+              (d) =>
+                d.target === target &&
+                (status === "requested"
+                  ? d.decision === "accept"
+                  : d.action === "commission.fulfill"),
+            ),
+          );
+        }
+        const detail = await observe(maker, s.commissions[0].observe);
+        if (status === "requested") {
+          const accept = detail.availableActions.find(
+            (d) => d.decision === "accept",
+          );
+          act(second, accept.action, accept);
+        } else {
+          const fulfill = detail.availableActions.find(
+            (d) => d.action === "commission.fulfill",
+          );
+          assert.equal(
+            act(second, fulfill.action, { ...fulfill, itemId: item.id })
+              .commissionStatus,
+            "fulfilled",
+          );
+        }
+      }
+    },
+  );
+}
+
+test("Industry pages the inbox before dropping local actions or offering blind confirmation", async (t) => {
+  const { requester, maker, act, observe, price, itemId, wireBytes } =
+    await industryScene(t);
   const target = act(first, "commission.create", {
     recipient: second,
     title: "花架",
@@ -1133,10 +1222,13 @@ test("Industry pages the inbox before dropping local actions or offering blind c
     }).target;
   const modes = [{ detail: "l1", focus: "society" }, { detail: "full" }];
   const confirms = (d) => d.decision === "confirm";
-  // Force the last summary variant by fitting just under the measured single-row wire.
+  // First shed duplicate drafts, then force a summary below the lean wire size.
   for (const opts of modes) {
     await observe(requester, opts);
-    const summary = await observe(requester, opts, bytes - 100);
+    const lean = await observe(requester, opts, wireBytes() - 100);
+    assert.equal(lean.society.commissions[0].delivery.itemId, itemId);
+    assert.ok(lean.society.availableActions.some(confirms));
+    const summary = await observe(requester, opts, wireBytes() - 100);
     const row = summary.society.commissions[0];
     assert.equal(row.delivery, undefined);
     assert.equal(row.exchange, undefined);

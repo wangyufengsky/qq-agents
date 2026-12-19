@@ -165,8 +165,8 @@ export function commissionPage(rows, limit, compact = false) {
   };
 }
 
-/** @param {any} runtime @param {any} ctx @param {any} value @param {number} limit @param {boolean} compact */
-function projectCommissions(runtime, ctx, value, limit, compact) {
+/** @param {any} runtime @param {any} ctx @param {any} value @param {number} limit @param {boolean} compact @param {boolean} trimCraft */
+function projectCommissions(runtime, ctx, value, limit, compact, trimCraft) {
   const rows = value.society?.commissions;
   if (!rows?.length) return;
   const current = new Map(
@@ -182,8 +182,12 @@ function projectCommissions(runtime, ctx, value, limit, compact) {
   Object.assign(value.society, page);
   for (const section of [value, value.society]) {
     if (!section.availableActions) continue;
+    let craftCount = 0;
     section.availableActions = section.availableActions.filter(
       (/** @type {any} */ d) => {
+        // Every other craft draft can be rebuilt from the visible template ID and version.
+        if (trimCraft && d.action === "template.craft")
+          return ++craftCount === 1;
         if (!d.action.startsWith("commission.")) return true;
         const row = page.commissions.find((c) => c.id === d.target);
         return (
@@ -208,7 +212,14 @@ export function societyDelivery(runtime, ctx, variant, query) {
   const render = (mode = "full", limit = 24, compact = false) => {
     const value = structuredClone(output);
     if (orders && mode !== "single" && mode !== "section")
-      projectCommissions(runtime, ctx, value, limit, compact);
+      projectCommissions(
+        runtime,
+        ctx,
+        value,
+        limit,
+        compact,
+        mode === "lean" || compact,
+      );
     if (mode === "inbox")
       return {
         worldId: value.worldId,
@@ -311,6 +322,7 @@ export function societyDelivery(runtime, ctx, variant, query) {
       attempt(),
       attempt("full", 4),
       attempt("full", 1),
+      ...(output.society.templates?.length > 1 ? [attempt("lean", 1)] : []),
       attempt("full", 1, true),
       ...(games
         ? [attempt("summary", 1, true), attempt("omitGames", 1, true)]
