@@ -537,7 +537,9 @@ export function createAstralPlace({
     }
     if (facility) {
       const facilityId = facility.id;
-      facility = place.facilities.find(({ id }) => id === facilityId);
+      facility = [...place.facilities, ...(place.placedItems ?? [])].find(
+        ({ id }) => id === facilityId,
+      );
       if (!facility) return;
     }
     const previousFocus = document.activeElement;
@@ -634,6 +636,36 @@ export function createAstralPlace({
         "aria-pressed",
         String(button.value === place.privateDoorMode),
       );
+    const pieces = place.placedItems ?? [];
+    const pieceKey = JSON.stringify(pieces);
+    if (placeView.pieceKey !== pieceKey) {
+      placeView.pieceKey = pieceKey;
+      placeView.piecePanel.hidden = !pieces.length;
+      placeView.piecePanel.replaceChildren(
+        element("h3", {}, "展厅摆件"),
+        ...pieces.map((facility) => {
+          const button = element(
+            "button",
+            { type: "button", "data-astral-facility": facility.id },
+            facility.label +
+              " · " +
+              facility.work.creatorName +
+              " · " +
+              facility.work.interaction.label,
+          );
+          button.addEventListener(
+            "click",
+            () =>
+              void openFacility(
+                place,
+                { action: "facility", facility },
+                button,
+              ),
+          );
+          return button;
+        }),
+      );
+    }
     const shows = place.exhibitions ?? [];
     const key = JSON.stringify(shows);
     if (placeView.showKey !== key) {
@@ -1216,7 +1248,8 @@ export function createAstralPlace({
     stage.append(scene);
     const aside = element("aside", { class: "astral-place-aside" });
     const exhibitionPanel = element("section", { class: "astral-exhibitions" });
-    aside.append(exhibitionPanel);
+    const piecePanel = element("section", { class: "astral-pieces" });
+    aside.append(exhibitionPanel, piecePanel);
     const diy =
       place.canDesign && place.kind === "island" && place.blueprint?.grid
         ? (previousDiy ??
@@ -1259,6 +1292,7 @@ export function createAstralPlace({
       scene,
       aside,
       exhibitionPanel,
+      piecePanel,
       diy,
       worldId: data.current.world.worldId,
       subtitle,
@@ -1482,6 +1516,7 @@ export function createAstralPlace({
         sky,
         growth,
         exhibitions,
+        placedItems,
         litWindows,
         logicalMs,
         clockMoving,

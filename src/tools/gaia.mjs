@@ -167,7 +167,22 @@ export function gaiaTool(runtime, ctx, name, args) {
     }
     const social = societyCommandSchema.safeParse(args);
     if (social.success) {
-      if (social.data.action === "exhibition.create") {
+      const data = social.data;
+      if (
+        data.action === "template.create" ||
+        data.action === "template.update" ||
+        data.action === "template.craft"
+      ) {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        const use = "interaction" in data ? data.interaction : undefined;
+        for (const text of [
+          data.name,
+          data.description,
+          use?.label,
+          use?.effect,
+        ])
+          if (text) runtime.assertSafeOutput(ctx, text);
+      } else if (social.data.action === "exhibition.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         if (social.data.seriesName)
           runtime.assertSafeOutput(ctx, social.data.seriesName);

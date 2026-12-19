@@ -64,6 +64,27 @@ function enabledPack(ctx, id, version) {
   return pack;
 }
 
+/** @param {Context} ctx @param {Pack} pack @param {string} id @param {number} count */
+function debitMaterial(ctx, pack, id, count) {
+  const debit = ctx.db.prepare(`UPDATE pack_materials SET quantity=quantity-?
+ WHERE avatar=? AND pack_id=? AND pack_version=? AND material=? AND quantity-(${reserved})>=?`);
+  if (
+    !debit.run(count, ctx.actor.avatar, pack.id, pack.version, id, count)
+      .changes
+  )
+    deny(
+      "GAIA_PACK_MATERIALS",
+      `还差 ${count - stock(ctx, pack, id)} 份 ${id}（${pack.id}@${pack.version}）。`,
+    );
+}
+/** @param {Context} ctx @param {{packId:string,packVersion:number,material:string,count:number}} row */
+export function spendMaterial(ctx, row) {
+  const pack = enabledPack(ctx, row.packId, row.packVersion);
+  if (!pack.manifest.materials.some((m) => m.id === row.material))
+    deny("GAIA_PACK_UNAVAILABLE");
+  debitMaterial(ctx, pack, row.material, row.count);
+}
+
 // Holds are part of inventory until the exact design wins its vote.
 const reserved = `CASE WHEN material='garden-clipping' THEN EXISTS(
   SELECT 1 FROM creation_space_proposals p JOIN events e ON e.seq=p.root_seq
@@ -136,14 +157,8 @@ function craft(ctx, pack, { recipeId, name, description }) {
   if (!recipe) deny();
   const model = pack.manifest.items.find(({ id }) => id === recipe.itemId);
   if (!model) deny("GAIA_PACK_UNAVAILABLE");
-  const debit = db.prepare(`UPDATE pack_materials SET quantity=quantity-?
-    WHERE avatar=? AND pack_id=? AND pack_version=? AND material=? AND quantity-(${reserved})>=?`);
-  for (const { id, count } of recipe.materials) {
-    if (
-      !debit.run(count, actor.avatar, pack.id, pack.version, id, count).changes
-    )
-      deny("GAIA_PACK_MATERIALS");
-  }
+  for (const { id, count } of recipe.materials)
+    debitMaterial(ctx, pack, id, count);
   const target = outputId("pack-item");
   createSocietyItem(ctx, {
     id: target,

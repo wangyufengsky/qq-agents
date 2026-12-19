@@ -1,4 +1,5 @@
 // @ts-check
+import { templateAction, templatesFor } from "./forge.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
 import { standAction, standLoans } from "./stand-loans.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
@@ -39,6 +40,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("template.")) return templateAction(ctx, args);
   if (args.action.startsWith("exhibition.")) return exhibitionAction(ctx, args);
   if (args.action.startsWith("stand.")) return standAction(ctx, args);
   if (args.action.startsWith("care.")) return careAction(ctx, args);
@@ -143,7 +145,12 @@ export function societyAct(
     } catch (error) {
       if (!isRejection(error)) throw error;
       db.exec("ROLLBACK TO society_command");
-      result = { ...receipt, status: "rejected", reason: error.message };
+      result = {
+        ...receipt,
+        status: "rejected",
+        reason: error.message,
+        ...(error.feedback && { feedback: error.feedback }),
+      };
     }
     db.exec("RELEASE society_command");
     db.prepare(
@@ -317,7 +324,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -330,6 +337,7 @@ function drafts(
     careRequests: care,
     standLoans: loans,
     exhibitions: shows,
+    templates,
   },
   eligible,
 ) {
@@ -363,6 +371,7 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
+  for (const t of templates) add("template.craft", t);
   for (const entry of shows) {
     if (entry.expiredAtMs !== undefined)
       out.push({ action: "exhibition.create", renewedFrom: entry.id });
@@ -476,6 +485,7 @@ function drafts(
       entry.placement === "public" &&
       entry.placeId === ctx.actor.place &&
       ctx.actor.publicPlace;
+    if (here && entry.usable) add("item.use", entry);
     if (here && entry.using) add("item.release", entry);
     if (here && !entry.using && entry.occupied < entry.useLimit)
       add("item.claim", entry);
@@ -540,6 +550,7 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const result = {
+      templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),
       standLoans: standLoans(ctx),

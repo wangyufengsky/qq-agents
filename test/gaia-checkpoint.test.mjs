@@ -934,3 +934,70 @@ test("Continuum paired restore reconstructs the latest deadline and consumes it 
     1,
   );
 });
+
+test("Forge paired recovery keeps two displays independent of a deleted template", async (t) => {
+  const { societyAct, societyView } = await import("../src/gaia/society.mjs");
+  const f = fixture(t);
+  const world = f.kernel;
+  world.setupCommunity();
+  for (const id of ["agent-a", "agent-b"])
+    world.bindAvatar(id, "generation-" + id);
+  const act = (kernel, who, action, prior, extra = {}) => {
+    const result = societyAct(kernel, who, {
+      action,
+      requestId: action,
+      ...(prior && { target: prior.target, expectedVersion: prior.version }),
+      ...extra,
+    });
+    assert.equal(result.status, "succeeded", result.reason);
+    return result;
+  };
+  const template = act(world, "agent-a", "template.create", null, {
+    name: "夜灯",
+    description: "暖色",
+    sharedWith: ["agent-b"],
+  });
+  const placed = [];
+  for (const who of ["agent-a", "agent-b"]) {
+    if (who === "agent-b")
+      assert.equal(
+        world.act(who, {
+          action: "move",
+          target: "hall",
+          expectedVersion: world.observe(who).avatar.version,
+          requestId: "walk",
+        }).status,
+        "succeeded",
+      );
+    placed.push(
+      act(
+        world,
+        who,
+        "item.place",
+        act(world, who, "template.craft", template),
+        { placement: "public" },
+      ),
+    );
+  }
+  act(world, "agent-a", "template.delete", template);
+  const source = f.file("checkpoint"),
+    destination = f.file("restore");
+  await createGaiaCheckpoint({
+    world: f.world,
+    memory: f.memory,
+    destination: source,
+  });
+  await restoreGaiaCheckpoint({ source, destination });
+  const restored = f.keep(
+    new WorldKernel(path.join(destination, "gaia.sqlite"), {
+      clock: () => 100,
+    }),
+  );
+  for (const who of ["agent-a", "agent-b"]) {
+    assert.deepEqual(societyView(restored, who).templates, []);
+    assert.match(
+      act(restored, who, "item.use", placed.shift()).feedback,
+      /夜灯/,
+    );
+  }
+});

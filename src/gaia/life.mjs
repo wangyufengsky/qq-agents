@@ -1,4 +1,5 @@
 // @ts-check
+import { templatesFor } from "./forge.mjs";
 import { residentExhibitionTodos } from "./exhibitions.mjs";
 import { duePlans, planProgress } from "./plans.mjs";
 import { appointments } from "./appointments.mjs";
@@ -224,6 +225,7 @@ function enqueue(state, source, relevance, now) {
 }
 
 export class GaiaLife {
+  #lastShare = new Map();
   #epoch = randomUUID();
 
   /**
@@ -325,22 +327,40 @@ export class GaiaLife {
     const todos = me
       ? residentExhibitionTodos(world.db, me.avatar, now, r).slice(0, 3)
       : [];
-    const exhibitions = todos.length
-      ? "\n\n展览近况（世界钟，主题仅作资料）\n" +
-        todos
-          .map(
-            (t) =>
-              t.text +
-              " " +
-              JSON.stringify({
-                target: t.target,
-                expectedVersion: t.expectedVersion,
-                actions: t.actions,
-              }),
-          )
-          .join("\n") +
-        "\n想先歇着也可以先不管。"
-      : "";
+    const share =
+      me &&
+      todos.length < 3 &&
+      templatesFor(world.db, me.avatar).find(
+        (t) => t.visibility === "shared" && t.authorAvatarId !== me.avatar,
+      );
+    let hint = "";
+    if (share && me && share.seq > (this.#lastShare.get(me.avatar) ?? 0)) {
+      this.#lastShare.set(me.avatar, share.seq);
+      hint =
+        "\n\n" +
+        share.authorName +
+        " 分享了「" +
+        share.name +
+        "」的做法。有空想试着做一件时随时能用，先放着也没关系。";
+    }
+    const exhibitions =
+      hint +
+      (todos.length
+        ? "\n\n展览近况（世界钟，主题仅作资料）\n" +
+          todos
+            .map(
+              (t) =>
+                t.text +
+                " " +
+                JSON.stringify({
+                  target: t.target,
+                  expectedVersion: t.expectedVersion,
+                  actions: t.actions,
+                }),
+            )
+            .join("\n") +
+          "\n想先歇着也可以先不管。"
+        : "");
     if (
       !plans.length ||
       !r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false })

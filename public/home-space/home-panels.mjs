@@ -93,8 +93,22 @@ export const homePanels = {
   library: { title: title("library"), mount: mountLibrary },
   facility: {
     title: ({ facility }) => facility.label || facility.name || "场所摆件",
-    mount(root, { place }) {
+    mount(root, { place, facility }) {
       root.append(el("p", "", "所在场所 · " + place.name));
+      const work = facility.work;
+      if (work?.template) {
+        const link = el("a", "", "看看这件物件的往事");
+        link.href = "#today/item/" + encodeURIComponent(facility.id);
+        const history = el("p");
+        history.append(link);
+        root.append(
+          el("p", "", "制作者 · " + work.creatorName),
+          el("p", "", work.description),
+          el("p", "", "用途 · " + work.interaction.label),
+          el("small", "", "按 " + work.template.authorName + " 分享的做法制成"),
+          history,
+        );
+      }
     },
   },
   habitat: { title: title("habitat"), mount: mountHabitat },

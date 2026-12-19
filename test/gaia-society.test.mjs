@@ -1821,3 +1821,180 @@ for (const mode of ["single", "repair", "oldwithdraw"])
       assert.ok(!JSON.stringify(read(other)).includes(a.source.id));
     },
   );
+
+test("Forge resolves the newest revision before access and freezes independent pieces", (t) => {
+  const f = fixture(t);
+  const baseline = new WorldKernel(f.file, { readOnly: true });
+  try {
+    assert.deepEqual(societyView(baseline, guest).templates, []);
+    assert.equal(
+      baseline.db.prepare("PRAGMA user_version").get().user_version,
+      11,
+    );
+  } finally {
+    baseline.close();
+  }
+  f.restart();
+  const spec = { name: "木花架", description: "细木条搭成" };
+  for (const bad of [
+    { itemType: "flower-stand" },
+    { name: "<img>" },
+    { description: "https://example.org" },
+    { materials: [{}] },
+    { interaction: { label: "试一试", effect: "花开", script: "x" } },
+  ])
+    assert.throws(
+      () => f.act(owner, "template.create", { ...spec, ...bad }),
+      /GAIA_ACTION_INVALID/,
+    );
+  const first = succeeded(f.act(owner, "template.create", spec));
+  assert.deepEqual(f.view(guest).templates, []);
+  const shared = succeeded(
+    command(f, owner, "template.update", first, { sharedWith: [guest] }),
+  );
+  rejected(
+    command(f, guest, "template.delete", shared),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const [draft] = f
+    .view(guest)
+    .availableActions.filter((x) => x.action === "template.craft");
+  const args = { ...draft, requestId: "make" };
+  const made = succeeded(f.act(guest, draft.action, args));
+  const placed = succeeded(
+    command(f, guest, "item.place", made, { placement: "public" }),
+  );
+  const newer = succeeded(
+    command(f, owner, "template.update", shared, {
+      name: "新花架",
+      visibility: "public",
+    }),
+  );
+  rejected(f.act(guest, draft.action, draft), "GAIA_VERSION_CONFLICT");
+  const hidden = succeeded(
+    command(f, owner, "template.update", newer, { sharedWith: [] }),
+  );
+  assert.deepEqual(f.view(guest).templates, []);
+  rejected(
+    command(f, owner, "template.delete", newer),
+    "GAIA_VERSION_CONFLICT",
+  );
+  succeeded(command(f, owner, "template.delete", hidden));
+  f.restart();
+  assert.deepEqual(f.view(owner).templates, []);
+  assert.deepEqual(f.act(guest, draft.action, args), made);
+  assert.throws(
+    () => f.act(guest, draft.action, { ...args, name: "改名" }),
+    /GAIA_REQUEST_CONFLICT/,
+  );
+  rejected(
+    command(f, guest, "template.craft", shared),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const use = succeeded(
+    command(f, other, "item.use", placed, { requestId: "look" }),
+  );
+  assert.match(use.feedback, /木花架/);
+  assert.deepEqual(
+    command(f, other, "item.use", placed, { requestId: "look" }),
+    use,
+  );
+  succeeded(command(f, owner, "item.use", placed));
+  assert.equal(
+    f.world.db
+      .prepare("SELECT count(*) n FROM events WHERE type='society.item.used'")
+      .get().n,
+    2,
+  );
+  const piece = f.view(owner).items.find((x) => x.id === made.target);
+  assert.equal(piece.version, placed.version);
+  assert.equal(piece.kind, "craft");
+  assert.equal(piece.work.template.version, 2);
+  assert.equal(piece.work.materials, undefined);
+  rejected(
+    command(
+      f,
+      owner,
+      "item.use",
+      f.view(owner).items.find((x) => x.id === bench),
+    ),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const stored = succeeded(
+    command(f, guest, "item.place", placed, { placement: "stored" }),
+  );
+  succeeded(command(f, guest, "item.give", stored, { recipient: other }));
+});
+
+test("Forge serializes simultaneous crafts and charges one last wood exactly once", async (t) => {
+  const { installWorldPack, creationAct } =
+    await import("../src/gaia/world-packs.mjs");
+  const { default: pack } = await import(
+    "../src/gaia/packs/flower-stand.json",
+    { with: { type: "json" } }
+  );
+  const f = fixture(t);
+  installWorldPack(f.world, pack);
+  const template = succeeded(
+    f.act(owner, "template.create", {
+      name: "木花架",
+      description: "花枝",
+      visibility: "public",
+      materials: [
+        { packId: pack.packId, packVersion: 1, material: "wood", count: 1 },
+      ],
+    }),
+  );
+  for (const role of [guest, other]) {
+    succeeded(
+      creationAct(f.world, role, {
+        requestId: "wood",
+        action: "materials.claim",
+        packId: pack.packId,
+        version: 1,
+      }),
+    );
+    const gate = new SharedArrayBuffer(4);
+    const workers = [1, 2].map(
+      (n) =>
+        new Worker(
+          new URL("./fixtures/gaia-society-worker.mjs", import.meta.url),
+          {
+            workerData: {
+              file: f.file,
+              agent: role,
+              gate,
+              command: {
+                requestId: role === guest ? "same" : "make" + n,
+                action: "template.craft",
+                target: template.target,
+                expectedVersion: 1,
+              },
+            },
+          },
+        ),
+    );
+    try {
+      await Promise.all(workers.map((w) => once(w, "message")));
+      const results = workers.map((w) => once(w, "message"));
+      const flag = new Int32Array(gate);
+      Atomics.store(flag, 0, 1);
+      Atomics.notify(flag, 0);
+      const receipts = (await Promise.all(results)).map(
+        ([{ result }]) => result,
+      );
+      if (role === guest) assert.deepEqual(receipts[0], receipts[1]);
+      else
+        assert.match(
+          receipts.find((r) => r.status === "rejected").feedback,
+          /还差 1 份 wood/,
+        );
+      assert.equal(
+        f.view(role).items.filter((i) => i.kind === "craft").length,
+        1,
+      );
+    } finally {
+      await Promise.all(workers.map((w) => w.terminate()));
+    }
+  }
+});

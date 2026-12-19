@@ -2768,6 +2768,18 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
               resident === "a"
                 ? [
                     {
+                      kind: "craft",
+                      id: "stand",
+                      placement: "public",
+                      placeId: "garden",
+                      work: {
+                        name: "木花架",
+                        creatorName: "海风",
+                        description: "榫卯",
+                        interaction: { label: "摆花" },
+                      },
+                    },
+                    {
                       kind: "derivative",
                       id: "test-derivative",
                       owned: true,
@@ -2830,6 +2842,11 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
               resident === "a"
                 ? [
                     {
+                      seq: 8,
+                      type: "society.item.used",
+                      relation: "public",
+                    },
+                    {
                       seq: 7,
                       type: "society.item.canceled",
                       relation: "participant",
@@ -2880,6 +2897,8 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   );
   assert.equal(await panel.getByText("outgoing-only").count(), 0);
   assert.equal(await panel.getByText("拥有的物品").count(), 1);
+  await panel.getByText(/木花架 · 海风 · 榫卯 · 摆花/).waitFor();
+  await panel.getByText(/物品 · 使用摆件/).waitFor();
   assert.equal(await panel.getByText("纪念物 · 赠送中").count(), 1);
   assert.equal(await panel.getByText("共用桌 · 使用中 1/2").count(), 1);
   assert.equal(await panel.getByText("纪念物 · 公开放置").count(), 1);

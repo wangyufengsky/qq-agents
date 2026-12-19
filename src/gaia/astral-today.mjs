@@ -35,6 +35,7 @@ const publicTypes = new Map([
   ["creation.pavilion.managed", "花亭经营变更"],
   ["creation.tea.shared", "两位居民共享花亭点心"],
   ["creation.tea.tradition", "居民提议延续花亭茶会"],
+  ["society.item.used", "使用摆件"],
   ["society.item.placed", "物品公开摆放"],
   ["society.item.stored", "物品收回"],
   ["creation.item.planted", "种下作品"],
@@ -101,7 +102,7 @@ function townPages(runtime, db, q) {
 function community(db, q, shows) {
   const rows = db
     .prepare(
-      `SELECT e.seq,e.type,e.at_ms,a.public_place AS place,a.target,a.root_seq,
+      `SELECT e.seq,e.type,e.at_ms,a.public_place AS place,a.target,a.root_seq,CASE WHEN e.type='society.item.used' THEN json_extract(e.payload,'$.title') END AS use_title,
     CASE WHEN i.placement='public' AND work.place_id=a.public_place AND e.seq=(
       SELECT a2.seq FROM society_event_audiences a2 JOIN events e2 USING(seq)
       WHERE a2.target=a.target AND e2.type IN ('society.item.placed','creation.item.planted')
@@ -158,7 +159,11 @@ function community(db, q, shows) {
       atMs,
       place,
       kind,
-      title: name ? name + " · " + source : source,
+      title: row.use_title
+        ? String(row.use_title)
+        : name
+          ? name + " · " + source
+          : source,
       ...(kind === "item" && { item: String(row.target) }),
       evidence,
     });
