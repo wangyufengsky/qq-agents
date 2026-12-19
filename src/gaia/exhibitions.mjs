@@ -1524,7 +1524,7 @@ export function seriesPage(
   if (
     seriesId &&
     seriesCursor &&
-    !/^(?:p\.[1-9]\d*\.[a-f0-9]{32}\.[a-f0-9]{32}|e\.[1-9]\d*\.\d+|h\.[1-9]\d*)$/.test(
+    !/^(?:p\.[1-9]\d*\.[a-f0-9]{32}\.[a-f0-9]{32}|e\.[1-9]\d*\.\d+|h\.[1-9]\d*)(?::[a-f0-9]{32})?$/.test(
       seriesCursor,
     )
   )
@@ -1549,7 +1549,16 @@ export function seriesPage(
   const g = index.get(seriesId);
   if (g?.pointer?.id !== seriesId) return;
   const { pointer, revision, history, published, tip } = g;
-  const [mode, n, k, next] = seriesCursor.split(".");
+  // All archive pages share the last public edition, even history pages.
+  // Private successors and unrelated events must not change the cursor.
+  const anchor = createHash("sha256")
+    .update(published.at(-1).id)
+    .digest("hex")
+    .slice(0, 32);
+  const [position, previous] = seriesCursor.split(":");
+  if (seriesCursor && previous !== anchor)
+    return { restart: true, observe: { seriesId, seriesEdition } };
+  const [mode, n, k, next] = position.split(".");
   const before = Number(n) || Infinity;
   const prior = history.filter((/** @type {any} */ h) => h.status === "active");
   const amendments = prior.filter(
@@ -1722,5 +1731,6 @@ export function seriesPage(
     nextCursor = "h." + prior[2].version;
   if (mode === "h" && amendments.length > 3)
     nextCursor = "h." + amendments[2].version;
+  if (nextCursor) nextCursor += ":" + anchor;
   return { series: { ...series, editions }, availableActions, nextCursor };
 }

@@ -730,10 +730,9 @@ test("Civilization keeps the place mounted and opens the archive from the venue 
     });
 });
 
-for (const whole of [false, true])
+for (const scenario of ["pieces", "removed", "four", "rebook", "history"])
   test(
-    "Civilization removes canceled archive content on paging, whole series " +
-      whole,
+    "Civilization removes canceled archive content on paging: " + scenario,
     async (t) => {
       const browser = await browserFor(t);
       if (!browser) return;
@@ -783,17 +782,40 @@ for (const whole of [false, true])
           selection: entries.map(({ id }) => ({ id, required: false })),
         });
       }
+      const whole = scenario === "removed";
+      const cross = ["four", "rebook"].includes(scenario);
+      const history = scenario === "history";
       const extra = { fromMs: 900000 };
-      if (!whole) {
-        const first = arrange("春灯", 1);
+      let root;
+      for (let i = 0; i < (whole ? 0 : cross ? 3 : 1); i++) {
+        const previous = arrange(
+          "春灯" + i,
+          1,
+          i
+            ? {
+                continuedFrom: extra.continuedFrom,
+                expectedVersion: extra.expectedVersion,
+              }
+            : {},
+        );
+        root ??= previous.target;
         const opened = act("exhibition.open", {
-          target: first.target,
-          expectedVersion: first.version,
+          target: previous.target,
+          expectedVersion: previous.version,
         });
         extra.continuedFrom = opened.target;
         extra.expectedVersion = opened.version;
       }
-      const show = arrange("冬灯", 8, extra);
+      const show = arrange("冬灯", cross || history ? 6 : 8, extra);
+      if (history)
+        for (let i = 1; i <= 4; i++)
+          act("exhibition.series_update", {
+            target: root,
+            editionId: show.target,
+            editionVersion: show.version,
+            expectedVersion: i,
+            purpose: "改约" + i,
+          });
       const token = "test-admin-token-placeholder";
       const app = createServer({ runtime, token, allowLive: true });
       const base = "http://127.0.0.1:" + (await app.listen());
@@ -811,32 +833,64 @@ for (const whole of [false, true])
         .click();
       const dialog = page.locator("dialog.astral-series");
       await dialog.getByText(/冬灯6/).waitFor();
+      const archive = async (cursor) => {
+        const query = new URLSearchParams({
+          id: root ?? show.target,
+          ...(cursor && { cursor }),
+        });
+        const result = await fetch(base + "/api/gaia/astral-series?" + query, {
+          headers: { "x-admin-token": token },
+        });
+        assert.equal(result.status, 200);
+        return result.json();
+      };
+      const initial = await archive();
+      assert.ok(initial.nextCursor);
+      const next = await archive(initial.nextCursor);
+      if (history) assert.equal(next.series.conventionHistory.length, 1);
+      else if (cross) assert.equal(next.series.editions[0].edition, 1);
+      else assert.equal(next.series.editions[0].entries.length, 2);
       act("exhibition.close", {
         target: show.target,
         expectedVersion: show.version,
       });
+      if (scenario === "rebook")
+        act("exhibition.create", {
+          ...extra,
+          theme: "重办新展",
+          fromMs: 990000,
+        });
       const response = page.waitForResponse(
         (r) =>
           r.url().includes("astral-series?") && r.url().includes("cursor="),
       );
-      await dialog.getByText("加载更早届次").click();
+      await dialog.getByText(history ? "加载更早改动" : "加载更早届次").click();
       if (whole) {
         assert.equal((await response).status(), 404);
         await dialog.waitFor({ state: "detached" });
       } else {
-        assert.equal((await (await response).json()).restart, true);
+        const result = await (await response).json();
+        assert.equal(result.restart, true);
+        assert.equal(result.series, undefined);
         const reload = dialog.getByText("展品有变化，重新查看");
         await reload.waitFor();
-        assert.doesNotMatch(await dialog.innerText(), /冬灯|已办 2 届/);
+        assert.doesNotMatch(await dialog.innerText(), /冬灯|已办|改约/);
         await reload.click();
-        await dialog.getByText(/春灯1/).waitFor();
+        await dialog
+          .getByText(scenario === "rebook" ? /重办新展/ : /春灯01/)
+          .waitFor();
+        await dialog
+          .getByText(
+            "已办 " + (scenario === "rebook" ? 4 : cross ? 3 : 1) + " 届",
+          )
+          .waitFor();
         assert.doesNotMatch(await dialog.innerText(), /冬灯|已办 2 届/);
       }
       if (process.env.GAIA_SERIES_SCREENSHOTS)
         await page.screenshot({
           path: join(
             process.env.GAIA_SERIES_SCREENSHOTS,
-            whole ? "removed.png" : "reread.png",
+            scenario + "-reread.png",
           ),
         });
     },

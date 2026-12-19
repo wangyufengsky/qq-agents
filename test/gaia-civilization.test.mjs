@@ -454,3 +454,34 @@ test("Civilization gives the remaining partner a private close draft before sche
   );
   assert.equal(act(b, close.action, close).phase, "canceled");
 });
+
+test("Civilization history cursors ignore private successors and unrelated activity", (t) => {
+  const { act, step, opened, page, draft } = scene(t);
+  step(a, "close", opened);
+  for (let i = 0; i < 4; i++)
+    act(a, "exhibition.series_update", {
+      ...draft(a, "series_update"),
+      purpose: "改约" + i,
+    });
+  const { nextCursor } = page();
+  assert.match(nextCursor, /^h\./);
+  const read = () =>
+    page(c, { seriesCursor: nextCursor }).series.conventionHistory;
+  const prior = read();
+  assert.ok(prior.length);
+  const pending = act(a, "exhibition.create", {
+    ...draft(a, "create"),
+    theme: "私下筹备",
+  });
+  const check = () => {
+    assert.equal(page().nextCursor, nextCursor);
+    assert.deepEqual(read(), prior);
+    assert.doesNotMatch(JSON.stringify(page()), /私下筹备/);
+    assert.ok(!nextCursor.includes(pending.target));
+  };
+  check();
+  step(a, "invite", pending, { recipient: b });
+  check();
+  act(b, "template.create", { name: "无关活动", description: "春天" });
+  check();
+});
