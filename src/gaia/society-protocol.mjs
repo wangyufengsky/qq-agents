@@ -23,6 +23,11 @@ function existing(action) {
   return z.strictObject({ ...target, action: z.literal(action) });
 }
 
+// A scheme is enough to identify a URL. Bare double slashes can also separate words.
+const explicitScheme =
+  /\b(?:[a-z][a-z\d+.-]*:\/\/|(?:javascript|data|vbscript|file):)/iu;
+const networkAddress = /\bwww\.|\/\/(?:[^\s/?#]+\.[\p{L}\d]|\[[\da-f:.]+\])/iu;
+
 /** @param {number} max */
 const prose = (max) =>
   z
@@ -37,12 +42,7 @@ const prose = (max) =>
     .refine(
       (s) => !/<(?:\/?[a-z][\w:-]*(?:[\s/][^>]*)?>|[!?])|\$[({]|`/iu.test(s),
     )
-    .refine(
-      (s) =>
-        !/(?:\b(?:javascript|data|vbscript|file):|\/\/(?:\[|[\p{L}\d_-])|\bwww\.)/iu.test(
-          s,
-        ),
-    )
+    .refine((s) => !explicitScheme.test(s) && !networkAddress.test(s))
     .pipe(z.string().trim().min(1).max(max));
 const identity = { name: prose(60), description: prose(240) };
 export const interactionSchema = z.strictObject({

@@ -2079,10 +2079,14 @@ test("Forge text distinguishes ordinary prose from markup and network references
     "花架 <3",
     "手绘👩‍🎨",
     "metadata: 色卡",
+    "蓝//白",
+    "春日 //秋日",
   ])
     assert.ok(valid(text), text);
   for (const text of [
     "//example.org/a",
+    "//192.0.2.1/path",
+    "//[2001:db8::1]/",
     "https://example.org",
     "<svg onload=x>",
     "<svg/onload=x>",
@@ -2094,6 +2098,27 @@ test("Forge text distinguishes ordinary prose from markup and network references
     "a".repeat(241),
   ])
     assert.ok(!valid(text), text);
+});
+
+test("Forge rejects explicit URL schemes regardless of the first host character", () => {
+  const base = {
+    requestId: "external",
+    action: "template.create",
+    name: "花架",
+    description: "原木",
+    visibility: "public",
+  };
+  for (const url of ["https://🌸.example/", "https://%65xample.org/"]) {
+    for (const field of [
+      { description: url },
+      { interaction: { label: "看花", effect: url } },
+    ])
+      assert.equal(
+        societyCommandSchema.safeParse({ ...base, ...field }).success,
+        false,
+        JSON.stringify(field),
+      );
+  }
 });
 
 test("Forge bulk templates leave drafts for local use and exhibition invitations", (t) => {
