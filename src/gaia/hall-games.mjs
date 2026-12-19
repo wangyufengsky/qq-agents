@@ -279,7 +279,7 @@ export function hallGames(db, place, avatar, paused = false) {
   const rows = /** @type {Game[]} */ (
     db
       .prepare(
-        `SELECT ${columns} FROM hall_games g JOIN places p ON p.id=g.place_id WHERE p.access='public' AND p.id=?`,
+        `SELECT ${columns} FROM hall_games g JOIN places p ON p.id=g.place_id WHERE p.access='public' AND p.id=? ORDER BY g.rowid`,
       )
       .all(place)
   );
@@ -314,6 +314,47 @@ export function hallGames(db, place, avatar, paused = false) {
     },
   );
 }
+// A cursor can still anchor the next page after its game becomes invisible.
+/** @param {Db} db @param {string} place @param {{id:string}[]} games @param {string} [after] */
+export function gameOffset(db, place, games, after) {
+  if (!after || !games.length) return 0;
+  const index = games.findIndex((g) => g.id === after);
+  if (index >= 0) return index + 1;
+  const earlier = new Set(
+    db
+      .prepare(
+        "SELECT id FROM hall_games WHERE place_id=? AND rowid <= (SELECT rowid FROM hall_games WHERE id=? AND place_id=?)",
+      )
+      .all(place, after, place)
+      .map((row) => row.id),
+  );
+  return games.filter((g) => earlier.has(g.id)).length;
+}
+
+// Keep the complete clue trail and action identifiers on every page. Only
+// the already projected puzzles are passed here for non-author reads.
+/** @param {any} game @param {number} [part] */
+export function gameSection(game, part = 1) {
+  const content = game.definition ?? game;
+  if (!content.puzzles) return game;
+  const puzzle = content.puzzles[part - 1];
+  if (!puzzle) throw Error("GAIA_ACTION_INVALID");
+  const selector = game.definition
+    ? { gameDraft: game.id }
+    : { gameId: game.id };
+  const parts = content.puzzles.map(
+    (/** @type {any} */ p, /** @type {number} */ i) => ({
+      puzzleId: p.id,
+      observe: { ...selector, gamePart: i + 1 },
+    }),
+  );
+  const page = { ...content, puzzles: [puzzle] };
+  return {
+    ...(game.definition ? { ...game, definition: page } : page),
+    gamePart: part,
+    parts,
+  };
+}
 /** @param {Db} db @param {string} avatar @param {string} id */
 export function editGame(db, avatar, id) {
   const g = lookup(db, id);
@@ -321,6 +362,7 @@ export function editGame(db, avatar, id) {
   return {
     id,
     revision: g.revision,
+    gameVersion: g.game_version,
     status: g.status,
     placeId: g.place_id,
     definition: definition(g),

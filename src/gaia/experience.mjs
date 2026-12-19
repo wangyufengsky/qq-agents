@@ -337,7 +337,7 @@ export function offerSocietyHistory(
   );
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current @param {any} [output] */
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current @param {any} [output] @param {{current:()=>boolean,part?:number}} [gameQuery] */
 export function offerWorldExperience(
   runtime,
   ctx,
@@ -345,6 +345,7 @@ export function offerWorldExperience(
   projection,
   current,
   output = projection,
+  gameQuery,
 ) {
   const socialAction =
     ["society", "creation", "creation-scene", "subworld"].includes(
@@ -376,6 +377,7 @@ export function offerWorldExperience(
     facts,
     entries,
     projection,
+    gameQuery,
   );
 }
 
@@ -557,6 +559,7 @@ function experienceDedupe(memory, worldId, entry, avatarId) {
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
  * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:ReturnType<typeof import("./observe-compact.mjs").localAstralView>}} [scope]
+ * @param {{current:()=>boolean,part?:number}} [gameQuery]
  */
 function stageExperiences(
   runtime,
@@ -567,6 +570,7 @@ function stageExperiences(
   facts,
   entries,
   scope = projection,
+  gameQuery,
 ) {
   const { worldId, logicalMs } = scope;
   const expected = structuredClone(projection);
@@ -711,7 +715,7 @@ function stageExperiences(
     },
   ];
   runtime.stageToolOutput(ctx, projection, [
-    ...gameDelivery(runtime, ctx, variants[0]),
+    ...gameDelivery(runtime, ctx, variants[0], gameQuery),
     { value: { status: "withheld" } },
   ]);
   return projection;

@@ -644,14 +644,46 @@ test("Genesis delivery keeps regular observations and pages large games under th
     assert.equal(single.society.games[0].availableActions[0].target, id);
     assert.deepEqual(single.society.games[0].puzzles[0].choices, choices);
   }
-  for (let i = 0; i < 15; i++) await create({});
+  // The single game fits, but the resident's templates take the full wire
+  // over budget. Following the offered query must not loop back to itself.
+  for (let i = 0; i < 24; i++)
+    await runtime.callTool(player, "gaia_act", {
+      requestId: randomUUID(),
+      action: "template.create",
+      name: "纸艺风车" + i,
+      description: "纸制的花园风车",
+    });
+  const list = await deliver(await observe({ detail: "l1", focus: "society" }));
+  for (const summary of list.society.games) {
+    const single = await deliver(await observe(summary.observe));
+    const game = single.society.games[0];
+    assert.equal(game.id, summary.id);
+    assert.equal(game.gameVersion, 1);
+    assert.equal(game.availableActions[0].operation, "start");
+    assert.equal(game.puzzles.length, 5);
+  }
+  for (let i = 0; i < 36; i++) await create({});
   const page = await deliver(await observe({ detail: "l0" }));
+  const cursor = page.gamePage.nextAfter;
+  adminHallGame(runtime, {
+    operation: "disable",
+    gameId: cursor,
+    requestId: randomUUID(),
+  });
   const next = await deliver(
-    await observe({ detail: "l0", gameAfter: page.gamePage.nextAfter }),
+    await observe({ detail: "l0", gameAfter: cursor }),
+  );
+  const last = await deliver(
+    await observe({ detail: "l0", gameAfter: next.gamePage.nextAfter }),
+  );
+  assert.deepEqual(
+    [page, next, last].map((p) => p.seen.games.length),
+    [16, 16, 6],
   );
   assert.equal(
-    new Set([...page.seen.games, ...next.seen.games].map((g) => g.id)).size,
-    17,
+    new Set([page, next, last].flatMap((p) => p.seen.games.map((g) => g.id)))
+      .size,
+    38,
   );
   const staged = await observe({ detail: "full" });
   let index = 0;
@@ -733,4 +765,135 @@ test("Genesis writes ordinary play experiences only for delivered live runs", as
       change === "none" ? 1 : 0,
     );
   }
+});
+
+test("Genesis oversized clues, puzzles and author drafts remain playable through bounded MCP pages", async (t) => {
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const { runtime, store } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const player = context(runtime, second),
+    author = context(runtime, first);
+  const stage = (ctx, args, name = "gaia_observe") =>
+    runtime.callTool(ctx, name, args, { deferInput: true });
+  const deliver = async (ctx, raw) => {
+    const { wire, receipt } = await finalizeMcpOutput(
+      { finalizeToolOutput: (v, o) => runtime.finalizeToolOutput(ctx, v, o) },
+      raw,
+      undefined,
+      65024,
+    );
+    assert.ok(Buffer.byteLength(JSON.stringify(wire)) <= 65024);
+    const text = wire.content[0].text;
+    if (receipt) assert.ok(runtime.commitToolOutput(ctx, receipt, text));
+    return JSON.parse(text);
+  };
+  const call = async (ctx, args, name) =>
+    deliver(ctx, await stage(ctx, args, name));
+  const clues = Array.from({ length: 8 }, (_, i) => ({
+    id: "clue-" + i + "x".repeat(72),
+    label: "灯".repeat(60),
+    locationHint: "路".repeat(120),
+    text: "文".repeat(499) + i,
+  }));
+  const choices = Array.from({ length: 20 }, (_, i) => "字".repeat(118) + i);
+  const puzzles = Array.from({ length: 5 }, (_, i) => ({
+    id: "p" + i,
+    prompt: "题".repeat(300),
+    choices,
+    correctAnswer: choices[i],
+    hint: "想".repeat(160),
+    requiresClues: clues.map((c) => c.id),
+  }));
+  const { target } = await call(
+    author,
+    {
+      action: "game.create",
+      title: "大展厅",
+      description: "述".repeat(400),
+      clues,
+      puzzles: [{ id: "q", prompt: "谁", acceptedAnswers: ["你"] }],
+      requestId: randomUUID(),
+    },
+    "gaia_act",
+  );
+  await call(
+    author,
+    {
+      action: "game.update",
+      target,
+      expectedVersion: 1,
+      puzzles,
+      requestId: randomUUID(),
+    },
+    "gaia_act",
+  );
+  const draft = await call(author, { gameDraft: target });
+  assert.equal(draft.parts.length, 5);
+  for (const { observe } of draft.parts) {
+    const page = await call(author, observe);
+    assert.deepEqual(page.definition.puzzles, [puzzles[observe.gamePart - 1]]);
+    await assert.rejects(stage(player, observe));
+  }
+  const get = async (query = { gameId: target }) =>
+    (await call(player, query)).society.games[0];
+  const play = async (action, extra = {}) =>
+    call(player, { ...action, ...extra, requestId: randomUUID() }, "gaia_act");
+  let game = (await play((await get()).availableActions[0])).game;
+  const runId = game.runId;
+  for (const [i, clue] of clues.entries()) {
+    const receipt = await play(
+      game.availableActions.find((a) => a.clueId === clue.id),
+    );
+    game = receipt.game;
+    const replay = await call(
+      player,
+      { requestId: receipt.requestId },
+      "gaia_action_status",
+    );
+    for (const delivered of [game, replay.game, await get()]) {
+      assert.equal(delivered.clues[i].text, clue.text);
+      assert.equal(delivered.runId, runId);
+      assert.equal(delivered.gameVersion, 2);
+      assert.doesNotMatch(
+        JSON.stringify(delivered),
+        /correctAnswer|acceptedAnswers/,
+      );
+    }
+  }
+  assert.equal(game.parts.length, 5);
+  const pending = await stage(player, game.parts[0].observe);
+  const pendingDraft = await stage(author, draft.parts[0].observe);
+  for (const { puzzleId, observe } of game.parts) {
+    const page = await get(observe);
+    assert.equal(page.puzzles[0].id, puzzleId);
+    const action = page.availableActions.find((a) => a.puzzleId === puzzleId);
+    game = (
+      await play(action, {
+        answer: page.puzzles[0].choices[observe.gamePart - 1],
+      })
+    ).game;
+  }
+  assert.ok(game.ending);
+  assert.equal(
+    historyRows(store, second).filter(
+      (e) => e.societyFact.type === "society.game.solved",
+    ).length,
+    1,
+  );
+  await call(
+    author,
+    {
+      action: "game.update",
+      target,
+      expectedVersion: 2,
+      status: "disabled",
+      requestId: randomUUID(),
+    },
+    "gaia_act",
+  );
+  assert.deepEqual((await deliver(player, pending)).society.games, []);
+  assert.equal((await deliver(author, pendingDraft)).status, "withheld");
 });

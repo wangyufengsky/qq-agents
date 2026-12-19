@@ -1,4 +1,5 @@
 // @ts-check
+import { gameOffset } from "./hall-games.mjs";
 import { publishedGatheringPhoto } from "../home/astral-gazette.mjs";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -311,9 +312,12 @@ export class GaiaHost {
     return this.#readBound(agentId, (world) => {
       const view = this.observeFor(agentId, ctx, options.itemAfter);
       const all = view.society.games;
-      const offset = options.gameAfter
-        ? all.findIndex((g) => g.id === options.gameAfter) + 1
-        : 0;
+      const offset = gameOffset(
+        world.db,
+        view.place.id,
+        all,
+        options.gameAfter,
+      );
       const games = options.gameId
         ? all.filter((g) => g.id === options.gameId)
         : all.slice(offset, offset + 16);
