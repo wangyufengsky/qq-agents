@@ -1,3 +1,4 @@
+import { updateGamePanel } from "./astral-game-panel.mjs";
 import {
   astralHref,
   atlasHref,
@@ -636,6 +637,7 @@ export function createAstralPlace({
         "aria-pressed",
         String(button.value === place.privateDoorMode),
       );
+    updateGamePanel(placeView.gamePanel, place.games ?? [], data);
     const pieces = place.placedItems ?? [];
     const pieceKey = JSON.stringify(pieces);
     if (placeView.pieceKey !== pieceKey) {
@@ -1249,7 +1251,8 @@ export function createAstralPlace({
     const aside = element("aside", { class: "astral-place-aside" });
     const exhibitionPanel = element("section", { class: "astral-exhibitions" });
     const piecePanel = element("section", { class: "astral-pieces" });
-    aside.append(exhibitionPanel, piecePanel);
+    const gamePanel = element("section", { class: "astral-games" });
+    aside.append(exhibitionPanel, piecePanel, gamePanel);
     const diy =
       place.canDesign && place.kind === "island" && place.blueprint?.grid
         ? (previousDiy ??
@@ -1293,6 +1296,7 @@ export function createAstralPlace({
       aside,
       exhibitionPanel,
       piecePanel,
+      gamePanel,
       diy,
       worldId: data.current.world.worldId,
       subtitle,
@@ -1517,6 +1521,7 @@ export function createAstralPlace({
         growth,
         exhibitions,
         placedItems,
+        games,
         litWindows,
         logicalMs,
         clockMoving,

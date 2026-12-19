@@ -1,6 +1,8 @@
 // @ts-check
 import { createHash } from "node:crypto";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
+import { hallGames, gameSummary, gameSection } from "./hall-games.mjs";
+import { requireActor, state } from "./society-state.mjs";
 import { societyView } from "./society.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
@@ -128,10 +130,114 @@ export function societySnapshotStillVisible(current, prior) {
     );
     if (!now || JSON.stringify(now) !== JSON.stringify(priorShow)) return false;
   }
-  const visibleFacts = new Set(
-    current.society.history.map((/** @type {{seq:number}} */ { seq }) => seq),
-  );
-  return prior.society.history.every((/** @type {{seq:number}} */ { seq }) =>
-    visibleFacts.has(seq),
-  );
+  // stageExperiences checks each delivered fact by sequence, including those
+  // pushed off the recent page by new activity during encoding.
+  return true;
+}
+
+// Only compare the fields actually offered. Game actions live under each game,
+// so removing a stale game removes its drafts without affecting the rest.
+/** @param {any} runtime @param {any} ctx @param {any} variant @param {{current:()=>boolean,part?:number}} [query] */
+export function gameDelivery(runtime, ctx, variant, query) {
+  const output = variant.expected;
+  if (
+    !(output.action === "game.play" && output.game) &&
+    !output.seen?.games?.length &&
+    !output.society?.games?.length
+  )
+    return [variant];
+  const render = (mode = "full") => {
+    const world = runtime.gaia.worldFor(ctx.agentId);
+    const actor = requireActor(world.db, ctx.agentId);
+    const current = new Map(
+      hallGames(world.db, actor.place, actor.avatar, state(world).paused).map(
+        (game) => [game.id, game],
+      ),
+    );
+    const value = structuredClone(output);
+    /** @param {any} entry */
+    const visible = (entry) => {
+      const latest = current.get(entry.id);
+      return (
+        latest &&
+        Object.keys(entry).every(
+          (k) => JSON.stringify(entry[k]) === JSON.stringify(latest[k]),
+        )
+      );
+    };
+    if (value.game && !visible(value.game)) delete value.game;
+    if (value.society?.games)
+      value.society.games = value.society.games.filter(visible);
+    if (value.seen?.games) value.seen.games = value.seen.games.filter(visible);
+    if (mode === "single" || mode === "section") {
+      if (value.society) {
+        const games = value.society.games;
+        return {
+          worldId: value.worldId,
+          society: {
+            games:
+              mode === "single"
+                ? games
+                : games.map((/** @type {any} */ g) =>
+                    gameSection(g, query?.part),
+                  ),
+          },
+        };
+      }
+      if (value.game) value.game = gameSection(value.game);
+    }
+    if (mode === "nearby") delete value.society.templates;
+    if (mode === "summary" && value.society?.games) {
+      value.society.games = value.society.games.map(
+        (/** @type {any} */ game) => ({
+          ...gameSummary(game),
+          observe: { gameId: game.id },
+        }),
+      );
+    }
+    return value;
+  };
+  // Re-render once if visibility changed while the first wire was encoding.
+  const attempt = (mode = "full") => {
+    // A game-only read conveys no surroundings, so it grants no observation
+    // experience and depends only on the active player's local game access.
+    const isolated = query && (mode === "single" || mode === "section");
+    const current = isolated ? query.current : variant.current;
+    let delivered = false;
+    let sent = "";
+    return {
+      ...variant,
+      render() {
+        const value = render(mode);
+        delivered = Boolean(value.game);
+        sent = JSON.stringify(value);
+        return value;
+      },
+      current: () =>
+        current() && (!sent || sent === JSON.stringify(render(mode))),
+      commit: isolated
+        ? undefined
+        : () => variant.commit(delivered && Boolean(render(mode).game)),
+    };
+  };
+  if (query) {
+    if (query.part) return [attempt("section"), attempt("section")];
+    return [
+      attempt(),
+      attempt("nearby"),
+      attempt("single"),
+      attempt("section"),
+    ];
+  }
+  // A busy hall must not take unrelated observations over the wire budget.
+  const stable = structuredClone(output);
+  delete stable.game;
+  if (stable.society) stable.society.games = [];
+  if (stable.seen) delete stable.seen.games;
+  return [
+    attempt(),
+    attempt(),
+    attempt(output.game ? "section" : "summary"),
+    { ...variant, value: stable, expected: stable },
+  ];
 }

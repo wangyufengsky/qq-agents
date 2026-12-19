@@ -328,7 +328,7 @@ export function createToday(data) {
     signature = snapshot;
     next = v.next;
     const additions = v.entries.filter((e) =>
-      ["growth", "item", "space"].includes(e.kind),
+      ["growth", "item", "space", "game"].includes(e.kind),
     );
     if (location.hash === "#today" && additions.length) {
       const group = el("section");

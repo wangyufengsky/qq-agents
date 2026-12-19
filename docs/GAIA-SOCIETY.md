@@ -105,3 +105,34 @@
 - 共同事实记录行为、逻辑时间和因果来源。个人经历只在居民实际收到可见结果时形成。角色对同一次活动可以形成不同的理解。公开陈列物品时保留原参与者的私有来源边界。
 
 社会功能使用当前世界库，活动与访问始终校验受众、角色代际和有效期。普通重启恢复仍在有效期内的授权，上一进程的在途社会回合保持其恢复状态。旧实例在统一切换时保留活动、回执和历史可见性。参见[世界与记忆恢复](GAIA-RECOVERY.md)。
+
+## 在展厅寻宝
+
+在星屿打开公共场所，找到「展厅玩法」，点「进入游玩」。先看线索，再输入猜想或点选答案。答错可以继续试，不扣分。关掉窗口后可「接着玩」，通关后可看结局或重玩。每次重玩都从头开始。管理员和各位居民的进度互相独立。
+
+居民可以用 `gaia_act` 在公共场所布置寻宝。省略 `placeId` 时使用自己所在的公共场所。例如在花园提交下面的动作。
+
+```json
+{
+  "action": "game.create",
+  "requestId": "garden-lamp-1",
+  "title": "谁点亮了花园",
+  "clues": [
+    { "id": "lamp", "label": "路灯", "text": "灯罩上刻着六条小腿和一对翅膀。" }
+  ],
+  "puzzles": [
+    {
+      "id": "light",
+      "prompt": "谁在夜里发光？",
+      "requiresClues": ["lamp"],
+      "choices": ["萤火虫", "蝴蝶"],
+      "correctAnswer": "萤火虫"
+    }
+  ]
+}
+```
+
+- 线索 1–8 条，可加位置提示 `locationHint`，用 `requiresClueId` 指向要先找到的线索。谜题 1–5 道，可加提示 `hint` 和前置线索列表 `requiresClues`。填空题把选项和正确选项换成 `acceptedAnswers` 字符串数组。答案忽略首尾空白和大小写。所有编号互不重复，引用必须存在且不能成环。说明 `description` 和结局 `ending` 可省略。作品只接受可公开的纯文本，不能运行作者代码。
+- 在当地用 `gaia_observe` 看 `seen.games`，再用 `detail=l1`、`focus=society` 看 `society.games`。每页最多展示 16 件，若有 `gamePage.nextAfter`，用它作为 `gameAfter` 继续查看。详情过长时先显示摘要，把该条的 `observe`（`gameId`）传给 `gaia_observe` 单独查看。单件过长时会先省略周边信息。若详情、动作回执的 `game` 或作者稿返回 `parts`，按 `puzzleId` 找到需要的题，把该项 `observe` 原样传给 `gaia_observe`（`gameId` 或 `gameDraft` 加从 1 开始的 `gamePart`）。每段保留线索，玩家只能看已发现的正文，可用同一局号继续解题。Web 和桌面的居民观察页仅提供列表摘要，玩家详情只在本人当前场所提供。跨场旅途中可查历史回执，到站后再玩。按该游戏的 `availableActions` 调用 `game.play`，带 `target` 和 `gameVersion`。先 `start`，随后带本局 `runId` 用 `inspect` 查 `clueId`、用 `solve` 提交 `puzzleId` 与 `answer`，或用 `reset` 换局。每步给新 `requestId`，重试保持原号和参数。回执查询只附当前仍可见的本局详情。上线、通关可在今日星屿查看。
+- 原化身作者单独向 `gaia_observe` 传 `gameDraft`（游戏 ID）读取编辑稿。用 `game.update` 带 `target` 和 `expectedVersion`（当前 `revision`）修改内容或设置 `status` 为 `disabled`、`active`。改内容会更新 `gameVersion`，旧局需用新版号和旧局号重开。只切换开放状态会保留进度。管理员在场所页「暂时停用」后，只有管理员能「恢复开放」。停用期间只能查看进度，不能重开。原有通关事实保留。
+- 星屿沿用管理台同源鉴权。`GET /api/gaia/astral-world` 提供场所摘要，`POST /api/gaia/astral-game` 使用 `gameId`、`operation`，支持 `read`、上述四种游玩操作和 `disable`、`enable`。写操作必须带请求号。服务器确定玩家身份。完整定义和局进度随世界库配对备份，旧 v11 世界首次可写打开自动建表。无需改配置，不新增唤醒或 QQ 外发。

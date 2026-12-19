@@ -30,6 +30,7 @@ import {
   saveWorkshopNpc,
   workshopNpcCatalog,
 } from "./gaia/astral-workshop-npcs.mjs";
+import { adminHallGame } from "./gaia/hall-games.mjs";
 import { adminAstralPost } from "./gaia/astral-post.mjs";
 import { astralToday, todayQuery } from "./gaia/astral-today.mjs";
 import { astralChronicle } from "./gaia/astral-town.mjs";
@@ -2165,6 +2166,10 @@ export function createServer({
         return sendProjection(
           projection ? { ...world, homeProjection: projection } : world,
         );
+      }
+      if (url.pathname === "/api/gaia/astral-game") {
+        if (req.method !== "POST") return deny("METHOD", 405);
+        return send(adminHallGame(runtime, await readBody(4096)));
       }
       if (url.pathname === "/api/gaia/astral-post") {
         if (req.method !== "POST") return deny("METHOD", 405);

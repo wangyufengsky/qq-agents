@@ -1,4 +1,5 @@
 // @ts-check
+import { gameSummary } from "./hall-games.mjs";
 import { z } from "zod";
 import { societyItemCursor } from "./society-protocol.mjs";
 
@@ -26,13 +27,16 @@ export function habitatClientView(runtime, agentId, itemAfter) {
     )
   )
     return { available: false };
+  const view = runtime.gaia.observeFor(
+    agentId,
+    undefined,
+    societyItemCursor.optional().parse(itemAfter),
+  );
+  // The operator is observing a resident, not playing as that resident.
+  const games = view.society.games.map(gameSummary);
   return {
     available: true,
-    view: runtime.gaia.observeFor(
-      agentId,
-      undefined,
-      societyItemCursor.optional().parse(itemAfter),
-    ),
+    view: { ...view, society: { ...view.society, games } },
   };
 }
 

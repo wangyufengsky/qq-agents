@@ -1,4 +1,5 @@
 // @ts-check
+import { gameDelivery } from "./society-role.mjs";
 import { legacyGardenReplay } from "./property-economy.mjs";
 import { offerGardenSurprises } from "./garden-observations.mjs";
 import {
@@ -336,7 +337,7 @@ export function offerSocietyHistory(
   );
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current @param {any} [output] */
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current @param {any} [output] @param {{current:()=>boolean,part?:number}} [gameQuery] */
 export function offerWorldExperience(
   runtime,
   ctx,
@@ -344,6 +345,7 @@ export function offerWorldExperience(
   projection,
   current,
   output = projection,
+  gameQuery,
 ) {
   const socialAction =
     ["society", "creation", "creation-scene", "subworld"].includes(
@@ -375,6 +377,7 @@ export function offerWorldExperience(
     facts,
     entries,
     projection,
+    gameQuery,
   );
 }
 
@@ -556,6 +559,7 @@ function experienceDedupe(memory, worldId, entry, avatarId) {
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {()=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
  * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:ReturnType<typeof import("./observe-compact.mjs").localAstralView>}} [scope]
+ * @param {{current:()=>boolean,part?:number}} [gameQuery]
  */
 function stageExperiences(
   runtime,
@@ -566,11 +570,14 @@ function stageExperiences(
   facts,
   entries,
   scope = projection,
+  gameQuery,
 ) {
   const { worldId, logicalMs } = scope;
   const expected = structuredClone(projection);
   const history = facts.map((fact) => {
     const entry = societyExperience(fact);
+    if (fact.type === "society.game.solved" && fact.relation === "participant")
+      entry.body = "我在展厅解开了全部谜题，寻宝通关了。";
     if (
       fact.type === "society.item.used" &&
       projection.action === "item.use" &&
@@ -599,12 +606,12 @@ function stageExperiences(
       return false;
     }
   };
-  runtime.stageToolOutput(ctx, projection, [
+  const variants = [
     {
       value: projection,
       expected,
       current: authorized,
-      commit() {
+      commit(gameDelivered = false) {
         if (!authorized()) return false;
         const memory = runtime.memory.bind(ctx.agentId);
         if (
@@ -633,7 +640,15 @@ function stageExperiences(
           : undefined;
         memory.store.transaction(() => {
           const connectionId = runtime.agent(ctx.agentId).connectionId;
-          for (const entry of [...entries, ...history]) {
+          // A replay without a live game is still a valid receipt, but not a
+          // fresh experience. Solved facts are independent of the current run.
+          const actions =
+            expected.action === "game.play" &&
+            expected.status === "succeeded" &&
+            !gameDelivered
+              ? []
+              : entries;
+          for (const entry of [...actions, ...history]) {
             const source = societyFact(entry.payload.societyFact);
             if (source?.type === "society.item.delivered" && source.entityId) {
               const ref = propertyGiftRef({
@@ -698,6 +713,9 @@ function stageExperiences(
         return true;
       },
     },
+  ];
+  runtime.stageToolOutput(ctx, projection, [
+    ...gameDelivery(runtime, ctx, variants[0], gameQuery),
     { value: { status: "withheld" } },
   ]);
   return projection;

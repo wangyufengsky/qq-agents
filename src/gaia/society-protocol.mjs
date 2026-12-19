@@ -71,6 +71,60 @@ const recipe = z.strictObject({
   interaction: interactionSchema.optional(),
 });
 const capacity = z.number().int().min(2).max(8);
+const answer = prose(120);
+export const hallDefinition = z.strictObject({
+  title: prose(80),
+  description: prose(400).optional(),
+  ending: prose(500).optional(),
+  clues: z
+    .array(
+      z.strictObject({
+        id: key,
+        label: prose(60),
+        text: prose(500),
+        locationHint: prose(120).optional(),
+        requiresClueId: key.optional(),
+      }),
+    )
+    .min(1)
+    .max(8),
+  puzzles: z
+    .array(
+      z.strictObject({
+        id: key,
+        prompt: prose(300),
+        hint: prose(160).optional(),
+        requiresClues: z.array(key).max(8).optional(),
+        acceptedAnswers: z.array(answer).min(1).max(20).optional(),
+        choices: z.array(answer).min(2).max(20).optional(),
+        correctAnswer: answer.optional(),
+      }),
+    )
+    .min(1)
+    .max(5),
+});
+const play = {
+  gameVersion: target.expectedVersion,
+  runId: key.optional(),
+  clueId: key.optional(),
+  puzzleId: key.optional(),
+  answer: answer.optional(),
+};
+export const humanGameCommand = z.strictObject({
+  gameId: key,
+  operation: z.enum([
+    "read",
+    "start",
+    "inspect",
+    "solve",
+    "reset",
+    "disable",
+    "enable",
+  ]),
+  requestId: key.optional(),
+  ...play,
+  gameVersion: play.gameVersion.optional(),
+});
 export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
@@ -207,6 +261,23 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     ...target,
     action: z.literal("activity.contribute"),
     contribution: z.enum(["prepare", "tend", "reflect"]),
+  }),
+  hallDefinition.extend({
+    ...base,
+    action: z.literal("game.create"),
+    placeId: key.optional(),
+  }),
+  hallDefinition.partial().extend({
+    ...target,
+    action: z.literal("game.update"),
+    status: z.enum(["active", "disabled"]).optional(),
+  }),
+  z.strictObject({
+    ...base,
+    action: z.literal("game.play"),
+    target: key,
+    operation: z.enum(["start", "inspect", "solve", "reset"]),
+    ...play,
   }),
   recipe.extend({ ...base, action: z.literal("template.create") }),
   recipe.partial().extend({ ...target, action: z.literal("template.update") }),

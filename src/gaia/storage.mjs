@@ -11,6 +11,7 @@ import { migrateEcology } from "./ecology-storage.mjs";
 import { gardenHistorySchema } from "./garden-history.mjs";
 import { packSchema } from "./pack-storage.mjs";
 import { astralVisitorSchema } from "./astral-visitors.mjs";
+import { hallGameSchema } from "./hall-games.mjs";
 import { astralPostSchema } from "./astral-post.mjs";
 import { astralTopologySchema } from "./astral-topology-store.mjs";
 import { astralNpcSchema } from "./astral-npcs.mjs";
@@ -270,6 +271,7 @@ export function openWorldDatabase(
         astralNavigationSchema +
         astralTownSchema +
         astralSeasonalSchema +
+        hallGameSchema +
         astralPostSchema +
         astralVisitorSchema +
         `

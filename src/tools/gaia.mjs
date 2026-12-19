@@ -6,6 +6,8 @@ import {
 } from "../gaia/experience.mjs";
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
+import { editGame, gameSection } from "../gaia/hall-games.mjs";
+import { requireActor } from "../gaia/society-state.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
 import { astralPost, astralPostCommand } from "../gaia/astral-post.mjs";
 import { npcInteraction } from "../gaia/astral-npcs.mjs";
@@ -169,6 +171,28 @@ export function gaiaTool(runtime, ctx, name, args) {
     if (social.success) {
       const data = social.data;
       if (
+        data.action === "game.create" ||
+        data.action === "game.update" ||
+        data.action === "game.play"
+      ) {
+        const textFields =
+          data.action === "game.play"
+            ? [data.answer]
+            : [
+                data.title,
+                data.description,
+                data.ending,
+                data.clues,
+                data.puzzles,
+              ];
+        if (textFields.some((value) => value !== undefined)) {
+          runtime.home.rooms.assertNoProtectedSource(ctx);
+          JSON.stringify(textFields, (_, value) => {
+            if (typeof value === "string") runtime.assertSafeOutput(ctx, value);
+            return value;
+          });
+        }
+      } else if (
         data.action === "template.create" ||
         data.action === "template.update" ||
         data.action === "template.craft"
@@ -206,6 +230,41 @@ export function gaiaTool(runtime, ctx, name, args) {
   }
   if (name === "gaia_observe") {
     const options = gaiaObservationSchema.parse(args);
+    const gameAccess = () => {
+      try {
+        runtime.assertActive(ctx);
+        return available() && runtime.gaia.boundWorld(ctx.agentId) === world;
+      } catch {
+        return false;
+      }
+    };
+    if (options.gamePart && !options.gameId && !options.gameDraft)
+      throw Error("GAIA_ACTION_INVALID");
+    if (options.gameDraft) {
+      const id = options.gameDraft;
+      const read = () =>
+        editGame(world.db, requireActor(world.db, ctx.agentId).avatar, id);
+      const draft = read();
+      const revision = draft.revision;
+      const current = () => {
+        try {
+          return gameAccess() && read().revision === revision;
+        } catch {
+          return false;
+        }
+      };
+      const page = gameSection(draft, options.gamePart);
+      const result = options.gamePart ? page : draft;
+      runtime.stageToolOutput(ctx, result, [
+        ...(options.gamePart ? [page] : [draft, page]).map((value) => ({
+          value,
+          expected: structuredClone(value),
+          current,
+        })),
+        { value: { status: "withheld" } },
+      ]);
+      return result;
+    }
     if (options.history) {
       const query = { ...options.history };
       const read = () => runtime.gaia.personalHistory(ctx.agentId, query);
@@ -240,6 +299,9 @@ export function gaiaTool(runtime, ctx, name, args) {
         }
       },
       output,
+      options.gameId
+        ? { current: gameAccess, part: options.gamePart }
+        : undefined,
     );
   }
   if (name === "gaia_action_status") {

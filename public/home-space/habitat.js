@@ -17,6 +17,11 @@ const communityNames = {
   template: "造物做法",
   craft: "手作",
   "flower-stand": "木花架",
+  game: "展厅玩法",
+  solved: "通关",
+  disabled: "暂停开放",
+  enabled: "恢复开放",
+  updated: "修订",
   exhibition: "展览",
   opened: "开放",
   ended: "结束",
@@ -119,6 +124,19 @@ function showCommunity(view, element, content) {
   section(
     "同在这里的居民",
     view.residents.map((peer) => peer.name),
+  );
+  section(
+    "展厅玩法",
+    (community.games ?? []).map(
+      (g) =>
+        g.title +
+        " · " +
+        (g.status === "disabled"
+          ? "暂停开放"
+          : g.progress.state === "solved"
+            ? "已通关"
+            : "已解 " + g.progress.solved + " / " + g.puzzleCount),
+    ),
   );
   const exhibitions = community.exhibitions ?? [];
   const slotTime = (ms) =>
