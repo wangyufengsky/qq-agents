@@ -36,6 +36,13 @@ function holdsSouvenir(db, owner, type) {
   );
 }
 
+/** @param {Db} db @param {string} recipient @param {string} type */
+export function duplicateSouvenir(db, recipient, type) {
+  return (
+    Object.hasOwn(astralSouvenirs, type) && holdsSouvenir(db, recipient, type)
+  );
+}
+
 /** @param {Db} db @param {Person} owner @param {keyof typeof astralSouvenirs} type */
 export function awardAstralSouvenir(db, owner, type) {
   requireWrite(db);
@@ -106,10 +113,7 @@ export function transferPropertyOwnership(
   if (expectedVersion !== undefined && version !== expectedVersion)
     throw Error("GAIA_VERSION_CONFLICT");
   const type = String(row.item_type);
-  if (
-    Object.hasOwn(astralSouvenirs, type) &&
-    holdsSouvenir(db, recipient, type)
-  )
+  if (duplicateSouvenir(db, recipient, type))
     throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
   const storage = storageFor(db, recipient);
   db.prepare(

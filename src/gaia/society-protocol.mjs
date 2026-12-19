@@ -126,6 +126,38 @@ export const humanGameCommand = z.strictObject({
   gameVersion: play.gameVersion.optional(),
 });
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  z
+    .strictObject({
+      ...base,
+      action: z.literal("commission.create"),
+      recipient: agent,
+      title: prose(80),
+      note: prose(240).optional(),
+      templateId: key.optional(),
+      templateVersion: target.expectedVersion.optional(),
+      exchange: z
+        .discriminatedUnion("kind", [
+          z.strictObject({ kind: z.literal("none") }),
+          z.strictObject({ kind: z.literal("item"), itemId: key }),
+          z.strictObject({
+            kind: z.literal("materials"),
+            materials: materials.refine((rows) => rows.length > 0),
+          }),
+        ])
+        .optional(),
+    })
+    .refine((row) => !row.templateVersion || !!row.templateId),
+  z.strictObject({
+    ...target,
+    action: z.literal("commission.respond"),
+    decision: z.enum(["accept", "decline", "confirm", "return"]),
+  }),
+  existing("commission.cancel"),
+  z.strictObject({
+    ...target,
+    action: z.literal("commission.fulfill"),
+    itemId: key,
+  }),
   z.strictObject({
     ...base,
     action: z.literal("exhibition.create"),

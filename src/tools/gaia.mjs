@@ -6,6 +6,8 @@ import {
 } from "../gaia/experience.mjs";
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
+import { commissionPage } from "../gaia/society-role.mjs";
+import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
 import { requireActor } from "../gaia/society-state.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
@@ -208,6 +210,10 @@ export function gaiaTool(runtime, ctx, name, args) {
           runtime.home.rooms.assertNoProtectedSource(ctx);
           for (const text of texts) runtime.assertSafeOutput(ctx, text);
         }
+      } else if (data.action === "commission.create") {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, data.title);
+        if (data.note) runtime.assertSafeOutput(ctx, data.note);
       } else if (social.data.action === "exhibition.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         if (social.data.seriesName)
@@ -230,7 +236,7 @@ export function gaiaTool(runtime, ctx, name, args) {
   }
   if (name === "gaia_observe") {
     const options = gaiaObservationSchema.parse(args);
-    const gameAccess = () => {
+    const observationAccess = () => {
       try {
         runtime.assertActive(ctx);
         return available() && runtime.gaia.boundWorld(ctx.agentId) === world;
@@ -238,6 +244,40 @@ export function gaiaTool(runtime, ctx, name, args) {
         return false;
       }
     };
+    if (options.commissionId || options.commissionAfter) {
+      const read = () => {
+        const rows = runtime.gaia.observeFor(ctx.agentId, ctx).society
+          .commissions;
+        const index = rows.findIndex(
+          (/** @type {any} */ row) =>
+            row.id === (options.commissionId ?? options.commissionAfter),
+        );
+        if (index < 0) return;
+        if (options.commissionAfter && !options.commissionId)
+          return { society: commissionPage(rows.slice(index + 1), 24, true) };
+        const commission = rows[index];
+        return {
+          commission,
+          availableActions: world.clockState().paused
+            ? []
+            : commissionDrafts(commission),
+        };
+      };
+      const result = read();
+      if (!result) throw Error("GAIA_TARGET_UNAVAILABLE");
+      const expected = JSON.parse(JSON.stringify(result));
+      runtime.stageToolOutput(ctx, result, [
+        {
+          value: result,
+          expected,
+          current: () =>
+            observationAccess() &&
+            JSON.stringify(read()) === JSON.stringify(expected),
+        },
+        { value: { status: "withheld" } },
+      ]);
+      return result;
+    }
     if (options.gamePart && !options.gameId && !options.gameDraft)
       throw Error("GAIA_ACTION_INVALID");
     if (options.gameDraft) {
@@ -248,7 +288,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       const revision = draft.revision;
       const current = () => {
         try {
-          return gameAccess() && read().revision === revision;
+          return observationAccess() && read().revision === revision;
         } catch {
           return false;
         }
@@ -293,14 +333,21 @@ export function gaiaTool(runtime, ctx, name, args) {
       () => {
         try {
           runtime.assertActive(ctx);
-          return available() && runtime.gaia.sameLocalVisibility(ctx, view);
+          // Commission rows and their drafts are rechecked independently by societyDelivery.
+          return (
+            available() &&
+            runtime.gaia.sameLocalVisibility(ctx, {
+              ...view,
+              society: { ...view.society, commissions: [] },
+            })
+          );
         } catch {
           return false;
         }
       },
       output,
       options.gameId
-        ? { current: gameAccess, part: options.gamePart }
+        ? { current: observationAccess, part: options.gamePart }
         : undefined,
     );
   }

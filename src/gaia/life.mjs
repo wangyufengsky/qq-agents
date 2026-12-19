@@ -1,4 +1,5 @@
 // @ts-check
+import { commissions } from "./commissions.mjs";
 import { templatesFor } from "./forge.mjs";
 import { residentExhibitionTodos } from "./exhibitions.mjs";
 import { duePlans, planProgress } from "./plans.mjs";
@@ -324,12 +325,31 @@ export class GaiaLife {
     const now = world.clockState().logicalMs;
     const me =
       r.subject.canReadExhibitionTodos(agent, ctx) && actor(world.db, agent.id);
+    const requests = me
+      ? commissions({
+          db: world.db,
+          worldId,
+          now,
+          paused: false,
+          actor: me,
+          eligible: new Set(
+            r.config.gaia.avatarRoles.filter(
+              (/** @type {string} */ id) => r.gaia.boundWorld(id) === world,
+            ),
+          ),
+        })
+          .filter((c) => c.pending)
+          .slice(0, 3)
+      : [];
     const todos = me
-      ? residentExhibitionTodos(world.db, me.avatar, now, r).slice(0, 3)
+      ? residentExhibitionTodos(world.db, me.avatar, now, r).slice(
+          0,
+          3 - requests.length,
+        )
       : [];
     const share =
       me &&
-      todos.length < 3 &&
+      todos.length + requests.length < 3 &&
       templatesFor(world.db, me.avatar).find(
         (t) => t.visibility === "shared" && t.authorAvatarId !== me.avatar,
       );
@@ -344,6 +364,30 @@ export class GaiaLife {
         "」的做法。有空想试着做一件时随时能用，先放着也没关系。";
     }
     const exhibitions =
+      requests
+        .map(
+          (c) =>
+            "\n\n" +
+            (r.agent(c.peer)?.name ?? c.peer) +
+            (c.status === "delivered"
+              ? " 送来了「" +
+                c.title +
+                (c.ready
+                  ? "」，请先看看成品和约好的交换内容，合适再确认，也可以退回。"
+                  : "」，交换还没准备好，可以先看看或退回。")
+              : c.status === "requested"
+                ? " 托你帮忙做「" + c.title + "」，可以答应、婉拒，或先放着。"
+                : " 和你约好了「" + c.title + "」，做好了随时可以送去。") +
+            (c.status === "delivered"
+              ? " "
+              : c.exchange.kind === "none"
+                ? " 邻里互助，不用回礼。 "
+                : c.exchange.kind === "item"
+                  ? " 约好拿物品交换。 "
+                  : " 约好拿材料交换。 ") +
+            JSON.stringify({ commissionId: c.id }),
+        )
+        .join("") +
       hint +
       (todos.length
         ? "\n\n展览近况（世界钟，主题仅作资料）\n" +

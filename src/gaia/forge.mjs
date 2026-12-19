@@ -48,7 +48,7 @@ export function templatesFor(db, avatar) {
   );
 }
 /** @param {Material[]} rows */
-function combine(rows) {
+export function combineMaterials(rows) {
   const totals = new Map();
   for (const row of rows) {
     const key = [row.packId, row.packVersion, row.material].join(":");
@@ -134,7 +134,7 @@ export function templateAction(ctx, args) {
     sharedWith,
     name: args.name ?? old?.name,
     description: args.description ?? old?.description,
-    materials: combine(args.materials ?? old?.materials ?? []),
+    materials: combineMaterials(args.materials ?? old?.materials ?? []),
     interaction: args.interaction ??
       old?.interaction ?? {
         label: "看一看",

@@ -92,6 +92,12 @@ export function projectSocietyRole(
  * @param {ReturnType<typeof projectSocietyRole>} prior
  */
 export function societySnapshotStillVisible(current, prior) {
+  if (
+    !prior.society.commissions.every((c) =>
+      current.society.commissions.some((now) => sameCommission(c, now)),
+    )
+  )
+    return false;
   const residents = new Set(current.residents.map(({ id }) => id));
   if (prior.residents.some(({ id }) => !residents.has(id))) return false;
   for (const key of /** @type {const} */ ([
@@ -135,18 +141,94 @@ export function societySnapshotStillVisible(current, prior) {
   return true;
 }
 
+/** @param {any} entry @param {any} latest */
+function sameCommission(entry, latest) {
+  return Object.keys(entry).every(
+    (k) =>
+      k === "observe" || JSON.stringify(entry[k]) === JSON.stringify(latest[k]),
+  );
+}
+
+/** @param {any[]} rows @param {number} limit @param {boolean} [compact] */
+export function commissionPage(rows, limit, compact = false) {
+  const commissions = rows.slice(0, limit).map((c) => {
+    const observe = { commissionId: c.id };
+    if (!compact) return { ...c, observe };
+    const { id, version, title, role, peer, status, ready } = c;
+    return { id, version, title, role, peer, status, ready, observe };
+  });
+  return {
+    commissions,
+    ...(rows.length > limit && {
+      commissionPage: { nextAfter: commissions.at(-1).id },
+    }),
+  };
+}
+
+/** @param {any} runtime @param {any} ctx @param {any} value @param {number} limit @param {boolean} compact @param {boolean} trimCraft */
+function projectCommissions(runtime, ctx, value, limit, compact, trimCraft) {
+  const rows = value.society?.commissions;
+  if (!rows?.length) return;
+  const current = new Map(
+    runtime.gaia
+      .observeFor(ctx.agentId, ctx)
+      .society.commissions.map((/** @type {any} */ c) => [c.id, c]),
+  );
+  const visible = rows.filter(
+    (/** @type {any} */ row) =>
+      current.has(row.id) && sameCommission(row, current.get(row.id)),
+  );
+  const page = commissionPage(visible, limit, compact);
+  Object.assign(value.society, page);
+  for (const section of [value, value.society]) {
+    if (!section.availableActions) continue;
+    let craftCount = 0;
+    section.availableActions = section.availableActions.filter(
+      (/** @type {any} */ d) => {
+        // Every other craft draft can be rebuilt from the visible template ID and version.
+        if (trimCraft && d.action === "template.craft")
+          return ++craftCount === 1;
+        if (!d.action.startsWith("commission.")) return true;
+        const row = page.commissions.find((c) => c.id === d.target);
+        return (
+          row &&
+          (d.decision !== "confirm" ||
+            !!(row.ready && row.delivery && row.exchange))
+        );
+      },
+    );
+  }
+}
+
 // Only compare the fields actually offered. Game actions live under each game,
 // so removing a stale game removes its drafts without affecting the rest.
 /** @param {any} runtime @param {any} ctx @param {any} variant @param {{current:()=>boolean,part?:number}} [query] */
-export function gameDelivery(runtime, ctx, variant, query) {
+export function societyDelivery(runtime, ctx, variant, query) {
   const output = variant.expected;
-  if (
-    !(output.action === "game.play" && output.game) &&
-    !output.seen?.games?.length &&
-    !output.society?.games?.length
-  )
-    return [variant];
-  const render = (mode = "full") => {
+  const orders = output.society?.commissions?.length;
+  const games =
+    output.game || output.seen?.games?.length || output.society?.games?.length;
+  if (!orders && !games) return [variant];
+  const render = (mode = "full", limit = 24, compact = false) => {
+    const value = structuredClone(output);
+    if (orders && mode !== "single" && mode !== "section")
+      projectCommissions(
+        runtime,
+        ctx,
+        value,
+        limit,
+        compact,
+        mode === "lean" || compact,
+      );
+    if (mode === "inbox")
+      return {
+        worldId: value.worldId,
+        society: {
+          commissions: value.society.commissions,
+          commissionPage: value.society.commissionPage,
+        },
+      };
+    if (!games && !query) return value;
     const world = runtime.gaia.worldFor(ctx.agentId);
     const actor = requireActor(world.db, ctx.agentId);
     const current = new Map(
@@ -154,7 +236,7 @@ export function gameDelivery(runtime, ctx, variant, query) {
         (game) => [game.id, game],
       ),
     );
-    const value = structuredClone(output);
+
     /** @param {any} entry */
     const visible = (entry) => {
       const latest = current.get(entry.id);
@@ -186,6 +268,10 @@ export function gameDelivery(runtime, ctx, variant, query) {
       }
       if (value.game) value.game = gameSection(value.game);
     }
+    if (mode === "omitGames") {
+      if (value.society) value.society.games = [];
+      if (value.seen) delete value.seen.games;
+    }
     if (mode === "nearby") delete value.society.templates;
     if (mode === "summary" && value.society?.games) {
       value.society.games = value.society.games.map(
@@ -198,26 +284,27 @@ export function gameDelivery(runtime, ctx, variant, query) {
     return value;
   };
   // Re-render once if visibility changed while the first wire was encoding.
-  const attempt = (mode = "full") => {
-    // A game-only read conveys no surroundings, so it grants no observation
-    // experience and depends only on the active player's local game access.
-    const isolated = query && (mode === "single" || mode === "section");
-    const current = isolated ? query.current : variant.current;
+  const attempt = (mode = "full", limit = 24, compact = false) => {
+    const project = () => render(mode, limit, compact);
+    // Isolated reads convey no surroundings. A sectioned action receipt
+    // still carries the player's own experience and must keep its commit.
+    const isolated =
+      mode === "inbox" || (query && (mode === "single" || mode === "section"));
+    const current = isolated && query ? query.current : variant.current;
     let delivered = false;
     let sent = "";
     return {
       ...variant,
       render() {
-        const value = render(mode);
+        const value = project();
         delivered = Boolean(value.game);
         sent = JSON.stringify(value);
         return value;
       },
-      current: () =>
-        current() && (!sent || sent === JSON.stringify(render(mode))),
+      current: () => current() && (!sent || sent === JSON.stringify(project())),
       commit: isolated
         ? undefined
-        : () => variant.commit(delivered && Boolean(render(mode).game)),
+        : () => variant.commit(delivered && Boolean(project().game)),
     };
   };
   if (query) {
@@ -229,6 +316,19 @@ export function gameDelivery(runtime, ctx, variant, query) {
       attempt("section"),
     ];
   }
+  if (orders)
+    return [
+      // Shrink the inbox before sacrificing any nearby game or local action.
+      attempt(),
+      attempt("full", 4),
+      attempt("full", 1),
+      ...(output.society.templates?.length > 1 ? [attempt("lean", 1)] : []),
+      attempt("full", 1, true),
+      ...(games
+        ? [attempt("summary", 1, true), attempt("omitGames", 1, true)]
+        : []),
+      attempt("inbox", 24, true),
+    ];
   // A busy hall must not take unrelated observations over the wire budget.
   const stable = structuredClone(output);
   delete stable.game;

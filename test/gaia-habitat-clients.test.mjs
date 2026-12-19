@@ -112,11 +112,23 @@ test("Web and desktop read the same committed resident and room without generati
     requestId: "client-view-gift",
   });
   assert.equal(gifted.status, "succeeded");
+  runtime.gaia.societyActFor("agent-0", {
+    action: "commission.create",
+    requestId: "ask",
+    recipient: "agent-1",
+    title: "窗边花架",
+    note: "私下商量",
+  });
   const recipientWeb = (await web("agent-1")).value;
   const recipientDesktop = (
     await post("habitat", { roomEpoch, agentId: "agent-1" })
   ).value;
   assert.deepEqual(recipientDesktop, recipientWeb);
+  assert.equal(recipientWeb.view.society.commissions[0].role, "maker");
+  assert.doesNotMatch(
+    JSON.stringify(recipientWeb),
+    /私下商量|commission.respond|commission.cancel/,
+  );
   assert.ok(
     recipientWeb.view.society.items.some(
       ({ id, owned }) => id === keepsake && owned,

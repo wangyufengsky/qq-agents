@@ -282,6 +282,16 @@ test("subject discovery and intention feedback distinguish saving from automatic
       assert.ok(act.description.includes(action));
       assert.ok(JSON.stringify(act.inputSchema).includes(action));
     }
+    for (const action of [
+      "commission.create",
+      "commission.respond",
+      "commission.fulfill",
+      "commission.cancel",
+    ]) {
+      assert.ok(act.description.includes(action));
+      assert.ok(JSON.stringify(act.inputSchema).includes(action));
+    }
+    assert.match(JSON.stringify(observe.inputSchema), /commissionId/);
     assert.match(act.description, /stand\.respond/);
     assert.match(JSON.stringify(act.inputSchema), /stand\.recall/);
     assert.match(JSON.stringify(observe.inputSchema), /withResident/);

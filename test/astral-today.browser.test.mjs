@@ -539,3 +539,83 @@ test("Genesis visitor explores, solves, replays and suspends in the hall", async
     /secret-|hidden-|wrong-marker|acceptedAnswers/,
   );
 });
+
+test("Industry shows the commissioned piece and its public history without private terms", async (t) => {
+  const browser = await browserFor(t);
+  if (!browser) return;
+  const { runtime, read } = setup(t);
+  const { astralWorld } = await import("../src/gaia/astral-world.mjs");
+  const a = "agent-0",
+    b = "agent-1";
+  const act = (who, action, prior, extra) => {
+    const r = runtime.gaia.societyActFor(who, {
+      action,
+      requestId: action,
+      ...(prior && { target: prior.target, expectedVersion: prior.version }),
+      ...extra,
+    });
+    assert.equal(r.status, "succeeded", r.reason);
+    return r;
+  };
+  const item = act(
+    b,
+    "template.craft",
+    act(b, "template.create", null, { name: "晨光花架", description: "松木" }),
+  );
+  const order = act(a, "commission.create", null, {
+    recipient: b,
+    title: "私下约请",
+    note: "私密约定",
+  });
+  const done = act(
+    b,
+    "commission.fulfill",
+    act(b, "commission.respond", order, { decision: "accept" }),
+    { itemId: item.target },
+  );
+  assert.equal(done.commissionStatus, "fulfilled");
+  const placed = act(
+    a,
+    "item.place",
+    { ...item, version: 2 },
+    { placement: "public" },
+  );
+  act(b, "item.use", placed);
+  assert.doesNotMatch(
+    JSON.stringify([astralWorld(runtime), read()]),
+    /私下约请|私密约定|society.commission/,
+  );
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  const page = await newTestPage(t, browser);
+  await page.addInitScript(
+    (v) => window.sessionStorage.setItem("qq-unified-token", v),
+    token,
+  );
+  await page.goto(base + "/home-space/#place/garden");
+  await page
+    .locator("aside .astral-pieces button")
+    .filter({ hasText: "晨光花架" })
+    .click();
+  await page.locator("#astral-reader").getByText("看看这件物件的往事").click();
+  await page
+    .locator("#today-changes")
+    .getByText(/用了一下「晨光花架」/)
+    .first()
+    .waitFor();
+  assert.doesNotMatch(
+    await page.locator("body").innerText(),
+    /私下约请|私密约定/,
+  );
+  await page.goto(base + "/home-space/");
+  const directory = page.locator("#astral-home-directory");
+  if ((await directory.getAttribute("open")) === null)
+    await directory.locator("summary").click();
+  await directory.locator('[data-astral-directory-action="habitat"]').click();
+  const reader = page.locator("#astral-reader");
+  await reader.getByText("我的委托").waitFor();
+  await reader.getByText(/私下约请.*已完成/).waitFor();
+  assert.doesNotMatch(await reader.innerText(), /私密约定/);
+});

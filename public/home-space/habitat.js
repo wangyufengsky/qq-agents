@@ -1,4 +1,7 @@
 const communityNames = {
+  commission: "委托",
+  requested: "待回应",
+  fulfilled: "已完成",
   gathering: "邻里聚会",
   "care-circle": "共同照料",
   bench: "长椅",
@@ -136,6 +139,21 @@ function showCommunity(view, element, content) {
           : g.progress.state === "solved"
             ? "已通关"
             : "已解 " + g.progress.solved + " / " + g.puzzleCount),
+    ),
+  );
+  section(
+    "我的委托",
+    (community.commissions ?? []).map((c) =>
+      [
+        c.title,
+        (c.role === "maker" ? "受托于" : "托给") + c.peerName,
+        { accepted: "已约定", delivered: "待收货", declined: "已婉拒" }[
+          c.status
+        ] ?? communityName(c.status),
+        { none: "邻里互助", item: "交换物品", materials: "交换材料" }[
+          c.exchange
+        ],
+      ].join(" · "),
     ),
   );
   const exhibitions = community.exhibitions ?? [];

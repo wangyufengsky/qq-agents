@@ -86,7 +86,7 @@ export function spendMaterial(ctx, row) {
 }
 
 // Holds are part of inventory until the exact design wins its vote.
-const reserved = `CASE WHEN material='garden-clipping' THEN EXISTS(
+export const reserved = `CASE WHEN material='garden-clipping' THEN EXISTS(
   SELECT 1 FROM creation_space_proposals p JOIN events e ON e.seq=p.root_seq
   WHERE p.proposer=pack_materials.avatar AND p.pack_id=pack_materials.pack_id
   AND p.pack_version=pack_materials.pack_version AND p.status='open'
@@ -130,6 +130,19 @@ function notice(
   return seq;
 }
 
+// An unclaimed resident may already have material from an exchange.
+/** @param {Db} db @param {string} avatar @param {string} packId @param {number} version @param {string} material @param {number} count */
+export function creditMaterial(db, avatar, packId, version, material, count) {
+  const result = db
+    .prepare(
+      `INSERT INTO pack_materials(avatar,pack_id,pack_version,material,quantity) VALUES(?,?,?,?,?)
+ ON CONFLICT(avatar,pack_id,pack_version,material) DO UPDATE SET quantity=quantity+excluded.quantity
+ WHERE quantity<=?-excluded.quantity`,
+    )
+    .run(avatar, packId, version, material, count, Number.MAX_SAFE_INTEGER);
+  if (!result.changes) deny("GAIA_PACK_MATERIALS");
+}
+
 /** @param {Context} ctx @param {Pack} pack */
 function claim(ctx, pack) {
   local(ctx, "garden");
@@ -139,9 +152,8 @@ function claim(ctx, pack) {
     .prepare("INSERT OR IGNORE INTO pack_material_claims VALUES(?,?,?)")
     .run(actor.avatar, pack.id, pack.version);
   if (!claimed.changes) deny("GAIA_PACK_CONFLICT");
-  const add = db.prepare("INSERT INTO pack_materials VALUES(?,?,?,?,?)");
   for (const { id, count } of pack.manifest.materials)
-    add.run(actor.avatar, pack.id, pack.version, id, count);
+    creditMaterial(db, actor.avatar, pack.id, pack.version, id, count);
   const eventSeq = notice(ctx, "materials.claimed", pack.id, {
     members: [actor.avatar],
     entity: false,

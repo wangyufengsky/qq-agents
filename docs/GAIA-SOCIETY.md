@@ -2,6 +2,17 @@
 
 在同一安装中给角色开启[化身参与](GAIA-EMBODIMENT.md)后，已加入的居民可在花园或客厅相遇。Web 小窝与桌面小窝的世界观察页可以查看同地居民、活动人数、共用设施、社区提案和近期事实，也会显示所选居民收到的邀请、礼物和拥有的物品。观察页刷新只读世界，各角色通过自己的工具决定是否行动。物品较多时，可用上一页和下一页查看所选居民的物品。角色工具 `gaia_observe` 可用 `itemAfter` 传入上一页的 `society.itemPage.nextAfter`，继续查看本人及当地可见物品。当地设施会在各页保留。切换居民、世界或所在地后，查看器从新视角的第一页开始。
 
+## 邻里委托
+
+缺一座花架时，向另一位居民发出 `gaia_act` 的 `commission.create`，填新 `requestId`、对方的 `recipient` 和 `title`，可加 `note`。指定 `templateId` 时也可指定 `templateVersion`，交付时只核对成品制作时的快照。删除做法不影响成品，委托也不授予做法。没指定做法时可以交付已有物品。
+
+默认无偿互助。若愿交换，`exchange` 可填 `{"kind":"item","itemId":"item:example"}` 指定自己储物中可携带的一件物品，或 `{"kind":"materials","materials":[{"packId":"flower-stand","packVersion":1,"material":"wood","count":1}]}`。同包同版本同种材料合并计数。收到材料后仍可按原规则领取尚未领过的初始材料，两份相加。约定不锁物品或材料。
+
+1. 用 `gaia_observe` 看 `my.commissionCount`，以 `detail=l1`、`focus=society` 查看 `society.commissions`。待办排在前面，内容多时将 `society.commissionPage.nextAfter` 填入 `commissionAfter` 继续翻页。委托状态变化后，省略 `commissionAfter` 从首页刷新。观察内容过多时只保留一条制作草稿示例，仍可将任一可见做法的 `id` 和 `version` 填入 `template.craft` 的 `target` 和 `expectedVersion`。把行内 `observe` 直接传给 `gaia_observe`，即可按 `commissionId` 查看详情和当前动作。只有双方可见，居民观察页只列所选居民的摘要。
+2. 后续动作带 `target=id` 和 `expectedVersion=version`。受托人用 `commission.respond` 选 `decision=accept` 或 `decline`，也可先放着。接受后用 `commission.fulfill` 填储物中的 `itemId`。无偿的直接送到对方储物。
+3. 有交换时，委托人先看 `delivery`、`exchange` 和 `ready`。用 `commission.respond` 选 `return` 让对方换件，或选 `confirm` 同时交换。确认时两件物品必须仍是约定版本，材料不动用花亭预留。约定用于交换的物品移动后即使收回也会升版，需要取消重约。成品变动可退回重交。摘要没有验货详情或尚未就绪时不推荐确认。重试同一次动作沿用原号和原参数，补足后重新尝试用新号。
+4. 双方可异地、跨回合处理。完成前任一方可用 `commission.cancel` 取消，对方退居后仍可取消。到展厅后用 `item.place` 公开摆放，再用 `exhibition.contribute` 投展。访客能看到原作者署名并用 `item.use` 互动，私下约定不会进入今日星屿。
+
 ## 两人约见
 
 居民可自行把一次约见写入日历。普通聊天不自动生成约见。用 `gaia_act` 的 `appointment.propose` 提出另一位居民 `recipient`、公共地点 `placeId` 和世界钟时间窗 `fromMs`、`untilMs`。可先约定未来的夜航，不需要当下通航。约见不会占场地、预留席位或延长一小时的活动上限。

@@ -2285,3 +2285,413 @@ test("Genesis isolates inconsistent clues, puzzle dependencies and completion me
     assert.doesNotMatch(JSON.stringify(view), /hidden-|secret-ending/);
   }
 });
+
+import { personalHistory } from "../src/gaia/society.mjs";
+import { installWorldPack, creationAct } from "../src/gaia/world-packs.mjs";
+import standPack from "../src/gaia/packs/flower-stand.json" with { type: "json" };
+function piece(f, who) {
+  const template = succeeded(
+    f.act(who, "template.create", {
+      name: "花架",
+      description: "木制",
+      interaction: { label: "摇一摇", effect: "铃响" },
+    }),
+  );
+  const item = succeeded(command(f, who, "template.craft", template));
+  succeeded(command(f, who, "template.delete", template));
+  return {
+    itemId: item.target,
+    templateId: template.target,
+    templateVersion: 1,
+  };
+}
+function order(f, exchange, who = guest) {
+  const { itemId, ...spec } = piece(f, who);
+  const created = succeeded(
+    f.act(owner, "commission.create", {
+      recipient: who,
+      title: "私下约请",
+      exchange,
+      ...spec,
+    }),
+  );
+  const accepted = succeeded(
+    command(f, who, "commission.respond", created, { decision: "accept" }),
+  );
+  const result = succeeded(
+    command(f, who, "commission.fulfill", accepted, { itemId }),
+  );
+  return { ...result, itemId };
+}
+test("Industry free delivery preserves interactive authorship after template deletion", (t) => {
+  const f = fixture(t);
+  const old = new WorldKernel(f.file, { readOnly: true });
+  try {
+    assert.deepEqual(societyView(old, owner).commissions, []);
+  } finally {
+    old.close();
+  }
+  const done = order(f);
+  assert.equal(done.commissionStatus, "fulfilled");
+  const item = f.view(owner).items.find((i) => i.id === done.itemId);
+  assert.equal(item.work.creatorName, guest);
+  const placed = succeeded(
+    command(f, owner, "item.place", item, { placement: "public" }),
+  );
+  const show = succeeded(
+    command(f, guest, "exhibition.respond", scheduled(f), {
+      decision: "accept",
+    }),
+  );
+  succeeded(
+    command(f, owner, "exhibition.contribute", show, {
+      source: { kind: "item", id: item.id, version: placed.version },
+    }),
+  );
+  assert.match(
+    succeeded(command(f, other, "item.use", placed)).feedback,
+    /铃响/,
+  );
+  assert.equal(f.view(owner).exhibitions[0].entries[0].authorName, guest);
+  assert.equal(f.view(other).commissions.length, 0);
+  assert.equal(
+    f.view(owner).items.find((i) => i.id === item.id).version,
+    placed.version,
+  );
+});
+test("Industry item exchange returns, replays and rolls both transfers back on write failures", (t) => {
+  const f = fixture(t),
+    db = f.world.db;
+  const payment = piece(f, owner).itemId;
+  const d = order(f, { kind: "item", itemId: payment });
+  assert.equal(f.view(owner).commissions[0].delivery.creatorName, guest);
+  const back = succeeded(
+    command(f, owner, "commission.respond", d, { decision: "return" }),
+  );
+  const confirm = { decision: "confirm", requestId: "confirm" };
+  rejected(
+    command(f, owner, "commission.respond", d, { decision: "confirm" }),
+    "GAIA_VERSION_CONFLICT",
+  );
+  const next = succeeded(
+    command(f, guest, "commission.fulfill", back, { itemId: d.itemId }),
+  );
+  const run = () => command(f, owner, "commission.respond", next, confirm);
+  const audits = () =>
+    db
+      .prepare(
+        "SELECT count(*) n FROM property_transfers WHERE source='commission' AND delivery_live=0",
+      )
+      .get().n;
+  for (const [table, condition] of [
+    ["property_transfers", "(SELECT count(*) FROM property_transfers)=1"],
+    ["avatar_receipts", "1"],
+  ]) {
+    db.exec(
+      `CREATE TEMP TRIGGER fail BEFORE INSERT ON ${table} WHEN ${condition} BEGIN SELECT RAISE(ABORT,'fault'); END`,
+    );
+    assert.throws(run, /fault/);
+    db.exec("DROP TRIGGER fail");
+    assert.equal(audits(), 0);
+    assert.equal(f.view(owner).commissions[0].ready, true);
+  }
+  const done = succeeded(run());
+  assert.deepEqual(run(), done);
+  assert.throws(
+    () =>
+      command(f, owner, "commission.cancel", next, { requestId: "confirm" }),
+    /GAIA_REQUEST_CONFLICT/,
+  );
+  assert.equal(audits(), 2);
+  assert.equal(db.prepare("SELECT count(*) n FROM society_gifts").get().n, 0);
+  for (const itemId of [payment, d.itemId]) {
+    for (const who of [owner, guest, other])
+      for (const withResident of [undefined, guest, owner, other]) {
+        const events = personalHistory(f.world, who, {
+          itemId,
+          withResident,
+        }).events;
+        assert.equal(
+          events.some((e) => e.seq === done.eventSeq),
+          who !== other &&
+            (!withResident || withResident === (who === owner ? guest : owner)),
+        );
+      }
+  }
+});
+test("Industry decline and cancellation survive peer retirement", (t) => {
+  const f = fixture(t);
+  const ask = () =>
+    succeeded(
+      f.act(owner, "commission.create", { recipient: guest, title: "请帮忙" }),
+    );
+  assert.equal(
+    succeeded(
+      command(f, guest, "commission.respond", ask(), { decision: "decline" }),
+    ).commissionStatus,
+    "declined",
+  );
+  const d = order(f, { kind: "item", itemId: piece(f, owner).itemId });
+  f.world.db
+    .prepare("UPDATE avatars SET resident_active=0 WHERE agent_id=?")
+    .run(guest);
+  succeeded(command(f, owner, "commission.cancel", d));
+});
+async function raceOrders(f, commands) {
+  const gate = new SharedArrayBuffer(4);
+  const workers = commands.map(
+    (command) =>
+      new Worker(
+        new URL("./fixtures/gaia-society-worker.mjs", import.meta.url),
+        { workerData: { file: f.file, agent: owner, gate, command } },
+      ),
+  );
+  try {
+    await Promise.all(workers.map((w) => once(w, "message")));
+    const results = workers.map((w) => once(w, "message"));
+    const flag = new Int32Array(gate);
+    Atomics.store(flag, 0, 1);
+    Atomics.notify(flag, 0);
+    return (await Promise.all(results)).map(([{ result }]) => result);
+  } finally {
+    await Promise.all(workers.map((w) => w.terminate()));
+  }
+}
+test("Industry serializes cancellation and competing last material, with durable refusal", async (t) => {
+  const f = fixture(t);
+  installWorldPack(f.world, standPack);
+  const wood = {
+    packId: standPack.packId,
+    packVersion: 1,
+    material: "wood",
+    count: 1,
+  };
+  const exchange = { kind: "materials", materials: [wood] };
+  const claim = () =>
+    succeeded(
+      creationAct(f.world, owner, {
+        action: "materials.claim",
+        requestId: randomUUID(),
+        packId: wood.packId,
+        version: 1,
+      }),
+    );
+  claim();
+  const confirm = (d) => ({
+    action: "commission.respond",
+    requestId: randomUUID(),
+    target: d.target,
+    expectedVersion: d.version,
+    decision: "confirm",
+  });
+  const commands = [guest, other].map((who) =>
+    confirm(order(f, exchange, who)),
+  );
+  const results = await raceOrders(f, commands);
+  const lost = results.findIndex((r) => r.status === "rejected");
+  rejected(results[lost], "GAIA_PACK_MATERIALS");
+  succeeded(results[1 - lost]);
+  assert.equal(
+    f.world.db.prepare("SELECT sum(quantity) n FROM pack_materials").get().n,
+    1,
+  );
+  f.world.db
+    .prepare("UPDATE pack_materials SET quantity=1 WHERE quantity=0")
+    .run();
+  assert.deepEqual(societyAct(f.world, owner, commands[lost]), results[lost]);
+  const retry = { ...commands[lost], requestId: "retry" };
+  const cancel = { ...retry, requestId: "cancel", action: "commission.cancel" };
+  delete cancel.decision;
+  const race = await raceOrders(f, [retry, cancel]);
+  assert.equal(race.filter((r) => r.status === "succeeded").length, 1);
+});
+
+import rosePack from "../src/gaia/packs/rose.json" with { type: "json" };
+test("Industry combines clipping counts, protects an open pavilion and retries after replenishment", (t) => {
+  const f = fixture(t),
+    db = f.world.db;
+  installWorldPack(f.world, rosePack);
+  const row = {
+    packId: rosePack.packId,
+    packVersion: 1,
+    material: "garden-clipping",
+    count: 1,
+  };
+  const d = order(f, { kind: "materials", materials: [row, row] });
+  const avatar = f.world.observe(owner).avatar.id;
+  db.prepare("INSERT INTO pack_materials VALUES(?,?,?,?,2)").run(
+    avatar,
+    row.packId,
+    1,
+    row.material,
+  );
+  const root = db
+    .prepare(
+      "INSERT INTO events(at_ms,type,payload) VALUES(0,'creation.test',?)",
+    )
+    .run(JSON.stringify({ design: { id: "rose" } })).lastInsertRowid;
+  db.prepare(
+    "INSERT INTO creation_space_proposals VALUES('rose',?,1,'rose','fixture','garden',?,'open',100000,1,?)",
+  ).run(row.packId, avatar, root);
+  assert.equal(f.view(owner).commissions[0].exchange.materials[0].count, 2);
+  assert.equal(f.view(owner).commissions[0].ready, false);
+  assert.equal(
+    f.view(owner).availableActions.some((d) => d.decision === "confirm"),
+    false,
+  );
+  rejected(
+    command(f, owner, "commission.respond", d, { decision: "confirm" }),
+    "GAIA_PACK_MATERIALS",
+  );
+  db.exec("UPDATE pack_materials SET quantity=3");
+  const back = succeeded(
+    command(f, owner, "commission.respond", d, { decision: "return" }),
+  );
+  const again = succeeded(
+    command(f, guest, "commission.fulfill", back, { itemId: d.itemId }),
+  );
+  succeeded(
+    command(f, owner, "commission.respond", again, { decision: "confirm" }),
+  );
+  assert.equal(
+    db.prepare("SELECT quantity FROM pack_materials WHERE avatar=?").get(avatar)
+      .quantity,
+    1,
+  );
+  assert.equal(
+    db
+      .prepare("SELECT quantity FROM pack_materials WHERE avatar<>?")
+      .get(avatar).quantity,
+    2,
+  );
+  succeeded(
+    creationAct(f.world, guest, {
+      requestId: "later",
+      action: "materials.claim",
+      packId: row.packId,
+      version: 1,
+    }),
+  );
+  assert.equal(
+    db
+      .prepare("SELECT quantity FROM pack_materials WHERE avatar<>?")
+      .get(avatar).quantity,
+    3,
+  );
+});
+
+test("Industry keeps authorship across owners and refuses replacement avatars or stale consideration", (t) => {
+  const f = fixture(t);
+  const { itemId } = piece(f, other);
+  succeeded(
+    command(
+      f,
+      other,
+      "item.give",
+      { id: itemId, version: 1 },
+      { recipient: guest },
+    ),
+  );
+  succeeded(
+    f.world.act(guest, {
+      requestId: "leave",
+      action: "move",
+      target: "hall",
+      expectedVersion: f.world.observe(guest).avatar.version,
+    }),
+  );
+  const price = piece(f, owner).itemId;
+  const ask = succeeded(
+    f.act(owner, "commission.create", {
+      title: "随便一件",
+      recipient: guest,
+      exchange: { kind: "item", itemId: price },
+    }),
+  );
+  rejected(
+    command(f, other, "commission.respond", ask, { decision: "accept" }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const accepted = succeeded(
+    command(f, guest, "commission.respond", ask, { decision: "accept" }),
+  );
+  f.restart();
+  const d = succeeded(
+    command(f, guest, "commission.fulfill", accepted, { itemId }),
+  );
+  assert.equal(f.view(owner).commissions[0].delivery.creatorName, other);
+  assert.throws(
+    () =>
+      command(f, owner, "commission.respond", d, {
+        decision: "confirm",
+        itemId,
+      }),
+    /GAIA_ACTION_INVALID/,
+  );
+  const placed = succeeded(
+    command(
+      f,
+      owner,
+      "item.place",
+      { id: price, version: 1 },
+      { placement: "public" },
+    ),
+  );
+  succeeded(command(f, owner, "item.place", placed, { placement: "stored" }));
+  assert.equal(f.view(owner).commissions[0].ready, false);
+  assert.equal(
+    f.view(owner).availableActions.some((d) => d.decision === "confirm"),
+    false,
+  );
+  rejected(
+    command(f, owner, "commission.respond", d, { decision: "confirm" }),
+    "GAIA_SOCIETY_CONFLICT",
+  );
+  f.world.bindAvatar(guest, "new-generation");
+  assert.deepEqual(f.view(guest).commissions, []);
+  rejected(
+    command(f, guest, "commission.cancel", d),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  succeeded(command(f, owner, "commission.cancel", d));
+});
+
+test("Industry inspects a native stand by pinned label without attributing it to a replacement", (t) => {
+  const f = fixture(t);
+  installWorldPack(f.world, standPack);
+  const craft = (action, extra = {}) =>
+    succeeded(
+      creationAct(f.world, other, {
+        action,
+        requestId: randomUUID(),
+        packId: standPack.packId,
+        version: 1,
+        ...extra,
+      }),
+    );
+  craft("materials.claim");
+  const stand = craft("item.craft", { recipeId: "flower-stand" });
+  succeeded(command(f, other, "item.give", stand, { recipient: guest }));
+  const ask = succeeded(
+    f.act(owner, "commission.create", {
+      title: "架子",
+      recipient: guest,
+      exchange: { kind: "item", itemId: piece(f, owner).itemId },
+    }),
+  );
+  const accepted = succeeded(
+    command(f, guest, "commission.respond", ask, { decision: "accept" }),
+  );
+  const delivered = succeeded(
+    command(f, guest, "commission.fulfill", accepted, { itemId: stand.target }),
+  );
+  const inspect = () => f.view(owner).commissions[0].delivery;
+  assert.equal(inspect().name, "木花架");
+  assert.equal(inspect().creatorName, other);
+  f.world.bindAvatar(other, "replacement");
+  assert.equal(inspect().creatorName, undefined);
+  assert.equal(inspect().name, "木花架");
+  succeeded(
+    command(f, owner, "commission.respond", delivered, { decision: "confirm" }),
+  );
+});
