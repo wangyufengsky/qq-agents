@@ -370,11 +370,21 @@ export class GaiaLife {
             "\n\n" +
             (r.agent(c.peer)?.name ?? c.peer) +
             (c.status === "delivered"
-              ? " 送来了「" + c.title + "」，有空看看，合适再确认，也可以退回。"
+              ? " 送来了「" +
+                c.title +
+                (c.ready
+                  ? "」，请先看看成品和约好的交换内容，合适再确认，也可以退回。"
+                  : "」，交换还没准备好，可以先看看或退回。")
               : c.status === "requested"
                 ? " 托你帮忙做「" + c.title + "」，可以答应、婉拒，或先放着。"
                 : " 和你约好了「" + c.title + "」，做好了随时可以送去。") +
-            " " +
+            (c.status === "delivered"
+              ? " "
+              : c.exchange.kind === "none"
+                ? " 邻里互助，不用回礼。 "
+                : c.exchange.kind === "item"
+                  ? " 约好拿物品交换。 "
+                  : " 约好拿材料交换。 ") +
             JSON.stringify({ commissionId: c.id }),
         )
         .join("") +

@@ -1059,3 +1059,153 @@ test("Industry removes only changed readiness and its drafts while the revision 
   );
   assert.equal(historyRows(store, second).length, before);
 });
+
+test("Industry pages the inbox before dropping local actions or offering blind confirmation", async (t) => {
+  const { finalizeMcpOutput } = await import("../src/backends/tool-output.mjs");
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { runtime } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const requester = context(runtime, first),
+    maker = context(runtime, second);
+  const act = (who, action, params) => {
+    const result = runtime.gaia.societyActFor(who, {
+      action,
+      requestId: randomUUID(),
+      ...params,
+    });
+    assert.equal(result.status, "succeeded", result.reason);
+    return result;
+  };
+  let bytes = 0;
+  const observe = async (ctx, opts, max = 65024) => {
+    const raw = await runtime.callTool(ctx, "gaia_observe", opts, {
+      deferInput: true,
+    });
+    const { wire, receipt } = await finalizeMcpOutput(
+      {
+        finalizeToolOutput: (value, options) =>
+          runtime.finalizeToolOutput(ctx, value, options),
+      },
+      raw,
+      undefined,
+      max,
+    );
+    bytes = Buffer.byteLength(JSON.stringify(wire));
+    assert.ok(bytes <= max);
+    const text = wire.content[0].text;
+    if (receipt) assert.ok(runtime.commitToolOutput(ctx, receipt, text));
+    return JSON.parse(text);
+  };
+  const make = (who) => {
+    const template = act(who, "template.create", {
+      name: "送检作品",
+      description: "用途",
+      visibility: "public",
+    });
+    return act(who, "template.craft", {
+      target: template.target,
+      expectedVersion: 1,
+    }).target;
+  };
+  const price = make(first),
+    itemId = make(second);
+  act(first, "exhibition.create", { theme: "合展", placeId: "garden" });
+  act(first, "game.create", hunt);
+  const target = act(first, "commission.create", {
+    recipient: second,
+    title: "花架",
+    exchange: { kind: "item", itemId: price },
+  }).target;
+  act(second, "commission.respond", {
+    target,
+    expectedVersion: 1,
+    decision: "accept",
+  });
+  act(second, "commission.fulfill", { target, expectedVersion: 2, itemId });
+  const ask = (i) =>
+    act(first, "commission.create", {
+      title: "帮忙" + i,
+      note: "字".repeat(240),
+      recipient: second,
+    }).target;
+  const modes = [{ detail: "l1", focus: "society" }, { detail: "full" }];
+  const confirms = (d) => d.decision === "confirm";
+  // Force the last summary variant by fitting just under the measured single-row wire.
+  for (const opts of modes) {
+    await observe(requester, opts);
+    const summary = await observe(requester, opts, bytes - 100);
+    const row = summary.society.commissions[0];
+    assert.equal(row.delivery, undefined);
+    assert.equal(row.exchange, undefined);
+    assert.equal(summary.society.availableActions.some(confirms), false);
+    assert.ok(!summary.availableActions?.some(confirms));
+    const detail = await observe(requester, row.observe);
+    assert.equal(detail.commission.exchange.itemId, price);
+    assert.equal(detail.commission.delivery.itemId, itemId);
+    assert.ok(detail.availableActions.some(confirms));
+  }
+  for (let i = 0; i < 67; i++)
+    act(second, "commission.respond", {
+      target: ask(i),
+      expectedVersion: 1,
+      decision: "decline",
+    });
+  for (const opts of modes) {
+    const data = await observe(requester, opts);
+    const s = data.society;
+    const row = s.commissions[0];
+    assert.equal(row.delivery.itemId, itemId);
+    assert.equal(row.exchange.itemId, price);
+    assert.ok(s.availableActions.some(confirms));
+    assert.equal(s.games.length, 1);
+    if (opts.detail === "l1") assert.equal(data.seen.games.length, 1);
+    assert.equal(s.exhibitions.length, 1);
+    const ids = s.commissions.map((c) => c.id);
+    let page = s.commissionPage;
+    while (page) {
+      const next = (
+        await observe(requester, { commissionAfter: page.nextAfter })
+      ).society;
+      ids.push(...next.commissions.map((c) => c.id));
+      page = next.commissionPage;
+    }
+    assert.equal(new Set(ids).size, 68);
+    assert.equal(ids.length, 68);
+  }
+  const old = ask(0);
+  for (let i = 1; i < 22; i++) ask(i);
+  const local = (d) => !d.action.startsWith("commission.");
+  const scene = await observe(maker, modes[0]);
+  assert.ok(scene.society.availableActions.some(local));
+  assert.ok(scene.society.availableActions.length <= 64);
+  for (let i = 0; i < 38; i++)
+    act(second, "template.create", {
+      name: "花架" + i,
+      description: "一".repeat(240),
+    });
+  for (const opts of modes) {
+    const s = (await observe(maker, opts)).society;
+    assert.equal(s.games.length, 1);
+    assert.equal(s.templates.length, 40);
+    assert.equal(s.items.length, 2);
+    assert.ok(s.availableActions.some((d) => d.action === "template.craft"));
+    assert.ok(s.availableActions.some((d) => d.action === "item.place"));
+    assert.ok(s.commissionPage.nextAfter);
+    assert.ok(
+      (
+        await observe(maker, { commissionAfter: s.commissionPage.nextAfter })
+      ).society.commissions.some((c) => c.id === old),
+    );
+  }
+  const inspect = await observe(requester, { commissionId: target });
+  assert.equal(inspect.commission.delivery.name, "送检作品");
+  const confirm = inspect.availableActions.find(confirms);
+  assert.equal(confirm.target, target);
+  assert.equal(
+    act(first, confirm.action, confirm).commissionStatus,
+    "fulfilled",
+  );
+});

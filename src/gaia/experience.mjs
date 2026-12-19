@@ -1,5 +1,5 @@
 // @ts-check
-import { commissionDelivery, gameDelivery } from "./society-role.mjs";
+import { societyDelivery } from "./society-role.mjs";
 import { legacyGardenReplay } from "./property-economy.mjs";
 import { offerGardenSurprises } from "./garden-observations.mjs";
 import {
@@ -715,11 +715,7 @@ function stageExperiences(
     },
   ];
   runtime.stageToolOutput(ctx, projection, [
-    ...commissionDelivery(
-      runtime,
-      ctx,
-      gameDelivery(runtime, ctx, variants[0], gameQuery),
-    ),
+    ...societyDelivery(runtime, ctx, variants[0], gameQuery),
     { value: { status: "withheld" } },
   ]);
   return projection;

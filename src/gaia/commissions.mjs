@@ -1,4 +1,5 @@
 // @ts-check
+import { creatorName as originalAuthor } from "./exhibitions.mjs";
 import { combineMaterials } from "./forge.mjs";
 import { packRecord } from "./pack-registry.mjs";
 import { creditMaterial, reserved } from "./world-packs.mjs";
@@ -16,7 +17,7 @@ import {
   requireRecipient,
 } from "./society-state.mjs";
 
-/** @typedef {import("./society-state.mjs").Context} Context */
+/** @typedef {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} Context */
 /** @typedef {import("zod").infer<typeof import("./society-protocol.mjs").societyCommandSchema>} Command */
 /** @typedef {{avatar:string,owner:string,agentId:string}} Party */
 /** @typedef {{itemId:string,version:number,name:string,creatorName?:string,description?:string,use?:string}} Offer */
@@ -63,7 +64,7 @@ function latest(ctx, id) {
 function inspect(ctx, from, to, itemId, version, spec) {
   const row = ctx.db
     .prepare(
-      `SELECT e.version,e.state,(SELECT name FROM property_garden_items WHERE entity_id=i.id) AS garden_name,i.item_type,o.lifecycle,${itemRestrictions}
+      `SELECT e.version,e.state,(SELECT name FROM property_garden_items WHERE entity_id=i.id) AS garden_name,i.item_type,o.lifecycle,o.pack_id,o.pack_version,o.digest,o.item_key,${itemRestrictions}
  FROM society_items i JOIN entities e ON e.id=i.id LEFT JOIN pack_objects o ON o.entity_id=i.id
  WHERE i.id=? AND i.owner=? AND i.placement='stored' AND i.portable=1`,
     )
@@ -86,14 +87,19 @@ function inspect(ctx, from, to, itemId, version, spec) {
   const creatorName =
     work?.creatorName ??
     (work?.creatorAvatarId
-      ? ctx.db
-          .prepare("SELECT agent_id FROM avatars WHERE entity_id=?")
-          .get(work.creatorAvatarId)?.agent_id
+      ? originalAuthor(ctx, work.creatorAvatarId)
       : undefined);
+  const pack = row.pack_id
+    ? packRecord(ctx.db, row.pack_id, row.pack_version)
+    : undefined;
+  const label =
+    pack && pack.status !== "unavailable" && pack.digest === row.digest
+      ? pack.manifest.items.find((item) => item.id === row.item_key)?.label
+      : undefined;
   return {
     itemId,
     version: Number(row.version),
-    name: work?.name ?? row.garden_name ?? row.item_type,
+    name: work?.name ?? label ?? row.garden_name ?? row.item_type,
     creatorName,
     description: work?.description,
     use: work?.interaction?.label,
@@ -137,7 +143,9 @@ function settle(ctx, c, delivery) {
   if (!payment(ctx, c))
     deny(
       x.kind === "materials" ? "GAIA_PACK_MATERIALS" : "GAIA_SOCIETY_CONFLICT",
-      "约好的东西还没备齐，可以稍后再试。",
+      x.kind === "item"
+        ? "约好的物品已变化，请取消后重新约定。"
+        : "请核对材料、花亭预留和世界包版本，备齐后再试。",
     );
   /** @param {Offer} offer @param {Party} from @param {Party} to */
   function move(offer, from, to) {
@@ -207,7 +215,11 @@ export function commissionAction(ctx, args) {
         kind: "materials",
         materials: combineMaterials(x.materials),
       };
-      if (!payment(ctx, c, true)) deny("GAIA_PACK_UNAVAILABLE");
+      if (!payment(ctx, c, true))
+        deny(
+          "GAIA_PACK_UNAVAILABLE",
+          "找不到约定版本的材料，请核对世界包和材料名。",
+        );
     }
   } else {
     prior = latest(ctx, args.target)[0] ?? deny();
@@ -240,7 +252,12 @@ export function commissionAction(ctx, args) {
           deny("GAIA_SOCIETY_CONFLICT");
         const offered =
           inspect(ctx, b, a, args.itemId, undefined, c) ??
-          deny("GAIA_SOCIETY_CONFLICT");
+          deny(
+            "GAIA_SOCIETY_CONFLICT",
+            c.templateId
+              ? "请选一件符合约好做法和版本、可从储物送出的作品。"
+              : "请选一件可从储物送出的物品。",
+          );
         c.delivery = { itemId: offered.itemId, version: offered.version };
         if (x.kind === "none") settle(ctx, c, offered);
         else c.status = "delivered";
@@ -258,7 +275,10 @@ export function commissionAction(ctx, args) {
             deny("GAIA_SOCIETY_CONFLICT");
           const delivery =
             inspect(ctx, b, a, c.delivery.itemId, c.delivery.version, c) ??
-            deny("GAIA_SOCIETY_CONFLICT");
+            deny(
+              "GAIA_SOCIETY_CONFLICT",
+              "这件成品已变化，可以退回请对方重新送来。",
+            );
           settle(ctx, c, delivery);
         } else deny();
       } else deny();
@@ -314,4 +334,26 @@ export function commissions(ctx, id) {
         Number(b.pending) - Number(a.pending) ||
         Number(b.active) - Number(a.active),
     );
+}
+
+/** @param {ReturnType<typeof commissions>[number]} row */
+export function commissionDrafts(row) {
+  const base = { target: row.id, expectedVersion: row.version };
+  if (!row.active) return [];
+  const choices =
+    row.status === "requested"
+      ? ["accept", "decline"]
+      : row.ready && row.delivery && row.exchange
+        ? ["confirm", "return"]
+        : ["return"];
+  const pending = !row.pending
+    ? []
+    : row.status === "accepted"
+      ? [{ ...base, action: "commission.fulfill" }]
+      : choices.map((decision) => ({
+          ...base,
+          action: "commission.respond",
+          decision,
+        }));
+  return [...pending, { ...base, action: "commission.cancel" }];
 }

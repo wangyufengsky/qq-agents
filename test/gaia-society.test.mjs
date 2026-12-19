@@ -2535,6 +2535,10 @@ test("Industry combines clipping counts, protects an open pavilion and retries a
   ).run(row.packId, avatar, root);
   assert.equal(f.view(owner).commissions[0].exchange.materials[0].count, 2);
   assert.equal(f.view(owner).commissions[0].ready, false);
+  assert.equal(
+    f.view(owner).availableActions.some((d) => d.decision === "confirm"),
+    false,
+  );
   rejected(
     command(f, owner, "commission.respond", d, { decision: "confirm" }),
     "GAIA_PACK_MATERIALS",
@@ -2635,6 +2639,10 @@ test("Industry keeps authorship across owners and refuses replacement avatars or
   );
   succeeded(command(f, owner, "item.place", placed, { placement: "stored" }));
   assert.equal(f.view(owner).commissions[0].ready, false);
+  assert.equal(
+    f.view(owner).availableActions.some((d) => d.decision === "confirm"),
+    false,
+  );
   rejected(
     command(f, owner, "commission.respond", d, { decision: "confirm" }),
     "GAIA_SOCIETY_CONFLICT",
@@ -2646,4 +2654,44 @@ test("Industry keeps authorship across owners and refuses replacement avatars or
     "GAIA_TARGET_UNAVAILABLE",
   );
   succeeded(command(f, owner, "commission.cancel", d));
+});
+
+test("Industry inspects a native stand by pinned label without attributing it to a replacement", (t) => {
+  const f = fixture(t);
+  installWorldPack(f.world, standPack);
+  const craft = (action, extra = {}) =>
+    succeeded(
+      creationAct(f.world, other, {
+        action,
+        requestId: randomUUID(),
+        packId: standPack.packId,
+        version: 1,
+        ...extra,
+      }),
+    );
+  craft("materials.claim");
+  const stand = craft("item.craft", { recipeId: "flower-stand" });
+  succeeded(command(f, other, "item.give", stand, { recipient: guest }));
+  const ask = succeeded(
+    f.act(owner, "commission.create", {
+      title: "架子",
+      recipient: guest,
+      exchange: { kind: "item", itemId: piece(f, owner).itemId },
+    }),
+  );
+  const accepted = succeeded(
+    command(f, guest, "commission.respond", ask, { decision: "accept" }),
+  );
+  const delivered = succeeded(
+    command(f, guest, "commission.fulfill", accepted, { itemId: stand.target }),
+  );
+  const inspect = () => f.view(owner).commissions[0].delivery;
+  assert.equal(inspect().name, "木花架");
+  assert.equal(inspect().creatorName, other);
+  f.world.bindAvatar(other, "replacement");
+  assert.equal(inspect().creatorName, undefined);
+  assert.equal(inspect().name, "木花架");
+  succeeded(
+    command(f, owner, "commission.respond", delivered, { decision: "confirm" }),
+  );
 });

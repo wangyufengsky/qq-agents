@@ -1,5 +1,9 @@
 // @ts-check
-import { commissionAction, commissions } from "./commissions.mjs";
+import {
+  commissionAction,
+  commissionDrafts,
+  commissions,
+} from "./commissions.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
@@ -377,18 +381,6 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
-  for (const entry of orders) {
-    if (entry.pending) {
-      if (entry.status === "accepted") add("commission.fulfill", entry);
-      else
-        for (const decision of entry.status === "requested"
-          ? ["accept", "decline"]
-          : ["confirm", "return"])
-          add("commission.respond", entry, { decision });
-    }
-    if (entry.active) add("commission.cancel", entry);
-  }
-  const decisions = out.splice(0);
   for (const entry of shows) {
     if (entry.expiredAtMs !== undefined)
       out.push({ action: "exhibition.create", renewedFrom: entry.id });
@@ -547,7 +539,12 @@ function drafts(
     if (itemActions.length + out.length >= 64) break;
     add("template.craft", t);
   }
-  return [...decisions, ...itemActions, ...out].slice(0, 64);
+  // Keep existing local actions and recipes reachable even with a long inbox.
+  return [
+    ...itemActions,
+    ...out,
+    ...orders.slice(0, 24).flatMap(commissionDrafts),
+  ].slice(0, 64);
 }
 
 /** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
@@ -572,7 +569,7 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const result = {
-      commissions: commissions(ctx),
+      commissions: commissions({ ...ctx, exhibit }),
       games: hallGames(current.db, actor.place, actor.avatar, current.paused),
       templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),

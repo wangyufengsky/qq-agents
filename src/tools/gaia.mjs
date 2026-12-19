@@ -6,6 +6,8 @@ import {
 } from "../gaia/experience.mjs";
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
+import { commissionPage } from "../gaia/society-role.mjs";
+import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
 import { requireActor } from "../gaia/society-state.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
@@ -234,7 +236,7 @@ export function gaiaTool(runtime, ctx, name, args) {
   }
   if (name === "gaia_observe") {
     const options = gaiaObservationSchema.parse(args);
-    const gameAccess = () => {
+    const observationAccess = () => {
       try {
         runtime.assertActive(ctx);
         return available() && runtime.gaia.boundWorld(ctx.agentId) === world;
@@ -242,24 +244,35 @@ export function gaiaTool(runtime, ctx, name, args) {
         return false;
       }
     };
-    if (options.commissionId) {
-      const read = () =>
-        runtime.gaia
-          .observeFor(ctx.agentId, ctx)
-          .society.commissions.find(
-            (/** @type {any} */ c) => c.id === options.commissionId,
-          );
-      const commission = read();
-      if (!commission) throw Error("GAIA_TARGET_UNAVAILABLE");
-      const result = { commission };
-      const expected = structuredClone(result);
+    if (options.commissionId || options.commissionAfter) {
+      const read = () => {
+        const rows = runtime.gaia.observeFor(ctx.agentId, ctx).society
+          .commissions;
+        const index = rows.findIndex(
+          (/** @type {any} */ row) =>
+            row.id === (options.commissionId ?? options.commissionAfter),
+        );
+        if (index < 0) return;
+        if (options.commissionAfter && !options.commissionId)
+          return { society: commissionPage(rows.slice(index + 1), 24, true) };
+        const commission = rows[index];
+        return {
+          commission,
+          availableActions: world.clockState().paused
+            ? []
+            : commissionDrafts(commission),
+        };
+      };
+      const result = read();
+      if (!result) throw Error("GAIA_TARGET_UNAVAILABLE");
+      const expected = JSON.parse(JSON.stringify(result));
       runtime.stageToolOutput(ctx, result, [
         {
           value: result,
           expected,
           current: () =>
-            gameAccess() &&
-            JSON.stringify(read()) === JSON.stringify(expected.commission),
+            observationAccess() &&
+            JSON.stringify(read()) === JSON.stringify(expected),
         },
         { value: { status: "withheld" } },
       ]);
@@ -275,7 +288,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       const revision = draft.revision;
       const current = () => {
         try {
-          return gameAccess() && read().revision === revision;
+          return observationAccess() && read().revision === revision;
         } catch {
           return false;
         }
@@ -320,7 +333,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       () => {
         try {
           runtime.assertActive(ctx);
-          // Commission rows and their drafts are rechecked independently by commissionDelivery.
+          // Commission rows and their drafts are rechecked independently by societyDelivery.
           return (
             available() &&
             runtime.gaia.sameLocalVisibility(ctx, {
@@ -334,7 +347,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       },
       output,
       options.gameId
-        ? { current: gameAccess, part: options.gamePart }
+        ? { current: observationAccess, part: options.gamePart }
         : undefined,
     );
   }

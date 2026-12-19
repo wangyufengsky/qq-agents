@@ -209,7 +209,7 @@ function current(ctx, avatar) {
 // A creator may have left the active roster. Never attribute an old work
 // to a replacement identity that merely shares the same role ID.
 /** @param {Sources} ctx @param {string} avatar */
-function creatorName(ctx, avatar) {
+export function creatorName(ctx, avatar) {
   const bound = ctx.db
     .prepare(
       "SELECT agent_id AS id,generation FROM avatars WHERE entity_id=? AND agent_id NOT LIKE 'retired:%'",
