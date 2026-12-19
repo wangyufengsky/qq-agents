@@ -13,6 +13,10 @@ const communityNames = {
   withdrawn: "已撤回",
   expired: "已到期",
   activity: "活动",
+  used: "使用摆件",
+  template: "造物做法",
+  craft: "手作",
+  "flower-stand": "木花架",
   exhibition: "展览",
   opened: "开放",
   ended: "结束",
@@ -78,8 +82,15 @@ function societyItemLabel(item, work) {
   if (!item.work) return work?.label || communityName(item.kind);
   const credit = item.work.derivedFrom?.originalAuthorName;
   return (
-    [item.work.name, item.work.creatorName].filter(Boolean).join(" · ") +
-    (credit ? "（灵感源自 " + credit + " 的展品）" : "")
+    [
+      item.work.name || work?.label || communityName(item.kind),
+      item.work.creatorName,
+      ...(item.work.interaction
+        ? [item.work.description, item.work.interaction.label]
+        : []),
+    ]
+      .filter(Boolean)
+      .join(" · ") + (credit ? "（灵感源自 " + credit + " 的展品）" : "")
   );
 }
 
@@ -462,7 +473,10 @@ export function openHabitat(root, { residents, read, current, visit }) {
         content.append(element("p", "相邻地点 · " + exits.join("、")));
       const list = element("ul");
       for (const item of [...view.entities, ...(view.services || [])]) {
-        const label = item.label || item.id;
+        const piece = view.society?.items?.find(
+          (i) => i.id === item.id && i.work?.interaction,
+        );
+        const label = piece ? societyItemLabel(piece) : item.label || item.id;
         const row = element("li");
         row.dataset.entityId = item.id;
         const stage = item.state?.stageLabel || item.state?.stage;

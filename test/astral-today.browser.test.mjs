@@ -326,3 +326,125 @@ test("Continuum shows a quiet invitation only in the aside and updates the same 
     .waitFor();
   assert.doesNotMatch(await now.innerText(), /月光花园/);
 });
+
+test("Forge displays two independent pieces and routes each to its own history", async (t) => {
+  const browser = await browserFor(t);
+  if (!browser) return;
+  const { runtime } = setup(t);
+  const world = runtime.gaia.worldFor("agent-0");
+  const pieces = [];
+  const recipe = runtime.gaia.societyActFor("agent-0", {
+    action: "template.create",
+    requestId: "share",
+    name: "庭院花架",
+    description: "手磨木架",
+    sharedWith: ["agent-1"],
+  });
+  for (const who of ["agent-0", "agent-1"]) {
+    const act = (action, prior, extra = {}) => {
+      const r = runtime.gaia.societyActFor(who, {
+        requestId: action,
+        action,
+        ...(prior && { target: prior.target, expectedVersion: prior.version }),
+        ...extra,
+      });
+      assert.equal(r.status, "succeeded", r.reason);
+      return r;
+    };
+    if (who === "agent-1")
+      for (const target of ["hall", "living"])
+        assert.equal(
+          world.act(who, {
+            action: "move",
+            target,
+            expectedVersion: world.observe(who).avatar.version,
+            requestId: target,
+          }).status,
+          "succeeded",
+        );
+    const name = who === "agent-0" ? "庭院花架" : "窗边花架";
+    const [visible] = runtime.gaia.observeFor(who).society.templates;
+    const piece = act(
+      "item.place",
+      act(
+        "template.craft",
+        { target: visible.id, version: visible.version },
+        { name },
+      ),
+      {
+        placement: "public",
+      },
+    );
+    if (who === "agent-1")
+      assert.equal(
+        runtime.gaia.societyActFor("agent-0", {
+          action: "template.delete",
+          requestId: "delete",
+          target: recipe.target,
+          expectedVersion: 1,
+        }).status,
+        "succeeded",
+      );
+    act("item.use", piece);
+    pieces.push({
+      place: world.observe(who).place.id,
+      name,
+      id: piece.target,
+      who,
+      version: piece.version,
+    });
+  }
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  const base = "http://127.0.0.1:" + (await app.listen());
+  t.after(() => app.close());
+  const page = await newTestPage(t, browser, {
+    viewport: { width: 1200, height: 850 },
+  });
+  page.setDefaultTimeout(30000);
+  await page.addInitScript(
+    (value) => window.sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+
+  for (const { place, name, id, who, version } of pieces) {
+    await page.goto(base + "/home-space/#place/" + place);
+    const button = page.locator("aside .astral-pieces button");
+    await button.waitFor();
+    if (place === "living") {
+      const panel = await page.locator("aside .astral-pieces").elementHandle();
+      const placePiece = (placement, expectedVersion) =>
+        runtime.gaia.societyActFor(who, {
+          action: "item.place",
+          target: id,
+          requestId: placement,
+          placement,
+          expectedVersion,
+        });
+      const stored = placePiece("stored", version);
+      await button.waitFor({ state: "detached" });
+      assert.equal(placePiece("public", stored.version).status, "succeeded");
+      await button.waitFor();
+      assert.ok(await panel.evaluate((node) => node.isConnected));
+    }
+    assert.equal(
+      await page.locator("aside button").filter({ hasText: name }).count(),
+      1,
+    );
+    await button.click();
+    const reader = page.locator("#astral-reader");
+    await reader.getByText(/手磨木架/).waitFor();
+    assert.match(
+      await reader.innerText(),
+      who === "agent-0" ? /按自己的做法制成/ : /分享的做法制成/,
+    );
+    assert.doesNotMatch(await reader.innerText(), /已删除|失效/);
+    await reader.getByText("看看这件物件的往事").click();
+    await page
+      .locator("#today-changes")
+      .getByText(new RegExp("用了一下「" + name + "」"))
+      .first()
+      .waitFor();
+    assert.ok(page.url().endsWith("#today/item/" + encodeURIComponent(id)));
+  }
+});

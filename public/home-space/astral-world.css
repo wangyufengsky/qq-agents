@@ -2316,6 +2316,14 @@ body:has(#astral-home:not([hidden])) {
   }
 }
 
+.astral-pieces button {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .astral-exhibitions small {
   opacity: 0.72;
 }

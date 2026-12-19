@@ -8,7 +8,7 @@ import { creationPlaceLabel, creationScenesView } from "./creation-scene.mjs";
 
 /** @template {object} T
  * @param {WorldKernel} world @param {string} agentId
- * @param {T & {place:{id:string,label:string,ownerAgentId?:string,visited?:boolean},entities:{id:string}[],exits:{id:string,label:string}[],observationId:string,availableActions:unknown[],society?:{items:{id:string}[],itemPage?:{after:string|null}}}} base
+ * @param {T & {place:{id:string,label:string,ownerAgentId?:string,visited?:boolean},entities:{id:string}[],exits:{id:string,label:string}[],observationId:string,availableActions:unknown[],society?:{items:{id:string,placeId?:string|null,version?:number,work?:{name:string,description:string,creatorAvatarId:string}}[],itemPage?:{after:string|null}}}} base
  */
 export function projectCreationRole(world, agentId, base) {
   const scenes = creationScenesView(world, agentId);
@@ -20,7 +20,24 @@ export function projectCreationRole(world, agentId, base) {
     roomOwner: base.place.visited ? base.place.ownerAgentId : undefined,
   });
   const creation = { ...content, scenes };
-  const sources = societyObjectSources(world, agentId, content.entities);
+  const ids = new Set(content.entities.map((entry) => entry.id));
+  const extra = (base.society?.items ?? []).flatMap((item) =>
+    item.work && item.placeId === base.place.id && !ids.has(item.id)
+      ? [
+          {
+            id: item.id,
+            version: item.version,
+            kind: "created-item",
+            label: item.work.name,
+            description: item.work.description,
+            creatorAvatarId: item.work.creatorAvatarId,
+            state: { displayed: false },
+          },
+        ]
+      : [],
+  );
+  const objects = [...content.entities, ...extra];
+  const sources = societyObjectSources(world, agentId, objects);
   return {
     ...base,
     place: {
@@ -35,7 +52,7 @@ export function projectCreationRole(world, agentId, base) {
     entities: [
       ...base.entities,
       ...privateDisplays,
-      ...content.entities.map((entry) => {
+      ...objects.map((entry) => {
         const source = sources.get(entry.id);
         return {
           ...entry,

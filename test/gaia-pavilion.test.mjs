@@ -121,6 +121,25 @@ test("voluntary co-design pins a layout, one contribution and the actual majorit
   assert.equal((await stock()).quantity, 1);
   assert.equal((await stock()).reserved, 1);
   assert.equal((await act(0, craft)).reason, "GAIA_PACK_MATERIALS");
+  const recipe = await ok(0, {
+    action: "template.create",
+    name: "枝条环",
+    description: "玫瑰枝编成",
+    materials: [
+      {
+        packId: pack.packId,
+        packVersion: pack.version,
+        material: "garden-clipping",
+        count: 1,
+      },
+    ],
+  });
+  const refused = await act(0, {
+    action: "template.craft",
+    target: recipe.target,
+    expectedVersion: 1,
+  });
+  assert.match(refused.feedback, /还差 1 份 garden-clipping/);
   assert(
     !(await view(0)).availableActions.some((a) => a.action === "item.craft"),
   );

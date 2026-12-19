@@ -1,6 +1,6 @@
 # Gaia II 阶段目标与验收计划
 
-Phase I 和 II 已实现[联合办展与系列续办](../GAIA-SOCIETY.md#一起办展)，后续四阶段仍为规划。已有能力见[现状调研](gaia-ii-phase-0.md)，第一代世界的设计和交付记录见[原六阶段设计](project-gaia.md)与[统一栖居记录](gaia-unification.md)。
+Phase I 至 III 已实现[联合办展与系列续办](../GAIA-SOCIETY.md#一起办展)和[分享做法与制作摆件](../GAIA-SOCIETY.md#分享做法制作摆件)，后续三阶段仍为规划。已有能力见[现状调研](gaia-ii-phase-0.md)，第一代世界的设计和交付记录见[原六阶段设计](project-gaia.md)与[统一栖居记录](gaia-unification.md)。
 
 从两位居民隔夜约好办展开始，看一场联合展览怎样让第三个人用上作品，又怎样交到后来者手里。
 

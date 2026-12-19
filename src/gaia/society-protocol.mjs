@@ -23,6 +23,53 @@ function existing(action) {
   return z.strictObject({ ...target, action: z.literal(action) });
 }
 
+// A scheme is enough to identify a URL. Bare double slashes can also separate words.
+const explicitScheme =
+  /\b(?:[a-z][a-z\d+.-]*:\/\/|(?:javascript|data|vbscript|file):)/iu;
+const networkAddress = /\bwww\.|\/\/(?:[^\s/?#]+\.[\p{L}\d]|\[[\da-f:.]+\])/iu;
+
+/** @param {number} max */
+const prose = (max) =>
+  z
+    .string()
+    .max(max)
+    .refine(
+      (s) =>
+        !/[\p{Cc}\p{Cf}]/u.test(
+          s.replace(/\u200d(?=\p{Extended_Pictographic})/gu, ""),
+        ),
+    )
+    .refine(
+      (s) => !/<(?:\/?[a-z][\w:-]*(?:[\s/][^>]*)?>|[!?])|\$[({]|`/iu.test(s),
+    )
+    .refine((s) => !explicitScheme.test(s) && !networkAddress.test(s))
+    .pipe(z.string().trim().min(1).max(max));
+const identity = { name: prose(60), description: prose(240) };
+export const interactionSchema = z.strictObject({
+  label: prose(32),
+  effect: prose(160),
+});
+const materialId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
+const materials = z
+  .array(
+    z.strictObject({
+      packId: materialId,
+      packVersion: target.expectedVersion,
+      material: materialId,
+      count: target.expectedVersion,
+    }),
+  )
+  .max(64)
+  .refine((rows) =>
+    Number.isSafeInteger(rows.reduce((sum, row) => sum + row.count, 0)),
+  );
+const recipe = z.strictObject({
+  ...identity,
+  visibility: z.enum(["private", "shared", "public"]).optional(),
+  sharedWith: z.array(agent).max(64).optional(),
+  materials: materials.optional(),
+  interaction: interactionSchema.optional(),
+});
 const capacity = z.number().int().min(2).max(8);
 export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
@@ -161,6 +208,15 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     action: z.literal("activity.contribute"),
     contribution: z.enum(["prepare", "tend", "reflect"]),
   }),
+  recipe.extend({ ...base, action: z.literal("template.create") }),
+  recipe.partial().extend({ ...target, action: z.literal("template.update") }),
+  existing("template.delete"),
+  existing("template.craft").extend({
+    name: identity.name.optional(),
+    description: identity.description.optional(),
+  }),
+  existing("item.use"),
+  existing("item.give").extend({ recipient: agent }),
   existing("item.claim"),
   existing("item.release"),
   z.strictObject({

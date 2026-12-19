@@ -1,4 +1,6 @@
 // @ts-check
+import { findArea } from "../../public/home-space/area-kinds.mjs";
+import { interactionSchema } from "./society-protocol.mjs";
 import { noticeStand } from "./stand-loans.mjs";
 import {
   ownerForBoundAvatar,
@@ -26,7 +28,7 @@ import {
 function itemRow(db, id) {
   return db
     .prepare(
-      `SELECT i.*,p.avatar_id AS owner_avatar,e.version,e.place_id, ${itemRestrictions} FROM society_items i JOIN entities e ON e.id=i.id LEFT JOIN property_principals p ON p.id=i.owner WHERE i.id=?`,
+      `SELECT i.*,p.avatar_id AS owner_avatar,e.version,e.place_id,json_extract(e.state,'$.work') AS work, ${itemRestrictions} FROM society_items i JOIN entities e ON e.id=i.id LEFT JOIN property_principals p ON p.id=i.owner WHERE i.id=?`,
     )
     .get(id);
 }
@@ -268,7 +270,7 @@ export function expireItemUse(ctx, id) {
   });
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {any} args */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {any} args */
 export function itemAction(ctx, args) {
   if (args.action === "item.respond") return respond(ctx, args);
   const { db, actor } = ctx,
@@ -280,7 +282,8 @@ export function itemAction(ctx, args) {
   )
     deny();
   expected(item, args.expectedVersion);
-  if (args.action === "item.offer") return sendGift(ctx, item, args.recipient);
+  if (args.action === "item.offer" || args.action === "item.give")
+    return sendGift(ctx, item, args.recipient);
   if (
     args.action !== "item.release" &&
     (item.consumed || item.loaned || item.reserved)
@@ -317,6 +320,33 @@ export function itemAction(ctx, args) {
     return { target: item.id, eventSeq, version: revision(db, item) };
   }
   if (item.placement !== "public") deny();
+  if (args.action === "item.use") {
+    local(ctx, item.place_id);
+    const work = JSON.parse(item.work);
+    if (
+      propertyUnavailable(item) ||
+      !interactionSchema.safeParse(work?.interaction).success
+    )
+      deny();
+    const place =
+      db
+        .prepare(
+          "SELECT label FROM habitat_world_islands WHERE place_id=? UNION ALL SELECT label FROM creation_spaces WHERE place_id=?",
+        )
+        .get(item.place_id, item.place_id)?.label ??
+      findArea(item.place_id)?.label ??
+      item.place_id;
+    const visitor =
+      ctx.exhibit?.runtime.agent(actor.agentId)?.name ?? actor.agentId;
+    const action = `在${place}用了一下「${work.name}」`;
+    const eventSeq = itemFact(ctx, item, "used", { title: visitor + action });
+    return {
+      target: item.id,
+      version: item.version,
+      eventSeq,
+      feedback: "你" + action + "：" + work.interaction.effect,
+    };
+  }
   if (args.action === "item.claim") {
     local(ctx, item.place_id);
     const holders = uses(ctx, item);
@@ -377,7 +407,7 @@ export function itemsView(ctx, itemAfter) {
         SELECT id,1 AS pinned FROM pinned
         UNION ALL SELECT id,0 FROM visible_page
       )
-      SELECT i.*,e.version,e.place_id,CASE WHEN i.item_type='derivative' THEN json_extract(e.state,'$.work') END AS derivative,s.pinned, ${itemRestrictions} FROM selected s
+      SELECT i.*,e.version,e.place_id,json_extract(e.state,'$.work') AS work,s.pinned, ${itemRestrictions} FROM selected s
       JOIN society_items i ON i.id=s.id JOIN entities e ON e.id=s.id
       ORDER BY s.pinned DESC,i.id`,
     )
@@ -402,11 +432,18 @@ export function itemsView(ctx, itemAfter) {
   const items = (extra ? itemRows.slice(0, -1) : itemRows).map(
     (/** @type {any} */ i) => {
       const holders = i.loaned ? [] : uses(ctx, i);
+      const work = JSON.parse(i.work);
+      const usable =
+        i.placement === "public" &&
+        i.place_id === actor.place &&
+        !propertyUnavailable(i) &&
+        interactionSchema.safeParse(work?.interaction).success;
       const offsite = i.loaned && i.item_type !== "flower-stand";
       return {
         id: i.id,
         kind: i.item_type,
-        ...(i.derivative && { work: JSON.parse(i.derivative) }),
+        ...(work && { work }),
+        ...(usable && { usable }),
         version: i.version,
         placement: offsite ? "stored" : i.placement,
         owned: i.owner === owner,

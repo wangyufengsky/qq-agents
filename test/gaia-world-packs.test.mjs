@@ -1045,3 +1045,64 @@ test("Guild gifted crafted work retains verified creator after departure", (t) =
   runtime.home.generation = () => "replacement";
   assert.equal(read().exhibitions[0].entries[0].authorName, undefined);
 });
+
+test("Forge combines exact materials, rolls back earlier debits and respects retirement", async (t) => {
+  const f = fixture(t);
+  const { default: stand } = await import(
+    "../src/gaia/packs/flower-stand.json",
+    { with: { type: "json" } }
+  );
+  installWorldPack(f.world, stand);
+  ok(f.act(owner, "materials.claim", pack));
+  const clipping = {
+    packId: pack.packId,
+    packVersion: 1,
+    material: "garden-clipping",
+    count: 1,
+  };
+  const wood = {
+    packId: stand.packId,
+    packVersion: 1,
+    material: "wood",
+    count: 1,
+  };
+  const make = (materials) =>
+    societyAct(f.world, owner, {
+      action: "template.create",
+      name: "花架",
+      description: "几朵小花",
+      requestId: randomUUID(),
+      materials,
+    });
+  for (const count of [0, -1, 1.2, "1", Number.MAX_SAFE_INTEGER])
+    assert.throws(
+      () => make([wood, { ...wood, count }]),
+      /GAIA_ACTION_INVALID/,
+    );
+  const craft = (t) =>
+    societyAct(f.world, owner, {
+      action: "template.craft",
+      requestId: randomUUID(),
+      target: t.target,
+      expectedVersion: 1,
+    });
+  const recipe = ok(make([clipping, wood, wood]));
+  assert.match(craft(recipe).feedback, /还差 2 份 wood/);
+  assert.equal(
+    f.world.db.prepare("SELECT quantity FROM pack_materials").get().quantity,
+    1,
+  );
+  for (const row of [
+    { ...wood, packVersion: 2 },
+    { ...wood, material: "stone" },
+  ])
+    bad(craft(ok(make([row]))), "GAIA_PACK_UNAVAILABLE");
+  const single = ok(make([clipping]));
+  retireWorldPack(f.world, pack.packId, 1);
+  bad(craft(single), "GAIA_PACK_UNAVAILABLE");
+  f.world.db
+    .prepare("UPDATE world_packs SET manifest='{}' WHERE pack_id=?")
+    .run(wood.packId);
+  bad(craft(ok(make([wood]))), "GAIA_PACK_UNAVAILABLE");
+  ok(craft(ok(make([]))));
+});

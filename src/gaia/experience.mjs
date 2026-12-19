@@ -76,21 +76,34 @@ function visibleText(value, limit) {
   return clean || undefined;
 }
 
-/** @param {any} view @returns {ExperienceEntry[]} */
-function workExperiences(view) {
-  return view.entities
+/** @param {any} view @param {any} output @returns {ExperienceEntry[]} */
+function workExperiences(view, output) {
+  // A short observation proves the displayed name only. Never enrich it from
+  // the full snapshot or suppress a later detailed observation.
+  const brief = !output.entities;
+  const names = new Map(
+    output.seen?.works?.map((/** @type {any} */ w) => [w.id, w.name]),
+  );
+  return (view.entities ?? [])
     .filter(
-      (/** @type {{kind:string}} */ entry) => entry.kind === "created-item",
+      (/** @type {any} */ entry) =>
+        entry.kind === "created-item" && (!brief || names.has(entry.id)),
     )
     .slice(0, observationLimit)
     .flatMap((/** @type {any} */ entry) => {
       const source = societyFact(entry.source);
-      const label = visibleText(entry.label, 80);
+      const label = visibleText(brief ? names.get(entry.id) : entry.label, 80);
       if (!source || source.entityId !== entry.id || !label) return [];
-      const placeLabel = visibleText(view.place.label, 100);
-      const description = visibleText(entry.description, 240);
-      const creatorAvatarId = visibleText(entry.creatorAvatarId, 100);
-      const stage = visibleText(entry.state.stage, 60);
+      const placeLabel = visibleText((output.here ?? output.place).label, 100);
+      const description = visibleText(
+        brief ? undefined : entry.description,
+        240,
+      );
+      const creatorAvatarId = visibleText(
+        brief ? undefined : entry.creatorAvatarId,
+        100,
+      );
+      const stage = visibleText(brief ? undefined : entry.state.stage, 60);
       const displayed = entry.state.displayed === true;
       const object = {
         id: entry.id,
@@ -104,7 +117,13 @@ function workExperiences(view) {
       };
       return [
         {
-          key: ["object", view.place.id, entry.id, entry.version, source.seq],
+          key: [
+            brief ? "object-brief" : "object",
+            view.place.id,
+            entry.id,
+            entry.version,
+            source.seq,
+          ],
           body: `在模拟世界的${placeLabel ?? view.place.id}${displayed ? "看见陈列的作品" : "看见作品"}「${label}」${stage ? "（状态 " + stage + "）" : ""}。${description ? " 作品描述：" + description : ""}${creatorAvatarId ? " 创作者化身：" + creatorAvatarId + "。" : ""}`,
           payload: {
             observationId: view.observationId,
@@ -342,7 +361,7 @@ export function offerWorldExperience(
     tool === "gaia_observe"
       ? [
           ...observationExperiences(output, projection),
-          ...(output.entities ? workExperiences(output) : []),
+          ...workExperiences(projection, output),
         ]
       : socialAction
         ? []
@@ -550,7 +569,16 @@ function stageExperiences(
 ) {
   const { worldId, logicalMs } = scope;
   const expected = structuredClone(projection);
-  const history = facts.map(societyExperience);
+  const history = facts.map((fact) => {
+    const entry = societyExperience(fact);
+    if (
+      fact.type === "society.item.used" &&
+      projection.action === "item.use" &&
+      projection.feedback
+    )
+      entry.body = projection.feedback;
+    return entry;
+  });
   const sources = new Map(facts.map((fact) => [fact.seq, fact]));
   for (const fact of societyFacts(
     entries.map(({ payload }) => payload.objectSource),

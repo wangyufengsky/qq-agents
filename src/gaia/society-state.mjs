@@ -70,10 +70,19 @@ CREATE TABLE society_event_members(
 CREATE INDEX society_events_by_member ON society_event_members(avatar,seq);
 `;
 
-class Rejection extends Error {}
+class Rejection extends Error {
+  /** @param {string} code @param {string} [feedback] */
+  constructor(code, feedback) {
+    super(code);
+    this.feedback = feedback;
+  }
+}
 /** @returns {never} */
-export function deny(code = "GAIA_TARGET_UNAVAILABLE") {
-  throw new Rejection(code);
+export function deny(
+  code = "GAIA_TARGET_UNAVAILABLE",
+  /** @type {string|undefined} */ feedback = undefined,
+) {
+  throw new Rejection(code, feedback);
 }
 /** @param {unknown} error */
 export const isRejection = (error) => error instanceof Rejection;

@@ -290,6 +290,17 @@ export function compactAstralObservation(
   const exhibitionCount = /** @type {{exhibitions?:unknown[]}|undefined} */ (
     view.society
   )?.exhibitions?.length;
+  const society =
+    /** @type {{templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
+      view.society
+    );
+  const works = society?.items
+    ?.filter((i) => i.usable)
+    .map((i) => ({
+      id: i.id,
+      name: i.work.name,
+      label: i.work.interaction.label,
+    }));
   const brief = {
     worldId: view.worldId,
     as_of: {
@@ -309,6 +320,7 @@ export function compactAstralObservation(
       ...(counterTrace && { counterTrace }),
     },
     seen: {
+      ...(works?.length && { works }),
       residents: (view.residents ?? [])
         .slice(0, 4)
         .map(({ agentId, name }) => ({ id: agentId, name })),
@@ -359,6 +371,7 @@ export function compactAstralObservation(
     },
     exits,
     my: {
+      templateCount: society?.templates?.length ?? 0,
       ...(exhibitionCount && { exhibitionCount }),
       avatarVersion: view.avatar.version,
       ...(reservations.length && { reservations }),

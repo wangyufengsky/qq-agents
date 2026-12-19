@@ -570,6 +570,27 @@ async function displayStand(t, { flowers = true, sponsor = false } = {}) {
 
 test("flower stand lending follows actual display, private consent, restart and world time", async (t) => {
   const f = await displayStand(t);
+  const recipe = await f.act(a, {
+    action: "template.create",
+    name: "风铃木花架",
+    description: "摆件",
+  });
+  const replica = await f.act(a, {
+    action: "template.craft",
+    target: recipe.target,
+    expectedVersion: 1,
+  });
+  assert.equal(
+    (
+      await f.act(a, {
+        action: "item.place",
+        target: replica.target,
+        expectedVersion: 1,
+        placement: "public",
+      })
+    ).status,
+    "succeeded",
+  );
   const hello = await f.talk(a, "早呀");
   const { standLoan: loan } = hello;
   assert.ok(loan, JSON.stringify(hello));
@@ -6554,3 +6575,297 @@ for (const arriving of [false, true])
       assert.equal(result.status, arriving ? "succeeded" : "rejected");
     },
   );
+
+test("Forge shares across ordinary turns, crafts in two venues and keeps a live exhibition after use", async (t) => {
+  const f = setup(t, {
+    subject: true,
+    run: () => assert.fail("unexpected wake"),
+  });
+  const { runtime } = f;
+  f.advance(8 * HOUR);
+  installWorldPack(f.world(), standManifest);
+  for (const who of [b, c]) {
+    runtime.config.gaia.lifeRoles[who] = "world";
+    runtime.agent(who).subject.enabled = true;
+    runtime.agent(who).subject.offlineReview = true;
+    assert.equal(
+      (await f.act(who, { action: "materials.claim", ...standKit })).status,
+      "succeeded",
+    );
+  }
+  const act = async (who, action, params = {}, conversation = "@world") => {
+    const receipt = await runtime.callTool(
+      context(runtime, who, conversation),
+      "gaia_act",
+      { action, requestId: randomUUID(), ...params },
+    );
+    assert.equal(receipt.status, "succeeded", JSON.stringify(receipt));
+    return receipt;
+  };
+  const ref = (r) => ({ target: r.target, expectedVersion: r.version });
+  const recipe = await act(
+    b,
+    "template.create",
+    {
+      name: "木花架",
+      description: "手工榫卯",
+      sharedWith: [c],
+      materials: [
+        { packId: "flower-stand", packVersion: 1, material: "wood", count: 1 },
+      ],
+      interaction: { label: "放上花枝", effect: "稳稳托住了花枝" },
+    },
+    "@subject",
+  );
+  const hint = () =>
+    runtime.gaiaLife.personalOpening({
+      agentId: c,
+      conversation: "@subject",
+      turnId: randomUUID(),
+    });
+  assert.match(hint(), /木花架/);
+  assert.doesNotMatch(hint(), /木花架/);
+  assert.equal(runtime.gaiaLife.hasDueSchedule(runtime.agent(c), true), false);
+  const place = async (who, name) => {
+    let draft;
+    for (const entry of ["@world", "@subject"])
+      for (const options of [
+        { detail: "full" },
+        { detail: "l1", focus: "society" },
+      ]) {
+        const view = await runtime.callTool(
+          context(runtime, who, entry),
+          "gaia_observe",
+          options,
+        );
+        assert.ok(view.society, JSON.stringify(view));
+        const [template] = view.society.templates;
+        assert.equal(Object.hasOwn(template, "sharedWith"), who === b);
+        const seen = view.society.availableActions.find(
+          (x) => x.action === "template.craft" && x.target === template.id,
+        );
+        assert.equal(seen.expectedVersion, template.version);
+        if (draft) assert.deepEqual(draft, seen);
+        draft = seen;
+      }
+    const args = { ...draft, name, requestId: randomUUID() };
+    const made = await act(who, "template.craft", args);
+    assert.deepEqual(await act(who, "template.craft", args, "@subject"), made);
+    return act(who, "item.place", { ...ref(made), placement: "public" });
+  };
+  const garden = await place(b, "花园木花架");
+  const show = await act(b, "exhibition.create", {
+    theme: "花事",
+    placeId: "garden",
+    fromMs: 8 * HOUR + 1000,
+  });
+  await act(b, "exhibition.contribute", {
+    ...ref(show),
+    source: { kind: "item", id: garden.target, version: garden.version },
+  });
+  await f.move(c, "tide-market/seed-shop");
+  const market = await place(c, "市集木花架");
+  assert.equal((await f.talk(c, "早呀")).standLoan, undefined);
+  const read = async (who, entry = "@world", detail = "full") =>
+    (
+      await runtime.callTool(context(runtime, who, entry), "gaia_observe", {
+        detail,
+        ...(detail === "l1" && { focus: "society" }),
+      })
+    ).society;
+  const revoked = await act(b, "template.update", {
+    ...ref(recipe),
+    sharedWith: [],
+  });
+  assert.deepEqual((await read(c)).templates, []);
+  assert.equal(
+    (await f.act(c, { action: "template.craft", ...ref(revoked) })).status,
+    "rejected",
+  );
+  const changed = await act(b, "template.update", {
+    ...ref(revoked),
+    visibility: "public",
+    name: "新作",
+  });
+  for (const who of [a, c])
+    for (const entry of ["@world", "@subject"])
+      for (const detail of ["full", "l1"]) {
+        const [visible] = (await read(who, entry, detail)).templates;
+        assert.equal(visible.name, "新作");
+        assert.ok(!Object.hasOwn(visible, "sharedWith"));
+      }
+  await act(b, "template.delete", ref(changed));
+  assert.deepEqual((await read(c)).templates, []);
+  f.advance(8 * HOUR + 1001);
+  assert.equal(
+    (await f.act(a, { action: "item.use", ...ref(market) })).status,
+    "rejected",
+  );
+  assert.match((await act(a, "item.use", ref(garden))).feedback, /稳稳托住/);
+  assert.equal(
+    runtime.gaia.observeFor(a).society.exhibitions[0].entries[0].title,
+    "花园木花架",
+  );
+  await f.move(a, "tide-market/seed-shop");
+  const brief = await f.call(a, "gaia_observe", { detail: "l0" });
+  assert.equal(brief.my.templateCount, 0);
+  assert.equal(brief.seen.works[0].name, "市集木花架");
+  await f.call(a, "gaia_observe", { detail: "full" });
+  await act(a, "item.use", ref(market));
+  const island = astralWorld(runtime).places.find((p) => p.id === f.island);
+  assert.equal(island.placedItems[0].work.template.version, 1);
+  assert.doesNotMatch(
+    JSON.stringify(island.placedItems),
+    /sharedWith|materials/,
+  );
+  await f.move(a, "garden");
+  const found = await f.call(a, "memory_search", {
+    type: "event",
+    conversation: "@gaia",
+    query: "市集木花架",
+  });
+  assert.match(JSON.stringify(found), /市集木花架/);
+});
+
+test("Forge rechecks the ferry endpoint before the first use in each direction", async (t) => {
+  const f = setup(t);
+  f.advance(8 * HOUR);
+  await f.move(b, "tide-market/seed-shop");
+  const act = (who, action, prior, params = {}) =>
+    f.runtime.gaia.societyActFor(who, {
+      action,
+      requestId: randomUUID(),
+      ...(prior && { target: prior.target, expectedVersion: prior.version }),
+      ...params,
+    });
+  const template = act(a, "template.create", null, {
+    name: "纸风车",
+    description: "随风转",
+    visibility: "public",
+  });
+  const display = (who) =>
+    act(who, "item.place", act(who, "template.craft", template), {
+      placement: "public",
+    });
+  const garden = display(a),
+    market = display(b);
+  saveAstralTopology(f.runtime, {
+    action: "connect",
+    from: "garden",
+    to: f.island,
+    requestId: randomUUID(),
+    route: {
+      kind: "sea-route",
+      requiresBoat: true,
+      travelSeconds: 3,
+      openWhen: "day",
+      toAnchorId: "pier",
+    },
+  });
+  let at = 8 * HOUR;
+  for (const [destination, here, away] of [
+    [f.island, market, garden],
+    ["garden", garden, market],
+  ]) {
+    assert.equal((await f.move(c, destination)).status, "running");
+    at += 4001;
+    f.elapseWithoutSync(at);
+    assert.equal(act(c, "item.use", here).status, "succeeded");
+    assert.equal(act(c, "item.use", away).status, "rejected");
+  }
+});
+
+test("Forge checks every authored text and refuses a protected source", async (t) => {
+  const { runtime } = setup(t);
+  const guarded = context(runtime, c, "@world");
+  guarded.privateRead.add("operations:fixture");
+  const recipe = {
+    action: "template.create",
+    requestId: "recipe",
+    name: "木花架",
+    description: "原色木头",
+    interaction: { label: "试摆", effect: "花枝摇曳" },
+  };
+  await assert.rejects(runtime.callTool(guarded, "gaia_act", recipe), {
+    message: "HOME_SOURCE_DENIED",
+  });
+  const safe = t.mock.method(runtime, "assertSafeOutput");
+  const call = (args) =>
+    runtime.callTool(context(runtime, b, "@world"), "gaia_act", args);
+  const created = await call(recipe);
+  const updated = await call({
+    action: "template.update",
+    target: created.target,
+    expectedVersion: 1,
+    requestId: "edit",
+    interaction: { label: "看花", effect: "花开了" },
+  });
+  await call({
+    action: "template.craft",
+    target: created.target,
+    expectedVersion: updated.version,
+    requestId: "make",
+    name: "自己的花架",
+    description: "深色",
+  });
+  for (const text of [
+    "木花架",
+    "原色木头",
+    "试摆",
+    "花枝摇曳",
+    "看花",
+    "花开了",
+    "自己的花架",
+    "深色",
+  ])
+    assert.ok(
+      safe.mock.calls.some((call) => call.arguments[1] === text),
+      text,
+    );
+});
+
+test("Forge protected context can inherit, replay and narrow sharing without submitting text", async (t) => {
+  const f = setup(t);
+  const create = await f.act(b, {
+    action: "template.create",
+    name: "风车",
+    description: "纸制",
+    sharedWith: [c],
+  });
+  const ctx = context(f.runtime, b, "@world");
+  ctx.privateRead.add("operations:fixture");
+  const send = (action, expectedVersion, extra = {}) =>
+    f.runtime.callTool(ctx, "gaia_act", {
+      requestId: randomUUID(),
+      action,
+      target: create.target,
+      expectedVersion,
+      ...extra,
+    });
+  const made = await send("template.craft", 1);
+  assert.equal(made.status, "succeeded");
+  await assert.rejects(
+    send("template.craft", 1, { name: "私稿" }),
+    /HOME_SOURCE_DENIED/,
+  );
+  assert.equal(
+    (await send("template.update", 1, { sharedWith: [] })).status,
+    "succeeded",
+  );
+  assert.equal(
+    (await send("template.update", 2, { visibility: "private" })).status,
+    "succeeded",
+  );
+  assert.equal(
+    (await send("template.craft", 1)).reason,
+    "GAIA_VERSION_CONFLICT",
+  );
+  assert.deepEqual(
+    await send("template.craft", 1, { requestId: made.requestId }),
+    made,
+  );
+  await assert.rejects(
+    send("template.craft", 3, { requestId: made.requestId }),
+    /GAIA_REQUEST_CONFLICT/,
+  );
+});

@@ -2638,7 +2638,38 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(pageUrl(""));
-  await page.evaluate(async () => {
+  const { installWorldPack, creationAct } =
+    await import("../src/gaia/world-packs.mjs");
+  const { default: stand } = await import(
+    "../src/gaia/packs/flower-stand.json",
+    { with: { type: "json" } }
+  );
+  const cfg = config(1);
+  const who = cfg.agents[0].id;
+  cfg.gaia = { avatarRoles: [who] };
+  const { runtime } = fixture(t, { cfg });
+  runtime.initializeRuntime();
+  const world = runtime.gaia.worldFor(who);
+  installWorldPack(world, stand);
+  for (const action of ["materials.claim", "item.craft"])
+    assert.equal(
+      creationAct(world, who, {
+        action,
+        requestId: action,
+        packId: stand.packId,
+        version: 1,
+        ...(action === "item.craft" && { recipeId: "flower-stand" }),
+      }).status,
+      "succeeded",
+    );
+  const { view } = habitatClientView(runtime, who);
+  const native = view.society.items.find((i) => i.kind === "flower-stand");
+  assert.equal(native.work.name, undefined);
+  const standData = {
+    native,
+    model: view.creation.items.find((i) => i.id === native.id),
+  };
+  await page.evaluate(async ({ native, model }) => {
     const { openHabitat } = await import("/public/home-space/habitat.js");
     const root = document.createElement("section");
     root.id = "society-renderer-test";
@@ -2683,7 +2714,7 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
           }),
           entities: resident === "a" ? [planted] : [displayed],
           creation: {
-            items: resident === "a" ? [planted, stored] : [displayed],
+            items: resident === "a" ? [planted, stored, model] : [displayed],
           },
           society: {
             itemPage: {
@@ -2767,6 +2798,19 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
             items:
               resident === "a"
                 ? [
+                    native,
+                    {
+                      kind: "craft",
+                      id: "stand",
+                      placement: "public",
+                      placeId: "garden",
+                      work: {
+                        name: "木花架",
+                        creatorName: "海风",
+                        description: "榫卯",
+                        interaction: { label: "摆花" },
+                      },
+                    },
                     {
                       kind: "derivative",
                       id: "test-derivative",
@@ -2830,6 +2874,11 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
               resident === "a"
                 ? [
                     {
+                      seq: 8,
+                      type: "society.item.used",
+                      relation: "public",
+                    },
+                    {
                       seq: 7,
                       type: "society.item.canceled",
                       relation: "participant",
@@ -2840,7 +2889,7 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
         },
       }),
     });
-  });
+  }, standData);
   const panel = page.locator("#society-renderer-test");
   await panel.getByText("收到的活动邀请").waitFor();
   assert.equal(await panel.getByText("共同照料 · 到场后可接受").count(), 1);
@@ -2880,6 +2929,12 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   );
   assert.equal(await panel.getByText("outgoing-only").count(), 0);
   assert.equal(await panel.getByText("拥有的物品").count(), 1);
+  assert.equal(
+    await panel.getByText("木花架 · 已收起", { exact: true }).count(),
+    1,
+  );
+  await panel.getByText(/木花架 · 海风 · 榫卯 · 摆花/).waitFor();
+  await panel.getByText(/物品 · 使用摆件/).waitFor();
   assert.equal(await panel.getByText("纪念物 · 赠送中").count(), 1);
   assert.equal(await panel.getByText("共用桌 · 使用中 1/2").count(), 1);
   assert.equal(await panel.getByText("纪念物 · 公开放置").count(), 1);

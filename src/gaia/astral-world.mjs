@@ -136,19 +136,31 @@ export function occupants(runtime, db, placeId) {
 }
 
 /** @param {Db} db @param {string} id */
-function placedItems(db, id) {
-  return db
+function placedItems(db, id, /** @type {any[]} */ existing = []) {
+  const items = db
     .prepare(
       `
-    SELECT e.id,s.item_type FROM entities e JOIN society_items s ON s.id=e.id
-    WHERE e.place_id=? AND s.placement='public' ORDER BY e.id`,
+    SELECT e.id,s.item_type,json_extract(e.state,'$.work') AS work FROM entities e JOIN society_items s ON s.id=e.id
+    WHERE e.place_id=? AND s.placement='public' AND NOT EXISTS(SELECT 1 FROM property_garden_items WHERE entity_id=e.id AND consumed=1) ORDER BY e.id`,
     )
     .all(id)
-    .map((row) => ({
-      id: String(row.id),
-      kind: String(row.item_type),
-      label: facilityDefinition(String(row.item_type)).label,
-    }));
+    .map((row) => {
+      const work = row.work && JSON.parse(String(row.work));
+      return {
+        id: String(row.id),
+        kind: String(row.item_type),
+        label: work?.name ?? facilityDefinition(String(row.item_type)).label,
+        ...(work && { work }),
+      };
+    });
+  // A resident piece has no facility route or skin, even inside the garden.
+  const facilities = [...existing],
+    placedItems = [];
+  for (const item of items) {
+    if (item.kind === "craft" && item.work?.template) placedItems.push(item);
+    else facilities.push(item);
+  }
+  return { facilities, placedItems };
 }
 
 /** @param {Db} db */
@@ -322,7 +334,7 @@ export function astralHomePlace(runtime, type, ownerAgentId, { page } = {}) {
         : publicDesign(db, type)),
       ...furnishings(runtime, type, owner?.id, page),
       residents: id ? atPlace(roles, id) : [],
-      facilities: owner ? [] : placedItems(db, type),
+      ...(owner ? { facilities: [] } : placedItems(db, type)),
     };
   });
 }
@@ -338,7 +350,7 @@ export function astralGardenPlace(runtime) {
       name: areaKind("garden").label,
       ...publicDesign(db, "garden"),
       ...garden,
-      facilities: [...garden.facilities, ...placedItems(db, "garden")],
+      ...placedItems(db, "garden", garden.facilities),
       residents: atPlace(occupants(runtime, db), "garden"),
       npcs: astralGardenNpcs(db),
       ...worldAtmosphere(db),
@@ -438,7 +450,7 @@ export function astralCurrentPublicIsland(runtime, agentId) {
         ...design,
         ...furnishings(runtime, area.kind),
         residents,
-        facilities: placedItems(db, id),
+        ...placedItems(db, id),
         npcs,
         ...shopDisplay(db, id),
         ...worldAtmosphere(db),
@@ -662,7 +674,7 @@ export function astralWorld(
           ...furnishings(runtime, kind, owner?.id),
           ...garden,
           ...(garden && { cropIds: gardenCropIds(db) }),
-          facilities: [...(garden?.facilities ?? []), ...placedItems(db, id)],
+          ...placedItems(db, id, garden?.facilities),
           ...(!owner &&
             !adminRoom && {
               ...atmosphere,
@@ -836,7 +848,9 @@ export function validatePublicLayout(runtime, db, id, value) {
                       ({ objects }) => objects.map(({ id }) => id),
                     ),
                     cropIds: kind === "garden" ? gardenCropIds(db) : [],
-                    facilityKinds: placedItems(db, id).map(({ kind }) => kind),
+                    facilityKinds: placedItems(db, id).facilities.map(
+                      ({ kind }) => kind,
+                    ),
                   }),
           });
   } catch (error) {
