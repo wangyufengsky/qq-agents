@@ -708,26 +708,27 @@ export class ContextLifecycle {
       );
       ctx.optionalBacklogThroughSeq = firstInput - 1;
     }
-    const history =
-      ctx.conversation === SUBJECT || ctx.conversation === WORLD
-        ? { items: [] }
-        : recallPage(
-            r,
-            ctx,
-            m.conversation(
-              {
-                conversation: ctx.conversation,
-                afterSeq: Math.max(
-                  (s.session ? s.feedThroughSeq : s.readThroughSeq) || 0,
-                  ctx.optionalBacklogThroughSeq ?? 0,
-                ),
-                limit: 30,
-                maxChars: 12000,
-                fullText: /^(group|private):/.test(ctx.conversation),
-              },
-              ctx.conversation,
-            ),
-          );
+    const chatOpening =
+      ctx.conversation !== SUBJECT && ctx.conversation !== WORLD;
+    const history = !chatOpening
+      ? { items: [] }
+      : recallPage(
+          r,
+          ctx,
+          m.conversation(
+            {
+              conversation: ctx.conversation,
+              afterSeq: Math.max(
+                (s.session ? s.feedThroughSeq : s.readThroughSeq) || 0,
+                ctx.optionalBacklogThroughSeq ?? 0,
+              ),
+              limit: 30,
+              maxChars: 12000,
+              fullText: /^(group|private):/.test(ctx.conversation),
+            },
+            ctx.conversation,
+          ),
+        );
     const focus = this.focusedOpening(ctx, m, reasons, history.items);
     const accountId = r.connection(a.connectionId).accountId;
     const relationship = groupRecall(r, ctx, history, focus, accountId);
@@ -789,13 +790,16 @@ export class ContextLifecycle {
         }),
       );
     ctx.feedThroughSeq = history.nextAfterSeq || s.feedThroughSeq || 0;
+    const personAllowed =
+      chatOpening && !relationship ? recallBoundary(r, ctx).allowed : undefined;
     const people =
-      relationship || ctx.conversation === SUBJECT
+      relationship || !chatOpening
         ? null
         : personCardsForTurn(m, ctx.conversation, history.items, {
             fresh: ctx.initialSession,
             now: r.now(),
-            accountId: r.connection(a.connectionId).accountId,
+            accountId,
+            allowed: personAllowed,
           });
     const elsewhere = elsewhereForTurn(r, ctx, history.items, {
       fresh: ctx.initialSession,
@@ -804,18 +808,18 @@ export class ContextLifecycle {
       groupsOnly: Boolean(relationship),
       personIds: relationship?.personIds,
     });
-    const between =
-      ctx.conversation === SUBJECT
-        ? null
-        : personItemsForTurn(m, ctx.conversation, history.items, {
-            fresh: ctx.initialSession,
-            accountId,
-            ...(relationship && {
-              personIds: relationship.personIds,
-              allowed: relationship.allowsPersonItem,
-              reserved: relationship.optional.length,
-            }),
-          });
+    const between = !chatOpening
+      ? null
+      : personItemsForTurn(m, ctx.conversation, history.items, {
+          fresh: ctx.initialSession,
+          accountId,
+          allowed: personAllowed,
+          ...(relationship && {
+            personIds: relationship.personIds,
+            allowed: relationship.allowsPersonItem,
+            reserved: relationship.optional.length,
+          }),
+        });
     const displayedPersonItemIds = between?.items.map(({ id }) => id);
     const relationshipMaterial = groupRecallMaterial(
       relationship,
