@@ -1,4 +1,5 @@
 // @ts-check
+import { commitWebStep } from "./web-play.mjs";
 import { creatorName } from "./exhibitions.mjs";
 import { deny, expected, fact, outputId } from "./society-state.mjs";
 
@@ -6,31 +7,39 @@ export const websiteSchema = `
 CREATE TABLE IF NOT EXISTS web_versions(
  id TEXT NOT NULL, version INTEGER NOT NULL, author TEXT NOT NULL REFERENCES avatars(entity_id),
  author_name TEXT NOT NULL, place_id TEXT NOT NULL REFERENCES places,
- name TEXT NOT NULL, description TEXT NOT NULL, entry TEXT NOT NULL, active INTEGER NOT NULL,
+ name TEXT NOT NULL, description TEXT NOT NULL, entry TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}', active INTEGER NOT NULL,
  PRIMARY KEY(id,version)
 );
 CREATE TABLE IF NOT EXISTS web_files(
  id TEXT NOT NULL, version INTEGER NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL,
  PRIMARY KEY(id,version,path), FOREIGN KEY (id,version) REFERENCES web_versions
 );
+CREATE TABLE IF NOT EXISTS web_saves(
+  id TEXT NOT NULL,version INTEGER NOT NULL,owner TEXT NOT NULL,state TEXT NOT NULL,revision INTEGER NOT NULL,
+  PRIMARY KEY(id,version,owner), FOREIGN KEY(id,version) REFERENCES web_versions
+);
 `;
 
 /** @typedef {{path:string, data:Buffer}} Asset */
 /** @typedef {(selection:any)=>Asset[]} ReadAssets */
-/** @typedef {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access, readAssets?:ReadAssets}} Context */
-/** @typedef {{id:string, version:number, authorName:string, name:string, description:string, placeId:string, owned?:boolean}} Site */
+/** @typedef {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access, readAssets?:ReadAssets,webStep?:import("./web-play.mjs").Prepared}} Context */
+/** @typedef {{id:string, version:number, authorName:string, name:string, description:string, placeId:string, owned?:boolean,playable?:boolean}} Site */
 
 /** @param {import("node:sqlite").DatabaseSync} db @param {string} placeId @param {string} [avatar] @returns {Site[]} */
 export function websites(db, placeId, avatar) {
   const rows = db
     .prepare(
-      `SELECT id, version, name, description, author_name AS authorName, place_id AS placeId, author= ? AS owned
+      `SELECT id, version, name, description, author_name AS authorName, place_id AS placeId, author= ? AS owned, json_extract(settings,'$.logic') AS logic
     FROM web_versions WHERE active=1 AND (place_id=? OR author=?) ORDER BY rowid`,
     )
     .all(avatar ?? null, placeId, avatar ?? null);
   return rows.map(
-    ({ owned, ...site }) =>
-      /** @type {Site} */ ({ ...site, ...(owned && { owned: true }) }),
+    ({ owned, logic, ...site }) =>
+      /** @type {Site} */ ({
+        ...site,
+        ...(logic && { playable: true }),
+        ...(owned && { owned: true }),
+      }),
   );
 }
 
@@ -54,6 +63,8 @@ export function webAction(ctx, args) {
     db,
     actor: { avatar },
   } = ctx;
+  if (args.action === "web.act")
+    return commitWebStep(db, "avatar:" + avatar, args, ctx.webStep);
   if (args.action === "web.preview") {
     const {
       projectId,
@@ -68,7 +79,12 @@ export function webAction(ctx, args) {
       projectId,
       workId,
       entry,
-      files: [entry, ...files],
+      files: [
+        entry,
+        ...files,
+        ...(args.logic && !files.includes(args.logic) ? [args.logic] : []),
+      ],
+      ...(args.logic && { logic: args.logic }),
       placeId,
       name,
       description,
@@ -122,8 +138,18 @@ export function webAction(ctx, args) {
   const authorName = creatorName(ctx, avatar);
   if (!authorName) deny();
   db.prepare(
-    "INSERT INTO web_versions(id,version,author,author_name,place_id,name,description,entry,active) VALUES(?,?,?,?,?,?,?,?,1)",
-  ).run(target, version, avatar, authorName, placeId, name, description, entry);
+    "INSERT INTO web_versions(id,version,author,author_name,place_id,name,description,entry,settings,active) VALUES(?,?,?,?,?,?,?,?,?,1)",
+  ).run(
+    target,
+    version,
+    avatar,
+    authorName,
+    placeId,
+    name,
+    description,
+    entry,
+    JSON.stringify({ logic: preview.logic }),
+  );
   const insert = db.prepare(
     "INSERT INTO web_files(id,version,path,data) VALUES(?,?,?,?)",
   );

@@ -48,7 +48,10 @@ const draft = {
   "说明.md": "# 时钟说明",
 };
 
-function setup(t, { cfg = config(1), clock, model, run } = {}) {
+function setup(
+  t,
+  { cfg = config(1), clock, model, run, draftFiles = draft } = {},
+) {
   cfg.agents[0].ownerIds = ["30000"];
   cfg.agents[0].files.enabled = true;
   const f = fixture(t, { cfg, clock, run: model });
@@ -61,14 +64,14 @@ function setup(t, { cfg = config(1), clock, model, run } = {}) {
     run: async (input) => {
       calls.push(input);
       if (run) return run(input);
-      for (const [name, value] of Object.entries(draft)) {
+      for (const [name, value] of Object.entries(draftFiles)) {
         fs.mkdirSync(path.dirname(path.join(input.cwd, name)), {
           recursive: true,
         });
         fs.writeFileSync(path.join(input.cwd, name), value);
       }
       input.reportCheck("本地检查", 0);
-      return { summary: "作品完成。", artifacts: Object.keys(draft) };
+      return { summary: "作品完成。", artifacts: Object.keys(draftFiles) };
     },
   })));
   const memory = f.store.bind(agentId);
@@ -1177,7 +1180,7 @@ test("world work shares quota, with exemptions only for current on-site administ
   );
 });
 
-async function webAuthor(t) {
+async function webAuthor(t, draftFiles = draft) {
   const cfg = config(2);
   cfg.gaia = {
     ...cfg.gaia,
@@ -1194,6 +1197,7 @@ async function webAuthor(t) {
   let step;
   const f = setup(t, {
     cfg,
+    draftFiles,
     clock: () => new Date(now),
     model: async ({ conversation, callTool, tools }) => {
       if (conversation === "@subject" && step) await step(callTool, tools);
@@ -1235,7 +1239,11 @@ async function webAuthor(t) {
       ...details,
     });
     assert.equal(preview.status, "succeeded", JSON.stringify(preview));
-    assert.deepEqual(preview.files, [selection.entry, ...selection.files]);
+    assert.deepEqual(preview.files, [
+      selection.entry,
+      ...selection.files,
+      ...(details.logic ? [details.logic] : []),
+    ]);
     const result = await call("gaia_act", {
       action: "web.publish",
       requestId: "show-" + tag,
@@ -1562,4 +1570,379 @@ test("the author can read a diary, skip an unavailable attachment and publish du
     .all();
   assert.equal(site.n, 2);
   assert.equal(result.version, first.version + 1);
+});
+
+const guideLogic = `
+ function observe(state){
+   return {text:["海石竹","野蔷薇","蓝刺头"][state.page??0],actions:[{id:"next",label:"下一页"}]};
+ }
+ function act(state,action){
+   if(action!=="next") return state;
+   return {...state,page:((state.page??0)+1)%3};
+ }`;
+const guideSite = {
+  name: "花间册",
+  description: "按页读三种花",
+  logic: "web/logic.js",
+};
+const guideFiles = {
+  ...draft,
+  "web/index.html":
+    '<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name=viewport content="width=device-width"><link rel=stylesheet href="./assets/style.css"><header>花间册</header><h1></h1><button>翻一页</button><script src="./assets/main.js"></script></html>',
+  "web/assets/style.css":
+    "body{margin:0;background:#f7f1dd;color:#23473e;text-align:center;padding:2rem}header{letter-spacing:0.6rem}h1{font:36px serif}button{padding:10px 22px;border-radius:32px;background:#245349;color:white;border:0;font-size:1rem}",
+  "web/assets/main.js": `
+ window.addEventListener("message",({ports,data})=>{
+   if(data.type!=="gaia.play")return;
+   const [host]=ports;
+   host.onmessage=({data})=>document.querySelector("h1").textContent=data.text;
+   document.querySelector("button").onclick=()=>host.postMessage("next");
+ });`,
+  "web/logic.js": guideLogic,
+};
+function playWeb(f, identity) {
+  const ctx = f.runtime.makeContext(
+    identity,
+    identity === agentId ? "@subject" : "@world",
+  );
+  const call = (name, args) => f.runtime.callModelTool(ctx, name, args);
+  return {
+    call,
+    ctx,
+    read: (site) => call("gaia_observe", { websiteId: site.target }),
+    act: (site, requestId, actionId = "next") =>
+      call("gaia_act", {
+        action: "web.act",
+        requestId,
+        target: site.target,
+        expectedVersion: site.version,
+        actionId,
+      }),
+    human: async (site, requestId) => {
+      const response = await fetch(f.base + "/api/gaia/astral-web-play", {
+        method: "POST",
+        headers: f.headers,
+        body: JSON.stringify({
+          target: site.target,
+          expectedVersion: site.version,
+          ...(requestId && { requestId, actionId: "next" }),
+        }),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    },
+  };
+}
+
+test("published logic drives the same page for a visitor and a resident with independent bookmarks", async (t) => {
+  const f = await webAuthor(t, guideFiles);
+  const [site, plain] = await f.turn(async (call, tools) => {
+    for (const [name, keys] of [
+      ["gaia_act", ["web.act", "actionId", "logic"]],
+      ["gaia_observe", ["websiteId"]],
+    ]) {
+      const spec = tools.find((v) => v.name === name);
+      for (const key of keys) {
+        assert.ok(spec.description.includes(key), key);
+        assert.ok(JSON.stringify(spec.inputSchema).includes(key), key);
+      }
+    }
+    const help = tools.find((v) => v.name === "gaia_act").description;
+    assert.match(
+      help,
+      /observe\(state,clock\).*act\(state,actionId,clock\).*gaia\.play.*postMessage/,
+    );
+    return [
+      await f.publish(call, "guide", guideSite),
+      await f.publish(call, "ordinary"),
+    ];
+  });
+  const b = playWeb(f, "agent-1");
+  const a = playWeb(f, agentId);
+  const simple = await b.read(plain);
+  assert.equal(simple.website.description, f.selection.description);
+  assert.equal(simple.website.page, undefined);
+  assert.deepEqual(simple.availableActions, []);
+  const here = await b.call("gaia_observe", { detail: "l1", focus: "society" });
+  assert.equal(
+    here.society.websites.find((w) => w.id === site.target).playable,
+    true,
+  );
+  const start = await b.read(site);
+  assert.equal(start.website.page.text, "海石竹");
+  assert.deepEqual(start.website.page, (await b.human(site)).page);
+  const [button] = start.availableActions;
+  assert.equal(button.actionId, "next");
+  const old = b.ctx.token;
+  f.runtime.rotateCapability(b.ctx);
+  await assert.rejects(
+    b.act(site, "invalid-button", old),
+    /SENSITIVE_OUTPUT_BLOCKED/,
+  );
+  assert.equal(
+    f.runtime.gaia.societyStatus("agent-1", "invalid-button"),
+    undefined,
+  );
+  const once = await b.call("gaia_act", { ...button, requestId: "first" });
+  assert.equal(once.page.text, "野蔷薇");
+  assert.deepEqual(await b.act(site, "first"), once);
+  assert.equal((await b.human(site)).page.text, "海石竹");
+  const clicked = await b.human(site, "turn");
+  assert.deepEqual(clicked.page, once.page);
+  assert.deepEqual(await b.human(site, "turn"), clicked);
+  assert.equal((await a.read(site)).website.page.text, "海石竹");
+  assert.equal(
+    (await b.act(site, "missing", "other")).reason,
+    "GAIA_ACTION_INVALID",
+  );
+  assert.equal((await b.act(site, "again")).page.text, "蓝刺头");
+  f.runtime.gaia.close();
+  f.runtime.syncGaia();
+  assert.equal((await b.read(site)).website.page.text, "蓝刺头");
+  assert.equal((await b.human(site)).page.text, "野蔷薇");
+  const reader = f.runtime.makeContext("agent-1", "@world");
+  const pending = await f.runtime.callTool(
+    reader,
+    "gaia_observe",
+    { websiteId: site.target },
+    { deferInput: true },
+  );
+  const withdraw = await a.call("gaia_act", {
+    action: "web.withdraw",
+    target: site.target,
+    expectedVersion: site.version,
+    requestId: "withdraw",
+  });
+  assert.equal(withdraw.status, "succeeded");
+  assert.deepEqual(await f.runtime.directToolOutput(reader, pending), {
+    status: "withheld",
+  });
+  assert.equal(
+    (await b.call("gaia_action_status", { requestId: "first" })).page,
+    undefined,
+  );
+  assert.equal((await b.human(site, "turn")).page, undefined);
+  assert.equal((await b.read(plain)).website.name, f.selection.name);
+  assert.equal(f.calls.length, 1);
+});
+
+test("a bad page cannot block the next action or replace the last good save", async (t) => {
+  const f = await webAuthor(t, {
+    ...guideFiles,
+    "web/stuck.js":
+      'function observe(s){return {text:s.n?"second":"first",actions:["go","bad"]}} function act(s,id){if(id==="bad")while(true){} return {n:1}}',
+    "web/broken.js": 'function observe(){throw Error("fixture guest output")}',
+  });
+  const [stuck, broken, good] = await f.turn(async (call) => [
+    await f.publish(call, "stuck", { logic: "web/stuck.js" }),
+    await f.publish(call, "broken", { logic: "web/broken.js" }),
+    await f.publish(call, "good", guideSite),
+  ]);
+  const b = playWeb(f, "agent-1");
+  assert.equal((await b.act(stuck, "open", "go")).page.text, "second");
+  const rejected = await b.act(stuck, "loop", "bad");
+  assert.equal(rejected.reason, "GAIA_WEB_LOGIC_FAILED");
+  assert.equal((await b.read(stuck)).website.page.text, "second");
+  const fault = await b.read(broken);
+  assert.equal(fault.website.error, "GAIA_WEB_LOGIC_FAILED");
+  assert.doesNotMatch(JSON.stringify(fault), /fixture guest output/);
+  const recovered = await b.act(good, "continue");
+  assert.equal(recovered.page.text, "野蔷薇");
+  assert.equal(f.calls.length, 1);
+});
+
+test("an Astral web reader accepts host controls and the author's button, then continues without Chromium", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    return t.skip("local Chromium unavailable");
+  }
+  const html = guideFiles["web/index.html"];
+  const f = await webAuthor(t, {
+    ...guideFiles,
+    "web/index.html": html.replace(
+      "</button>",
+      '</button><p><a href="./large.html">大字版</a></p>',
+    ),
+    "web/large.html": html
+      .replace("花间册", "大字版")
+      .replace("<h1>", '<h1 style="font-size:44px">'),
+  });
+  f.selection.files.push("web/large.html");
+  const site = await f.turn((call) => f.publish(call, "read", guideSite));
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(12000);
+  await page.addInitScript((token) => {
+    if (window === window.top)
+      sessionStorage.setItem("qq-unified-token", token);
+  }, f.headers["x-admin-token"]);
+  await page.goto(f.base + "/home-space/#place/garden");
+  const card = page.locator(".astral-site").filter({ hasText: "花间册" });
+  await card.getByRole("button", { name: "打开" }).click();
+  const panel = card.locator(".astral-web-controls");
+  const frame = card.frameLocator("iframe");
+  await frame.getByText("海石竹").waitFor();
+  let lost;
+  await page.route(
+    "**/api/gaia/astral-web-play",
+    async (route) => {
+      const reply = await route.fetch();
+      lost = {
+        id: route.request().postDataJSON().requestId,
+        result: await reply.json(),
+      };
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await panel.getByRole("button", { name: "下一页" }).click();
+  await panel.getByText(/还没收到结果/).waitFor();
+  assert.equal(lost.result.page.text, "野蔷薇");
+  const retry = page.waitForRequest("**/api/gaia/astral-web-play");
+  await frame.getByRole("button", { name: "翻一页" }).click();
+  assert.ok(lost.id);
+  assert.equal((await retry).postDataJSON().requestId, lost.id);
+  await panel.getByText("野蔷薇").waitFor();
+  await frame.getByText("野蔷薇").waitFor();
+  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  if (process.env.XINGYU_SCREENSHOT_DIR) {
+    // A cross-origin frame can paint one compositor frame after its DOM changes.
+    await frame
+      .locator("h1")
+      .evaluate(
+        () =>
+          new Promise((resolve) =>
+            globalThis.requestAnimationFrame(() =>
+              globalThis.requestAnimationFrame(resolve),
+            ),
+          ),
+      );
+    await page.screenshot({
+      path: path.join(process.env.XINGYU_SCREENSHOT_DIR, "web-reader.png"),
+    });
+  }
+  const next = panel.getByRole("button", { name: "下一页" });
+  await next.focus();
+  for (const label of ["蓝刺头", "海石竹", "野蔷薇"]) {
+    await page.keyboard.press("Enter");
+    await panel.getByText(label).waitFor();
+    await frame.getByText(label).waitFor();
+    assert.ok(
+      await next.evaluate((el) => el.ownerDocument.activeElement === el),
+    );
+  }
+  await frame.getByRole("button", { name: "翻一页" }).click();
+  await panel.getByText("蓝刺头").waitFor();
+  await frame.getByText("蓝刺头").waitFor();
+  await frame.getByRole("link", { name: "大字版" }).click();
+  await frame.locator("header").getByText("大字版").waitFor();
+  await frame.getByText("蓝刺头").waitFor();
+  // After a cross-document navigation Chromium can still hit-test the old frame surface.
+  await frame.getByRole("button", { name: "翻一页" }).press("Enter");
+  await panel.getByText("海石竹").waitFor();
+  const reload = page.waitForEvent("framenavigated", (f) =>
+    f.url().endsWith("/web/large.html"),
+  );
+  await frame.locator("header").evaluate(() => globalThis.location.reload());
+  await reload;
+  await frame.getByText("海石竹").waitFor();
+  await frame.getByRole("button", { name: "翻一页" }).press("Enter");
+  await panel.getByText("野蔷薇").waitFor();
+  await next.click();
+  await frame.getByText("蓝刺头").waitFor();
+  f.runtime.config.globalPaused = true;
+  await next.click();
+  await panel.getByText(/现在只能阅读/).waitFor();
+  assert.equal(await next.count(), 0);
+  await frame.getByText("蓝刺头").waitFor();
+  f.runtime.config.globalPaused = false;
+  await card.getByRole("button", { name: "收起" }).click();
+  await browser.close();
+  const b = playWeb(f, "agent-1");
+  assert.equal((await b.act(site, "read-alone")).page.text, "野蔷薇");
+  assert.equal((await b.human(site)).page.text, "蓝刺头");
+});
+test("an existing static website survives the additive save schema", async (t) => {
+  const f = await webAuthor(t);
+  const plain = await f.turn((call) => f.publish(call, "archive"));
+  const db = f.runtime.gaia.layoutDatabase();
+  db.exec(
+    "DROP TABLE web_saves; ALTER TABLE web_versions DROP COLUMN settings;",
+  );
+  f.runtime.gaia.close();
+  f.runtime.syncGaia();
+  assert.equal((await f.open(plain)).status, 200);
+  assert.equal(
+    (await playWeb(f, "agent-1").read(plain)).website.playable,
+    false,
+  );
+  assert.equal(
+    f.runtime.gaia
+      .layoutDatabase()
+      .prepare("SELECT COUNT(*) n FROM web_saves")
+      .get().n,
+    0,
+  );
+});
+
+test("concurrent steps cannot overwrite a newer bookmark or commit across editions", async (t) => {
+  const { prepareWebStep, commitWebStep } =
+    await import("../src/gaia/web-play.mjs");
+  const f = await webAuthor(t, guideFiles);
+  const published = await f.turn((call) => f.publish(call, "first", guideSite));
+  const db = f.runtime.gaia.layoutDatabase();
+  const { target, version: expectedVersion } = published;
+  const ref = { target, expectedVersion };
+  const run = () =>
+    prepareWebStep(db, "admin", target, expectedVersion, "next");
+  const [earlier, late] = await Promise.all([run(), run()]);
+  assert.equal(commitWebStep(db, "admin", ref, earlier).page.text, "野蔷薇");
+  assert.throws(() => commitWebStep(db, "admin", ref, late), {
+    message: "GAIA_VERSION_CONFLICT",
+  });
+  const pending = await run();
+  const next = await f.turn((call) =>
+    f.publish(call, "second", guideSite, ref),
+  );
+  assert.throws(() => commitWebStep(db, "admin", ref, pending), {
+    message: "GAIA_TARGET_UNAVAILABLE",
+  });
+  assert.equal((await playWeb(f, "agent-1").human(next)).page.text, "海石竹");
+});
+
+test("readers can still see the page when actions are unavailable, then continue from the same bookmark", async (t) => {
+  const f = await webAuthor(t, guideFiles);
+  const site = await f.turn((call) => f.publish(call, "read-only", guideSite));
+  const b = playWeb(f, "agent-1");
+  b.ctx.allowedTools = ["gaia_observe"];
+  const read = await b.read(site);
+  assert.equal(read.website.page.text, "海石竹");
+  assert.deepEqual(read.website.page.actions, []);
+  assert.deepEqual(read.availableActions, []);
+  await assert.rejects(
+    b.act(site, "no-permission"),
+    /TOOL_DISABLED|TOOL_NOT_ALLOWED/,
+  );
+  const first = await b.human(site, "click-1");
+  f.runtime.config.globalPaused = true;
+  const during = await b.human(site);
+  assert.equal(during.page.text, first.page.text);
+  assert.equal(during.readOnly, true);
+  assert.deepEqual(during.page.actions, []);
+  const click = await fetch(f.base + "/api/gaia/astral-web-play", {
+    method: "POST",
+    headers: f.headers,
+    body: JSON.stringify({
+      target: site.target,
+      expectedVersion: site.version,
+      actionId: "next",
+      requestId: "paused-click",
+    }),
+  });
+  assert.equal((await click.json()).error, "PAUSED");
+  f.runtime.config.globalPaused = false;
+  assert.equal((await b.human(site, "click-2")).page.text, "蓝刺头");
 });

@@ -5,6 +5,7 @@ import {
   commissionDrafts,
   commissions,
 } from "./commissions.mjs";
+import { visibleWebStep } from "./web-play.mjs";
 import { webAction, websites } from "./websites.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
@@ -91,6 +92,7 @@ function visibleReceipt(db, avatar, result) {
     )
   )
     throw Error("GAIA_ACTION_NOT_FOUND");
+  if (result.action === "web.act") return visibleWebStep(db, result);
   return withGroupRevision(db, avatar, projectPlay(db, avatar, result));
 }
 
@@ -107,12 +109,12 @@ export function societyActionStatus(world, agentId, requestId) {
   });
 }
 
-/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void,readAssets?:import("./websites.mjs").ReadAssets,exhibit?:import("./exhibitions.mjs").Access}} [options] */
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void,readAssets?:import("./websites.mjs").ReadAssets,webStep?:import("./web-play.mjs").Prepared,exhibit?:import("./exhibitions.mjs").Access}} [options] */
 export function societyAct(
   world,
   agentId,
   input,
-  { eligibleAgentIds, authorize, exhibit, readAssets } = {},
+  { eligibleAgentIds, authorize, exhibit, readAssets, webStep } = {},
 ) {
   const parsed = societyCommandSchema.safeParse(input);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
@@ -151,6 +153,7 @@ export function societyAct(
       eligible,
       requestId: args.requestId,
       readAssets,
+      webStep,
       exhibit,
     };
     ensureFacilities(ctx);

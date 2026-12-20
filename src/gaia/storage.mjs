@@ -284,6 +284,16 @@ export function openWorldDatabase(
       if (
         !db
           .prepare(
+            "SELECT 1 FROM pragma_table_info('web_versions') WHERE name='settings'",
+          )
+          .get()
+      )
+        db.exec(
+          "ALTER TABLE web_versions ADD COLUMN settings TEXT NOT NULL DEFAULT '{}'",
+        );
+      if (
+        !db
+          .prepare(
             "SELECT 1 FROM pragma_table_info('astral_npcs') WHERE name='footing'",
           )
           .get()
