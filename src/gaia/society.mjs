@@ -379,6 +379,8 @@ function drafts(
   const out = [];
   /** @type {Record<string,unknown>[]} */
   const itemActions = [];
+  /** @type {Record<string,unknown>[]} */
+  const decisions = [];
   const neighbors = ctx.actor.publicPlace
     ? ctx.db
         .prepare(
@@ -393,12 +395,14 @@ function drafts(
     : [];
   /** @param {string} action @param {{id:string,version:number}} entry @param {Record<string,unknown>} [parameters] */
   const add = (action, entry, parameters) =>
-    (action === "item.claim" ||
-    action === "item.release" ||
-    action === "item.place" ||
-    action === "proposal.create"
-      ? itemActions
-      : out
+    (/\.(respond|defer|vote)$/.test(action)
+      ? decisions
+      : action === "item.claim" ||
+          action === "item.release" ||
+          action === "item.place" ||
+          action === "proposal.create"
+        ? itemActions
+        : out
     ).push({
       action,
       target: entry.id,
@@ -594,11 +598,12 @@ function drafts(
   }
   // Keep room for local actions and pending decisions before filling spare slots.
   for (const t of templates) {
-    if (itemActions.length + out.length >= 64) break;
+    if (decisions.length + itemActions.length + out.length >= 64) break;
     add("template.craft", t);
   }
   // Keep existing local actions and recipes reachable even with a long inbox.
   return [
+    ...decisions,
     ...itemActions,
     ...out,
     ...orders.slice(0, 24).flatMap(commissionDrafts),

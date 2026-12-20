@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { inlineGaia } from "./fixtures/gaia-wire.mjs";
 import test from "node:test";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { offerSocietyHistory } from "../src/gaia/experience.mjs";
@@ -1905,5 +1906,109 @@ test("read-only world access keeps the visible puzzle without suggesting submiss
       ...hunt,
     }),
     /TOOL_DISABLED/,
+  );
+});
+
+test("a crowded garden still delivers invitations and paged works without inventing history", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const { runtime, store } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const player = context(runtime, second, "@world");
+  const read = (args) => inlineGaia(runtime, player, args);
+  const write = async (who, action, values) => {
+    const result = await runtime.callModelTool(
+      context(runtime, who, "@subject"),
+      "gaia_act",
+      { action, requestId: randomUUID(), ...values },
+    );
+    assert.equal(result.status, "succeeded", result.reason);
+    return { target: result.target, expectedVersion: result.version };
+  };
+  await write(first, "game.create", hunt);
+  const invitation = await write(first, "exhibition.create", {
+    theme: "风与花",
+    placeId: "garden",
+    recipient: second,
+  });
+  const placed = [];
+  for (let i = 0; i < 6; i++) {
+    if (i >= 2 && i <= 4) {
+      const overview = await read({ focus: "society" });
+      assert.equal(overview.society.starters.length, 4);
+      assert.ok(
+        overview.society.availableActions.some(
+          (d) => d.action === "exhibition.defer",
+        ),
+      );
+    }
+    const pattern = await write(bystander, "template.create", {
+      name: "花架" + i,
+      description: "未展开的介绍" + i,
+      visibility: "public",
+      interaction: {
+        label: "翻看",
+        effect: "四季",
+        pages: ["春".repeat(150), "夏".repeat(150), "秋".repeat(150)],
+      },
+    });
+    const item = await write(bystander, "template.craft", pattern);
+    placed.push(
+      (await write(bystander, "item.place", { ...item, placement: "public" }))
+        .target,
+    );
+  }
+  for (const args of [
+    {},
+    { detail: "l1", focus: "society" },
+    { focus: "society" },
+  ]) {
+    const page = await read(args);
+    assert.equal(page.here?.id, "garden");
+    assert.equal(page.society.starters.length, 4);
+    assert.ok(
+      page.society.exhibitions.some(
+        (e) => e.id === invitation.target && e.canRespond,
+      ),
+    );
+    assert.ok(
+      page.society.availableActions.some(
+        (a) => a.action === "exhibition.respond" && a.decision === "accept",
+      ),
+    );
+    assert.ok(page.more.items);
+    assert.equal(JSON.stringify(page).includes("未展开的介绍"), false);
+  }
+  assert.equal(historyRows(store, second).length, 0);
+  const page = await read({ detail: "l1", focus: "society" });
+  const shown = [];
+  let query = page.more.items;
+  for (let n = 0; query && n < 10; n++) {
+    const part = await read(query);
+    shown.push(...part.society.items.filter((i) => i.work).map((i) => i.id));
+    if (n === 0) assert.ok(part.next);
+    query = part.next;
+  }
+  assert.equal(query, undefined);
+  assert.deepEqual(shown.sort(), placed.sort());
+  const choice = page.society.availableActions.find(
+    (d) => d.action === "exhibition.respond" && d.decision === "accept",
+  );
+  const accept = await inlineGaia(
+    runtime,
+    player,
+    { ...choice, requestId: randomUUID() },
+    "gaia_act",
+  );
+  assert.equal(accept.status, "succeeded");
+  player.allowedTools = ["gaia_observe"];
+  const readOnly = await read({ detail: "l1", focus: "society" });
+  assert.equal(readOnly.society.starters, undefined);
+  assert.deepEqual(readOnly.society.availableActions, []);
+  assert.deepEqual(
+    (await read(readOnly.more.items)).society.availableActions,
+    [],
   );
 });

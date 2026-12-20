@@ -73,7 +73,10 @@ import {
   isDreamKind,
 } from "../tools/names.mjs";
 import { BackendConnections } from "./backend-connections.mjs";
-import { backendCapabilities } from "../backends/capabilities.mjs";
+import {
+  ACP_INLINE_RESULT_BYTES,
+  backendCapabilities,
+} from "../backends/capabilities.mjs";
 import { ConnectionRecovery } from "./connection-recovery.mjs";
 import {
   authorizeExternal,
@@ -1399,7 +1402,11 @@ export class Runtime {
     const stale = () => !this.activeOutputEpoch(ctx, plan.epoch, plan.scope);
     if (stale()) throw Error("INPUT_EPOCH_CHANGED");
 
+    // A size fallback cannot turn a changed source or malformed encoding into a successful read.
+    let oversized = false;
     for (const variant of plan.variants) {
+      if (variant.overflowOnly && !oversized) continue;
+      if (variant.inlineOnly && maxBytes > ACP_INLINE_RESULT_BYTES) continue;
       const { matches, commit, current } = variant;
       if (current && !current()) continue;
       const value = variant.render ? variant.render() : variant.value;
@@ -1411,7 +1418,11 @@ export class Runtime {
       const bytes = Buffer.byteLength(
         typeof wire === "string" ? wire : JSON.stringify(wire),
       );
-      if (bytes > maxBytes || (current && !current())) continue;
+      if (bytes > maxBytes) {
+        oversized = true;
+        continue;
+      }
+      if (current && !current()) continue;
       if (!expected && !matches) return { wire };
       let actual;
       try {
