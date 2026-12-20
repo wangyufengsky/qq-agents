@@ -1145,9 +1145,11 @@ test("a spoken blue fish landmark guides a first visit with compact observation,
   const { wishes = [], ...local } = brief.seen;
   assert.ok(wishes.length <= 2);
   assert.ok(Buffer.byteLength(JSON.stringify(wishes)) < 500);
-  assert.ok(
-    Buffer.byteLength(JSON.stringify({ ...brief, seen: local })) < 1150,
+  assert.match(brief.startHere, /l1.*society/);
+  const localBytes = Buffer.byteLength(
+    JSON.stringify({ ...brief, seen: local }),
   );
+  assert.ok(localBytes < 1150, String(localBytes));
   assert.equal((await f.move(b, landmark)).status, "succeeded");
   const closed = await f.call(b, "gaia_observe", {
     detail: "l1",
