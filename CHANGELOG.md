@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 记忆查证支持专用 OpenCode 2 后端
+### 记忆查证支持专用 OpenCode 2 后端（[#595](https://github.com/wangyufengsky/qq-agents/pull/595)）
 
 角色可显式选择 OpenCode 2 CLI 执行开场和按需记忆查证。每次使用独立临时会话，沿用原有的读取范围、超时和证据复核。保留 DSH 默认选择和梦境路由，不自动迁移配置。启用后回退旧版需先恢复原配置。
 
