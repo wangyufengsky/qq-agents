@@ -57,3 +57,11 @@ export function successfulBridgeResult(result) {
     (preparation.state === "ready" || preparation.state === "needs_input"),
   );
 }
+
+// The admission hook checks names only. MCP discovery still needs full schemas.
+/** @param {import("node:http").IncomingMessage} req @param {import("./session-contract.mjs").ToolSpec[]} tools */
+export function catalogueTools(req, tools) {
+  return req.headers["x-qq-catalogue"] === "names"
+    ? tools.map(({ name }) => ({ name }))
+    : tools;
+}

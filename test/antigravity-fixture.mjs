@@ -248,6 +248,44 @@ if (args.includes("conversations") && args.includes("list")) {
     await response.json();
     responseStep();
     event(result);
+  } else if (mode === "gaia-schema") {
+    const slim = await (
+      await fetch(endpoint + "/catalog", {
+        headers: { ...headers, "x-qq-catalogue": "names" },
+      })
+    ).json();
+    if (
+      !slim.tools.some((t) => t.name === "gaia_act") ||
+      !slim.tools.every((t) => Object.keys(t).length === 1)
+    )
+      throw Error("FIXTURE_HOOK_CATALOG_MISMATCH");
+    for (const args of [
+      {
+        action: "astral.post",
+        operation: "read",
+        requestId: "PRIVATE_ARGUMENT",
+      },
+      { kind: "PRIVATE_ARGUMENT" },
+    ]) {
+      const response = await fetch(endpoint + "/call", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "gaia_act", arguments: args }),
+      });
+      const raw = (await response.json()).content[0].text;
+      const err = JSON.parse(raw);
+      if (
+        err.code !== "INVALID_TOOL_ARGUMENTS" ||
+        Buffer.byteLength(raw) > 8192 ||
+        raw.includes("PRIVATE_ARGUMENT") ||
+        (args.action
+          ? err.tool?.inputSchema?.oneOf?.length !== 4
+          : !err.tool?.actions?.includes("move"))
+      )
+        throw Error("FIXTURE_GAIA_SCHEMA_MISMATCH");
+    }
+    responseStep();
+    event(result);
   } else if (mode === "schema-error") {
     const response = await call("probe");
     const error = JSON.parse((await response.json()).content[0].text);

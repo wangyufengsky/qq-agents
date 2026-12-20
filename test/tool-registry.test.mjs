@@ -429,3 +429,31 @@ test("native and scoped room discovery teach the same v1 design and legacy photo
     /TOOL_DISABLED/,
   );
 });
+
+test("discovery isolates action details to the current bridge scope", (t) => {
+  const cfg = config(1);
+  cfg.gaia = { avatarRoles: ["agent-0"] };
+  const role = cfg.agents[0];
+  role.home.enabled = true;
+  role.subject.enabled = true;
+  role.tools.push("gaia_act", "gaia_observe");
+  const { runtime } = fixture(t, { cfg });
+  runtime.syncGaia();
+  const subject = runtime.makeContext(role.id, "@subject");
+  const read = (ctx, action) =>
+    scopedCatalog(runtime, ctx, { names: ["gaia_act"], action }).tools[0];
+  const full = read(subject);
+  const one = read(subject, "template.create");
+  assert.deepEqual(
+    one.inputSchema.oneOf,
+    full.inputSchema.oneOf.filter(
+      (x) => x.properties.action.const === "template.create",
+    ),
+  );
+  assert.equal(one.inputSchema.oneOf.length, 1);
+  const menu = read(subject, "astral.post");
+  assert.ok(!menu.actions.includes("astral.post"));
+  assert.ok(menu.actions.includes("web.act"));
+  subject.allowedTools = ["gaia_observe"];
+  assert.throws(() => read(subject, "web.act"), /TOOL_DISABLED/);
+});

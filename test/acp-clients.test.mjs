@@ -516,3 +516,51 @@ test("dedicated OpenCode recall verifies the MCP result without a persistent rol
   raw.agents[0].dream.backendId = "recall";
   assert.throws(() => validateConfig(raw), /INVALID_REFERENCE/);
 });
+
+test("ACP can inspect every current Gaia action without loading an oversized union", async (t) => {
+  const { acpBridge } = await import("../src/backends/acp-bridge.mjs");
+  const { toolSpecs } = await import("../src/tools/specs.mjs");
+  const tools = toolSpecs(["gaia_act"], { worldTurn: true });
+  const server = await acpBridge({
+    tools,
+    signal: new AbortController().signal,
+    callTool() {
+      assert.fail("discovery must not act");
+    },
+  });
+  t.after(() => server.close());
+  server.activate(() => {});
+  const { QQ_AGY_ENDPOINT: url, QQ_AGY_TOKEN: auth } = Object.fromEntries(
+    server.mcp.env.map((x) => [x.name, x.value]),
+  );
+  const inspect = async (input) =>
+    fetch(url + "/call", {
+      method: "POST",
+      headers: { authorization: "Bearer " + auth },
+      body: JSON.stringify({ name: "bridge_tools", arguments: input }),
+    });
+  const read = async (action) => {
+    const response = await inspect({ name: "gaia_act", action });
+    assert.equal(response.status, 200);
+    const text = (await response.json()).content[0].text;
+    assert.ok(Buffer.byteLength(text) < 51200);
+    assert.doesNotMatch(text, /PRIVATE_ARGUMENT/);
+    return JSON.parse(text);
+  };
+  const menu = await read();
+  const all = tools[0].inputSchema.oneOf;
+  assert.deepEqual(menu.actions, [
+    ...new Set(all.map((o) => o.properties.action.const)),
+  ]);
+  assert.ok(menu.description.includes("requestId"));
+  for (const action of menu.actions) {
+    const { inputSchema } = await read(action);
+    assert.deepEqual(
+      inputSchema.oneOf,
+      all.filter((o) => o.properties.action.const === action),
+    );
+  }
+  assert.deepEqual((await read("PRIVATE_ARGUMENT")).actions, menu.actions);
+  assert.equal((await inspect({ name: "other", action: "move" })).status, 403);
+  assert.equal((await read("astral.post")).inputSchema.oneOf.length, 4);
+});

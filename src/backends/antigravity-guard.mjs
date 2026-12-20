@@ -117,7 +117,7 @@ async function hookCatalogue(endpoint, headers) {
   const signal = AbortSignal.timeout(2000);
   try {
     const response = await fetch(new URL("/catalog", endpoint), {
-      headers,
+      headers: { ...headers, "x-qq-catalogue": "names" },
       signal,
       redirect: "error",
     });

@@ -24,11 +24,13 @@ import { execFileSync } from "node:child_process";
 import { buildChildEnv } from "../core/child-env.mjs";
 import {
   authorizedBridgeRequest,
+  catalogueTools,
   bridgeReply,
   bridgeBody,
   bridgeHookReason,
   successfulBridgeResult,
 } from "./antigravity-http.mjs";
+import { actionSpec } from "../tools/action-spec.mjs";
 import { sanitizeBackendDiagnostic } from "../core/session-records.mjs";
 import { ExternalTools } from "./external.mjs";
 import {
@@ -1257,13 +1259,15 @@ export class AntigravityBackend {
       }
       if (req.method === "GET" && req.url === "/catalog")
         return reply(200, {
-          tools: [...nativeTools, ...entries.values()],
+          tools: catalogueTools(req, [...nativeTools, ...entries.values()]),
           nativeMcp: acp,
           images: media.catalog(),
         });
       if (req.method !== "POST" || req.url !== "/call") return reply(404, {});
       /** @type {import("./session-contract.mjs").ToolSpec | undefined} */
       let spec;
+      /** @type {unknown} */
+      let attemptedAction;
       /** @type {any} */
       let result;
       /** @type {Promise<void> | undefined} */
@@ -1294,6 +1298,7 @@ export class AntigravityBackend {
           return reply(403, {});
         }
         spec = params.tools.find((tool) => tool.name === name);
+        attemptedAction = args?.action;
         if (name === DESKTOP_DECISION && screenFrame)
           return reply(200, acpScreenWaiting);
         accepted = new Promise((resolve) => {
@@ -1396,7 +1401,7 @@ export class AntigravityBackend {
               if (failure.code === "INVALID_TOOL_ARGUMENTS")
                 value.content[0].text = JSON.stringify({
                   ...failure,
-                  tool: { name: spec.name, inputSchema: spec.inputSchema },
+                  tool: actionSpec(spec, attemptedAction),
                 });
             }
             return value;
