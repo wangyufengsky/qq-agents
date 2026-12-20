@@ -4,8 +4,9 @@ import { sessionSignature } from "../src/backends/session-contract.mjs";
 import { beginDesktopContext } from "../src/home/desktop-context.mjs";
 import { assertRoomItemShareable } from "../src/core/social-protection.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
+import { readChatDream, searchChatDreams } from "../src/dream/library.mjs";
 import { dreamFictionLabel } from "../src/dream/story.mjs";
-import { config, fixture } from "./helpers.mjs";
+import { config, fixture, settle } from "./helpers.mjs";
 
 const role = "agent-0";
 const group = "group:20000";
@@ -406,4 +407,97 @@ test("the subject can publish its original room text after reading its own ficti
   assert.equal((await publish(later, "room-deleted")).itemRevision, 3);
   later.privateRead.add("operations:fixture");
   await assert.rejects(publish(later, "room-protected"), /HOME_SOURCE_DENIED/);
+});
+
+test("a world turn can read its own fictional dream and still create in the garden", async (t) => {
+  const cfg = enabled();
+  cfg.gaia.avatarRoles = [role];
+  cfg.agents[0].tools.push("gaia_observe", "gaia_act", "gaia_action_status");
+  const received = [];
+  let failure;
+  const f = fixture(t, {
+    cfg,
+    clock: () => new Date(Date.UTC(2026, 8, 2, 9)),
+    run: async ({ conversation, callTool, tools }) => {
+      received.push({ conversation, tools });
+      try {
+        await assert.rejects(
+          callTool("dream_read", { id: "story:absent" }),
+          /DREAM_REFERENCE_UNAVAILABLE/,
+        );
+        const found = await callTool("dream_search", {
+          kind: "story",
+          query: "窗台",
+        });
+        assert.equal(found.items[0]?.id, "story:moon");
+        const dream = await callTool("dream_read", { id: found.items[0].id });
+        assert.equal(dream.fictional, true);
+        assert.match(dream.body, /月亮落在窗台/);
+        const { society } = await callTool("gaia_observe", {
+          detail: "l1",
+          focus: "society",
+        });
+        const draft = society.starters.find(
+          (x) => x.action === "template.create",
+        );
+        const made = await callTool("gaia_act", {
+          action: draft.action,
+          requestId: "moon-page",
+          name: "月亮书签",
+          description: "在窗台上读书。",
+        });
+        assert.equal(made.status, "succeeded");
+      } catch (e) {
+        failure = e;
+      }
+    },
+  });
+  const { runtime } = f;
+  runtime.initializeRuntime();
+  insertStory(f, "moon");
+  runtime.gaia.worldFor(role);
+  runtime.worldResidents.wake(role, { kind: "fixture-owner-interaction" });
+  runtime.worldResidents.tick();
+  await settle(runtime);
+  if (failure) throw failure;
+  assert.deepEqual(
+    received.map((t) => t.conversation),
+    ["@world"],
+  );
+  assert.equal(runtime.transports.get("qq-0").sent.length, 0);
+  const tools = received[0].tools.filter((t) => t.name.startsWith("dream_"));
+  assert.deepEqual(tools.map((t) => t.name).sort(), [
+    "dream_read",
+    "dream_search",
+  ]);
+  for (const tool of tools) assert.match(tool.description, /世界会话/);
+});
+
+test("world recall keeps delegated lookups, unknown contexts and tool grants unchanged", async (t) => {
+  const cfg = enabled();
+  cfg.gaia.avatarRoles = [role];
+  cfg.agents[0].tools = cfg.agents[0].tools.filter(
+    (t) => t !== "memory_search",
+  );
+  const f = fixture(t, { cfg });
+  insertStory(f, "moon");
+  const { runtime } = f;
+  const id = "story:moon";
+  for (const ctx of [
+    { agentId: role, conversation: "@world", runtimeKind: "functional-agent" },
+    { agentId: role, conversation: "@unknown" },
+  ]) {
+    assert.deepEqual(searchChatDreams(runtime, ctx, { terms: [] }).items, []);
+    assert.equal(readChatDream(runtime, ctx, id), null);
+  }
+  const ctx = runtime.makeContext(role, "@world");
+  assert.throws(
+    () =>
+      scopedCatalog(runtime, ctx, { names: ["dream_search", "dream_read"] }),
+    /TOOL_DISABLED/,
+  );
+  await assert.rejects(
+    runtime.callModelTool(ctx, "dream_read", { id }),
+    /TOOL_DISABLED/,
+  );
 });

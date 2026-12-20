@@ -1,4 +1,6 @@
 // @ts-check
+import { SUBJECT } from "../core/conversation-names.mjs";
+import { WORLD } from "../core/world-scope.mjs";
 import { receiveCognitions } from "./influence.mjs";
 import { prepared, recallBoundary } from "../core/recall-boundary.mjs";
 import {
@@ -33,15 +35,22 @@ export function rememberChatDreams(runtime, ctx, entries) {
   memory.setState(ctx.conversation, { ...state, cognitionsShown: shown });
 }
 
+// Source scopes describe evidence. A resident visiting the world still
+// has their own library, but a delegated lookup gets no new scope.
+/** @param {any} ctx @param {string} scope */
+function canReadLibrary(ctx, scope) {
+  return (
+    scope !== "global" ||
+    ctx.conversation === SUBJECT ||
+    (ctx.conversation === WORLD && ctx.runtimeKind !== "functional-agent")
+  );
+}
+
 /** @param {any} runtime @param {any} ctx @param {string} id @param {{lineageOffset?:number}} [options] */
 export function readChatDream(runtime, ctx, id, { lineageOffset } = {}) {
   const role = runtime.agent(ctx.agentId);
   const scope = sourceScope(ctx.conversation);
-  if (
-    !role.dream?.enabled ||
-    (scope === "global" && ctx.conversation !== "@subject")
-  )
-    return null;
+  if (!role.dream?.enabled || !canReadLibrary(ctx, scope)) return null;
   // Delegated recall has a narrower assignment than the role that requested it.
   const assignedScope = ctx.runtimeKind === "functional-agent" ? scope : null;
   const db = runtime.memory.db;
@@ -261,10 +270,7 @@ export function searchChatDreams(
   const role = runtime.agent(ctx.agentId);
   const scope = sourceScope(ctx.conversation);
   const entries = [];
-  if (
-    role.dream?.enabled &&
-    (scope !== "global" || ctx.conversation === "@subject")
-  ) {
+  if (role.dream?.enabled && canReadLibrary(ctx, scope)) {
     const queries = [];
     if (kind !== "story" && role.dream.cognitive?.enabled)
       queries.push(

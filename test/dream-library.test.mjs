@@ -20,6 +20,7 @@ test("chat dream reads show a common root and keep the exact diary citations", a
   cfg.desktopHome.enabled = true;
   const role = cfg.agents[0];
   role.dream.enabled = true;
+  cfg.gaia.avatarRoles = cfg.agents.map((a) => a.id);
   role.subject.enabled = true;
   role.subject.offlineReview = true;
   role.wake.participation = 0;
@@ -212,6 +213,7 @@ test("chat dream reads show a common root and keep the exact diary citations", a
     "group:20001",
     "private:30000",
     "@desktop",
+    "@world",
     "@subject",
   ]) {
     const other = runtime.makeContext(
@@ -230,7 +232,7 @@ test("chat dream reads show a common root and keep the exact diary citations", a
     const found = await runtime.callTool(other, "dream_search", {
       query: "展板",
     });
-    assert.equal(found.items[0].id, id);
+    assert.equal(found.items[0]?.id, id, conversation);
     assert.equal(
       (await runtime.callTool(other, "dream_read", { id })).scopeId,
       "group:20000",
@@ -254,12 +256,45 @@ test("chat dream reads show a common root and keep the exact diary citations", a
     /DREAM_REFERENCE_UNAVAILABLE/,
   );
 
+  const world = runtime.makeContext(role.id, "@world");
+  await assert.rejects(
+    runtime.callModelTool(
+      runtime.makeContext("agent-1", "@world"),
+      "dream_read",
+      { id },
+    ),
+    /DREAM_REFERENCE_UNAVAILABLE/,
+  );
+  const pending = await runtime.callModelTool(
+    world,
+    "dream_read",
+    { id },
+    { deferInput: true },
+  );
   await runtime.ingest(
     "qq-0",
     raw(1, { post_type: "notice", notice_type: "group_recall" }),
   );
   await assert.rejects(
     runtime.callTool(ctx, "dream_read", { id }),
+    /DREAM_REFERENCE_UNAVAILABLE/,
+  );
+  await assert.rejects(
+    runtime.finalizeToolOutput(world, pending, {
+      encode(value) {
+        const text = JSON.stringify(value);
+        return { text, wire: text };
+      },
+    }),
+    /DREAM_REFERENCE_UNAVAILABLE/,
+  );
+  assert.deepEqual(
+    (await runtime.callModelTool(world, "dream_search", { query: "展板" }))
+      .items,
+    [],
+  );
+  await assert.rejects(
+    runtime.callModelTool(world, "dream_read", { id }),
     /DREAM_REFERENCE_UNAVAILABLE/,
   );
   assert.deepEqual(await history(), []);
