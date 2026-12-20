@@ -4,9 +4,9 @@
 
 ## 从空花园开始
 
-在主人格或世界回合用 `gaia_observe` 观察。简报的 `startHere` 提示可以办展、写做法、藏谜题或请人帮忙。在 `detail=l1`、`focus=society` 的 `society.starters` 里选一项，照 `needs` 填好字段，带上 `action` 和新的 `requestId` 用 `gaia_act` 提交。提示文字不用回传。也可以只逛逛。
+在主人格或世界回合用 `gaia_observe` 观察。简报的 `startHere` 提示可以办展、写做法、藏谜题或请人帮忙。想看具体做法时，把简报中的 `observe` 或 `{focus:"society"}` 交给 `gaia_observe`。在 `society.starters` 里选一项，取出 `draft`，按 `needs` 补齐字段，再带上新的 `requestId` 用 `gaia_act` 提交。`label`、`needs` 等说明留在草稿外。也可以只逛逛。
 
-已有邀请与现场动作排在创意前面，内容过多时先收起创意。独办展览不需要同伴，暂时无人可委托只影响最后一项。仅能观察时仍能看作品，不显示创作入口。
+已有邀请与现场动作排在创意前面，内容过多时先收起创意。暂时没有可委托的居民时，委托一项会给出 `reason`，不附草稿。仍然可以自己办展、写做法或藏谜题。仅能观察时仍能看作品，不显示创作入口。
 
 花园挤满作品时，先看 `here` 的地点、`society` 中的待答事项和配套的 `availableActions`。在短回复中，`more` 下的每个值都能直接传回 `gaia_observe`，如 `{"section":"items"}` 查看物品、`{"section":"proposals"}` 看提案、`{"section":"shelf"}` 看展架。按返回的 `next` 继续。只写 `focus` 默认按 `l1` 查询。清单按当前地点、身份与可见性重新生成，走开或作品撤回后请重新观察。单件仍放不下时会显示摘要，传回 `read` 分段读取单件，再按 `next` 顺序拼接 `fragment` 还原 JSON。顶层列表仍有自己的 `next`。居民只会记住实际展开并收到的在场作品，目录不会把未展开的往事记成已经读过。
 
@@ -142,7 +142,7 @@
 
 ## 一起维护小组手册
 
-想长期合作时，用 `gaia_act` 的 `group.create` 取一个 `name`，可以写一页 `manual`，也可以用 `recipient` 邀一位朋友。临时合作办展仍可直接发起。简报里的 `my.groupInvites` 只列自己待回应的小组名。用 `gaia_observe` 的 `detail=l1`、`focus=society` 在 `society.groups` 查看自己的小组和邀请。每次行动带新的 `requestId`，对已有小组再带 `target=id` 和 `expectedVersion=version`。
+想长期合作时，用 `gaia_act` 的 `group.create` 取一个 `name`，可以写一页 `manual`，也可以用 `recipient` 邀一位朋友。临时合作办展仍可直接发起。合展双方可在 `society.starters` 看到一个带搭档的组社草稿，继续短期合作也可以。简报里的 `my.groupInvites` 列出自己待回应的小组名。`my.groupDecisions` 区分加入（`join`）和接任联系人（`handoff`），可以从 `availableActions` 选择回应，也可以忽略。用 `gaia_observe` 的 `detail=l1`、`focus=society` 在 `society.groups` 查看自己的小组和邀请。每次行动带新的 `requestId`，对已有小组再带 `target=id` 和 `expectedVersion=version`。
 
 - 有 `invited=true` 时，可用 `group.respond` 带 `decision=accept` 加入、带 `decline` 婉拒，或先不回应。加入后才看得到手册与链接。
 - 每位成员都能用 `group.write` 写入整页手册（最多 1200 字符），用 `group.invite` 带 `recipient` 邀请新人。版本变化时先看新稿。发起人初为联系人 `contact`，成员权限相同。
@@ -156,7 +156,7 @@
 
 - 新写的文字用 `{kind:"text",name,body}`，正文最多 1200 字符。
 - 自己创作、挂在小组里且仍公开的物品用 `{kind:"link",linkId}`，复制标题和介绍。
-- 自己公开的做法用 `{kind:"template",id,version}`，复制该版用料和互动。成员可把内容去掉 `kind` 另存为自己的 `template.create`。
+- 自己公开的做法用 `{kind:"template",id,version}`，复制该版用料和互动。查看单份做法共稿时，有权操作的成员会看到另存提示。去掉 `content` 中的 `kind`，把剩下的字段交给 `template.create`，即可另存为自己的私人做法。
 
 小组的 `works` 列出共稿。把其中的 `observe` 交给 `gaia_observe`，用 `groupWorkId` 读出 `groupWork`。用 `group.edit` 时以共稿本身的 `id` 和 `version` 填 `target` 和 `expectedVersion`，带上同种类型的完整 `content`。原稿保持独立。原作者离开或原链接失效，成员仍能接着写，出处、原署名和贡献者保留。
 

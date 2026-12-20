@@ -100,7 +100,21 @@ test("three residents can join, write and leave a standing group on equal terms"
     ).status,
     "rejected",
   );
-  const join = (await read(b)).availableActions.find(
+  const [offer] = (await brief(b)).groupDecisions;
+  assert.equal(offer.kind, "join");
+  assert.equal(offer.id, target);
+  assert.equal(offer.version, invite.version);
+  assert.deepEqual(
+    offer.availableActions,
+    (await read(b)).availableActions.filter(
+      (d) => d.action === "group.respond" && d.target === target,
+    ),
+  );
+  assert.deepEqual(
+    offer.availableActions.map((d) => d.decision),
+    ["accept", "decline"],
+  );
+  const join = offer.availableActions.find(
     (d) => d.action === "group.respond" && d.decision === "accept",
   );
   assert.equal(join.target, target);
@@ -307,8 +321,26 @@ test("the contact accepts a handoff while two partners keep editing an independe
     (await runtime.callModelTool(role(b), "gaia_observe", { detail: "l0" })).my
       .groupInvites;
   assert.deepEqual(await invited(), ["笔记社"]);
+  const compact = async (ctx) =>
+    (await runtime.callModelTool(ctx, "gaia_observe", { detail: "l0" })).my
+      .groupDecisions[0];
+  const handoff = await compact(role(b));
+  assert.equal(handoff.kind, "handoff");
+  assert.equal(handoff.id, (await group(a)).id);
+  const viewer = role(b);
+  viewer.allowedTools = ["gaia_observe"];
+  assert.deepEqual((await compact(viewer)).availableActions, []);
   assert.equal((await group(a)).contact, a);
-  await write(b, "respond", { decision: "decline" });
+  assert.equal(
+    (
+      await act(
+        b,
+        "group.respond",
+        handoff.availableActions.find((d) => d.decision === "decline"),
+      )
+    ).status,
+    "succeeded",
+  );
   assert.equal(await invited(), undefined);
   assert.equal((await group(a)).contact, a);
   await write(a, "handoff", { recipient: b });
@@ -487,7 +519,21 @@ test("a group recipe is a usable copy of the chosen public version", async (t) =
     target: source.id,
     expectedVersion: source.version,
   });
-  const { kind, ...recipe } = (await work(b)).content;
+  const viewer = role(b);
+  viewer.allowedTools = ["gaia_observe"];
+  assert.equal(
+    (
+      await runtime.callModelTool(viewer, "gaia_observe", {
+        groupWorkId: workId,
+      })
+    ).hint,
+    undefined,
+  );
+  const page = await runtime.callModelTool(role(b), "gaia_observe", {
+    groupWorkId: workId,
+  });
+  assert.match(page.hint, /content.kind.*template.create/);
+  const { kind, ...recipe } = page.groupWork.content;
   assert.equal(kind, "template");
   const mine = await act(b, "template.create", recipe);
   assert.equal(mine.status, "succeeded");

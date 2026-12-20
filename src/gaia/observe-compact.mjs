@@ -291,12 +291,24 @@ export function compactAstralObservation(
     view.society
   )?.exhibitions?.length;
   const society =
-    /** @type {{starters?:unknown[],groups?:{name:string,invited:boolean,canRespond?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string}[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
+    /** @type {{starters?:{action:string,label:string}[],availableActions?:any[],groups?:{id:string,version:number,name:string,invited:boolean,canRespond?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string}[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
       view.society
     );
-  const groupInvites = society?.groups
+  const groupStarter = society?.starters?.find(
+    (s) => s.action === "group.create",
+  );
+  const groupDecisions = society?.groups
     ?.filter((g) => g.invited || g.canRespond)
-    .map((g) => g.name);
+    .map(({ id, name, invited, version }) => ({
+      id,
+      name,
+      version,
+      kind: invited ? "join" : "handoff",
+      availableActions:
+        society?.availableActions?.filter(
+          (d) => d.action === "group.respond" && d.target === id,
+        ) ?? [],
+    }));
   const websites = society?.websites
     ?.filter((s) => s.placeId === id)
     .slice(0, 4)
@@ -395,7 +407,10 @@ export function compactAstralObservation(
     },
     exits,
     my: {
-      ...(groupInvites?.length && { groupInvites }),
+      ...(groupDecisions?.length && {
+        groupInvites: groupDecisions.map((g) => g.name),
+        groupDecisions,
+      }),
       ...(society?.commissions?.length && {
         commissionCount: society.commissions.length,
       }),
@@ -408,9 +423,12 @@ export function compactAstralObservation(
     ...(actions.length && { actions }),
     ...(society?.starters &&
       (detail !== "l1" || focus !== "society") && {
-        startHere: board
-          ? "创作见 l1 society"
-          : "可办展、写做法、藏谜题或请人帮忙，详见 detail=l1、focus=society。",
+        observe: { focus: "society" },
+        startHere:
+          (board
+            ? "创作见 l1 society"
+            : "可办展、写做法、藏谜题或请人帮忙，详见 detail=l1、focus=society。") +
+          (groupStarter ? " " + groupStarter.label : ""),
       }),
     ...(journey && { cancel: { action: "cancel", target: journey.id } }),
     ...(changed.length && { changed: [...new Set(changed)].slice(-5) }),
