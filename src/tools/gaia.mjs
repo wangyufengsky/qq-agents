@@ -198,6 +198,8 @@ export function gaiaTool(runtime, ctx, name, args) {
           });
         }
       } else if (data.action === "web.preview") {
+        for (const label of data.rooms ?? [])
+          runtime.assertSafeOutput(ctx, label);
         runtime.home.rooms.assertNoProtectedSource(ctx);
         runtime.assertSafeOutput(ctx, data.name);
         runtime.assertSafeOutput(ctx, data.description);
@@ -281,13 +283,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       )
         return commit();
       const avatar = requireActor(world.db, ctx.agentId).avatar;
-      return prepareWebStep(
-        world.db,
-        "avatar:" + avatar,
-        data.target,
-        data.expectedVersion,
-        data.actionId,
-      ).then((step) => {
+      return prepareWebStep(world.db, "avatar:" + avatar, data).then((step) => {
         runtime.assertActive(ctx);
         if (
           !available() ||
@@ -328,11 +324,10 @@ export function gaiaTool(runtime, ctx, name, args) {
     };
     if (options.websiteId) {
       const avatar = requireActor(world.db, ctx.agentId).avatar;
-      return prepareWebStep(
-        world.db,
-        "avatar:" + avatar,
-        options.websiteId,
-      ).then((step) => {
+      return prepareWebStep(world.db, "avatar:" + avatar, {
+        target: options.websiteId,
+        room: options.room,
+      }).then((step) => {
         if (!step || !observationAccess())
           throw Error("GAIA_TARGET_UNAVAILABLE");
         const { site, page, error } = step;
@@ -347,6 +342,7 @@ export function gaiaTool(runtime, ctx, name, args) {
           return {
             website: {
               ...site,
+              ...(options.room && { room: options.room }),
               ...(page && { page: allowed ? page : { ...page, actions: [] } }),
               ...(error && { error }),
             },
@@ -357,6 +353,7 @@ export function gaiaTool(runtime, ctx, name, args) {
                     target: site.id,
                     expectedVersion: site.version,
                     actionId: id,
+                    ...(options.room && { room: options.room }),
                   }))
                 : [],
           };

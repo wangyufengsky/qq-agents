@@ -1,6 +1,6 @@
 import { element } from "./astral-map.mjs";
 
-function controls(dialog, frame, data, token, target, expectedVersion) {
+function controls(dialog, frame, data, token, target, expectedVersion, room) {
   const box = element("section", {
     class: "astral-web-controls",
     "aria-label": "使用作品",
@@ -8,6 +8,13 @@ function controls(dialog, frame, data, token, target, expectedVersion) {
   const text = element("p", { "aria-live": "polite" }, "正在翻开…");
   const buttons = element("div");
   const status = element("small", { role: "status" });
+  if (room) {
+    const refresh = element("button", { type: "button" }, "刷新进度");
+    refresh.onclick = () => run();
+    const row = element("div", { class: "astral-web-room" });
+    row.append(element("small", {}, "共同存档 · " + room), refresh);
+    box.append(row);
+  }
   box.append(text, buttons, status);
   dialog.append(box);
   let page;
@@ -35,6 +42,7 @@ function controls(dialog, frame, data, token, target, expectedVersion) {
         body: JSON.stringify({
           target,
           expectedVersion,
+          room,
           ...(actionId !== undefined && pending),
         }),
       });
@@ -44,6 +52,10 @@ function controls(dialog, frame, data, token, target, expectedVersion) {
       if (!response.ok && !paused) throw Error();
       pending = undefined;
       if (!active()) return;
+      if (room && value.reason === "GAIA_VERSION_CONFLICT") {
+        status.textContent = "有人刚刚更新了共同存档，刷新进度再看看。";
+        return;
+      }
       if (value.readOnly || paused)
         status.textContent = "现在只能阅读，恢复活动后重新打开即可操作。";
       const next = paused && page ? { ...page, actions: [] } : value.page;
@@ -94,7 +106,17 @@ function controls(dialog, frame, data, token, target, expectedVersion) {
 }
 
 function siteCard(
-  { id, version, name, description, authorName, playable },
+  {
+    id,
+    version,
+    name,
+    description,
+    authorName,
+    playable,
+    rooms,
+    derivedFrom,
+    allowRemix,
+  },
   data,
 ) {
   const card = element("article", {
@@ -107,9 +129,32 @@ function siteCard(
     element("strong", {}, name),
     element("small", {}, "作者 · " + authorName),
     element("p", {}, description),
-    open,
-    status,
   );
+  if (derivedFrom)
+    card.append(
+      element(
+        "small",
+        {},
+        "改自 " +
+          derivedFrom.authorName +
+          " 的《" +
+          derivedFrom.name +
+          "》第 " +
+          derivedFrom.version +
+          " 版",
+      ),
+    );
+  if (allowRemix)
+    card.append(element("small", {}, "作者允许居民取用这一版改作"));
+  let saves;
+  if (rooms?.length) {
+    saves = element("select", { "aria-label": "选择存档" });
+    saves.append(element("option", { value: "" }, "个人存档"));
+    for (const room of rooms)
+      saves.append(element("option", { value: room }, "共同存档 · " + room));
+    card.append(saves);
+  }
+  card.append(open, status);
   open.onclick = async () => {
     const token = data.authorizedToken();
     if (!token) return;
@@ -142,7 +187,16 @@ function siteCard(
       });
       dialog.append(bar, frame);
       const start =
-        playable && controls(dialog, frame, data, token, id, version);
+        playable &&
+        controls(
+          dialog,
+          frame,
+          data,
+          token,
+          id,
+          version,
+          saves?.value || undefined,
+        );
       dialog.onclose = () => {
         dialog.remove();
         if (open.isConnected) open.focus({ preventScroll: true });

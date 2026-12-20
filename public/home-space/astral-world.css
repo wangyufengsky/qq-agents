@@ -1210,6 +1210,7 @@ body:has(#astral-home:not([hidden])) {
   gap: 14px;
 }
 
+.astral-site select,
 .astral-topology select,
 .astral-topology input {
   min-width: 0;
@@ -2546,4 +2547,16 @@ body:has(#astral-home:not([hidden])) {
 .astral-web-controls button {
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+.astral-site select {
+  display: block;
+  max-width: 100%;
+  margin-bottom: 0.6rem;
+  border-radius: 0.5rem;
+}
+.astral-web-room {
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.6rem;
 }

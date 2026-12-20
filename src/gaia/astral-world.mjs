@@ -1288,13 +1288,7 @@ export async function adminWebPlay(runtime, input) {
     return adminAction(runtime, args);
   if ("requestId" in args && adminReadOnly(runtime, world.clockState().paused))
     throw Error("PAUSED");
-  const step = await prepareWebStep(
-    db,
-    "admin",
-    args.target,
-    args.expectedVersion,
-    "actionId" in args ? args.actionId : undefined,
-  );
+  const step = await prepareWebStep(db, "admin", args);
   if (world !== runtime.gaia.publicWorld())
     throw Error("GAIA_TARGET_UNAVAILABLE");
   if ("requestId" in args) return adminAction(runtime, args, step);

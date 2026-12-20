@@ -147,10 +147,15 @@ const exhibitSource = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
 ]);
 export const humanItemCommand = z.strictObject({ ...target, placeId: key });
+const room = prose(48).optional();
 const button = z.string().min(1).max(64);
 export const humanWebCommand = z.union([
-  z.strictObject({ target: key, expectedVersion: target.expectedVersion }),
-  z.strictObject({ ...target, actionId: button }),
+  z.strictObject({
+    target: key,
+    expectedVersion: target.expectedVersion,
+    room,
+  }),
+  z.strictObject({ ...target, actionId: button, room }),
 ]);
 const webPath = z.string().min(1).max(1024);
 export const societyCommandSchema = z.discriminatedUnion("action", [
@@ -162,6 +167,8 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     workId: z.uuid(),
     placeId: key,
     entry: webPath,
+    allowRemix: z.boolean().optional(),
+    rooms: z.array(prose(48)).min(1).max(12).optional(),
     logic: webPath.regex(/\.js$/i).optional(),
     files: z.array(webPath).max(30).optional(),
   }),
@@ -175,7 +182,8 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     })
     .refine((v) => !!v.target === !!v.expectedVersion),
   existing("web.withdraw"),
-  existing("web.act").extend({ actionId: button }),
+  existing("web.switch").extend({ version: target.expectedVersion }),
+  existing("web.act").extend({ actionId: button, room }),
   z.strictObject({
     ...base,
     action: z.literal("shelf.submit"),
