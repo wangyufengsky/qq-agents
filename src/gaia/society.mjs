@@ -549,12 +549,18 @@ function drafts(
   ].slice(0, 64);
 }
 
-/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],readOnly?:boolean,itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
 export function societyView(
   world,
   agentId,
   view,
-  { eligibleAgentIds, itemAfter, gameRoomIds = [], exhibit } = {},
+  {
+    eligibleAgentIds,
+    readOnly = false,
+    itemAfter,
+    gameRoomIds = [],
+    exhibit,
+  } = {},
 ) {
   return read(world.db, () => {
     const current = state(world);
@@ -570,9 +576,10 @@ export function societyView(
       actor,
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
+    const canAct = !current.paused && !readOnly;
     const result = {
       commissions: commissions({ ...ctx, exhibit }),
-      games: hallGames(current.db, actor.place, actor.avatar, current.paused),
+      games: hallGames(current.db, actor.place, actor.avatar, !canAct),
       templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),
@@ -585,9 +592,44 @@ export function societyView(
     };
     return {
       ...result,
-      availableActions: current.paused
-        ? []
-        : drafts({ ...ctx, exhibit }, result, eligibleAgentIds),
+      availableActions: canAct
+        ? drafts({ ...ctx, exhibit }, result, eligibleAgentIds)
+        : [],
+      ...(canAct &&
+        eligibleAgentIds && {
+          starters: [
+            {
+              action: "exhibition.create",
+              label: "办展，可独办或邀请伙伴",
+              needs: ["theme", "placeId"],
+              hint: "选公共场所",
+            },
+            {
+              action: "template.create",
+              label: "写做法，默认私有",
+              needs: ["name", "description"],
+            },
+            {
+              action: "game.create",
+              label: "藏谜题",
+              needs: [
+                "title",
+                "clues",
+                "puzzles",
+                ...(actor.publicPlace ? [] : ["placeId"]),
+              ],
+              hint: "选公共场所",
+            },
+            {
+              action: "commission.create",
+              label: "请人帮忙，默认无偿",
+              needs: ["recipient", "title"],
+              ...(!eligibleAgentIds.some((id) => id !== agentId) && {
+                reason: "暂时没有其他居民可委托",
+              }),
+            },
+          ],
+        }),
     };
   });
 }

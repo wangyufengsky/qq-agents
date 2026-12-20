@@ -72,7 +72,7 @@ function failureState(code) {
       : "disconnected";
 }
 const FUNCTIONAL_SLOTS_PER_ROLE = 2;
-const FUNCTIONAL_SLOTS_PER_PORT = 3;
+const FUNCTIONAL_SLOTS_PER_BACKEND = 3;
 
 function fixedDshPort(config) {
   if (!config?.baseUrl || config.recovery?.dshInstance) return null;
@@ -215,8 +215,8 @@ export class BackendConnections {
       config = r.config.backends.find((item) => item.id === backendId);
     if (!config) throw Error("FUNCTIONAL_AGENT_BACKEND_UNAVAILABLE");
     if (
-      config.type !== "dsh" ||
-      config.preset !== "qq-unified" ||
+      (!(config.type === "dsh" && config.preset === "qq-unified") &&
+        !(config.type === "opencode2" && definition.kind === "memory")) ||
       config.functionalAgentOnly !== true ||
       r.config.agents.some((agent) => agent.backendId === backendId)
     )
@@ -247,25 +247,33 @@ export class BackendConnections {
 
     // A dedicated profile keeps its model defaults separate. Ordinary dynamic
     // discovery also excludes its port, including during reconnect.
+    const acp = config.type === "opencode2";
     const port = fixedDshPort(config);
     if (
-      !port ||
-      this.functionalBackendQuarantinedPorts.has(port) ||
-      r.config.backends.some(
-        (item) => !item.functionalAgentOnly && fixedDshPort(item) === port,
-      ) ||
-      [...r.backends.values()].some(
-        (backend) => fixedDshPort({ baseUrl: backend.endpoint }) === port,
-      )
+      !acp &&
+      (!port ||
+        this.functionalBackendQuarantinedPorts.has(port) ||
+        r.config.backends.some(
+          (item) => !item.functionalAgentOnly && fixedDshPort(item) === port,
+        ) ||
+        [...r.backends.values()].some(
+          (backend) => fixedDshPort({ baseUrl: backend.endpoint }) === port,
+        ))
     )
       throw Error("FUNCTIONAL_AGENT_BACKEND_UNAVAILABLE");
     if (
-      [...this.functionalBackendLeases].filter((lease) => lease.port === port)
-        .length >= FUNCTIONAL_SLOTS_PER_PORT
+      [...this.functionalBackendLeases].filter((lease) =>
+        acp ? lease.backendId === backendId : lease.port === port,
+      ).length >= FUNCTIONAL_SLOTS_PER_BACKEND
     )
       throw Error("FUNCTIONAL_AGENT_BUSY");
     const modelSelection = memoryModelSelection(definition, config);
-    if (!modelSelection.model || !modelSelection.provider)
+    if (
+      !modelSelection.model ||
+      (acp
+        ? modelSelection.model !== config.model || modelSelection.provider
+        : !modelSelection.provider)
+    )
       throw Error("FUNCTIONAL_AGENT_BACKEND_UNAVAILABLE");
     let backend;
     try {
@@ -282,13 +290,14 @@ export class BackendConnections {
     let closing;
     return {
       backend,
+      backendType: config.type,
       modelSelection,
       // The caller holds this lease until the native invocation settles. An
       // dedicated adapter never replaces or closes the role's ordinary adapter.
       release: () =>
         (closing ??= Promise.resolve()
           .then(() => {
-            if (backend.functionalSessionUnverified)
+            if (!acp && backend.functionalSessionUnverified)
               this.functionalBackendQuarantinedPorts.add(port);
             return backend.close?.();
           })
@@ -324,7 +333,7 @@ export class BackendConnections {
   }
   async probe(id) {
     const config = this.config(id);
-    if (config.functionalAgentOnly) {
+    if (config.functionalAgentOnly && config.type === "dsh") {
       const port = fixedDshPort(config);
       if (!port || this.functionalBackendQuarantinedPorts.has(port))
         throw Error("DSH_RECOVERY_STATE_UNVERIFIED");

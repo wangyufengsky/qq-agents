@@ -66,6 +66,14 @@ test("routing prefers explicit, then unique dedicated, then main, with three lev
     functionalAgentOnly: true,
   };
   assert.equal(profile().definition.model, "main");
+  cfg.backends.push({
+    ...dedicated,
+    id: "lookup",
+    type: "opencode2",
+    model: "opencode-go/demo",
+    provider: "",
+  });
+  assert.equal(profile().definition.model, "main");
   cfg.backends.push(dedicated);
   assert.equal(profile().definition.model, "dedicated");
   cfg.backends.push({ ...dedicated, id: "other" });
