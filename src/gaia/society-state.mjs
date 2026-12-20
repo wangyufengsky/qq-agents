@@ -135,7 +135,7 @@ export function expected(row, version) {
 
 // Each revision is a private society fact. SQLite's single max() selects
 // payload from the same unique event as the latest sequence for this root.
-/** @param {Context} ctx @param {string} domain @param {string} [id] */
+/** @param {{db:Context["db"],actor:Pick<Actor,"avatar">}} ctx @param {string} domain @param {string} [id] */
 export function memberRevisions({ db, actor }, domain, id) {
   return db
     .prepare(

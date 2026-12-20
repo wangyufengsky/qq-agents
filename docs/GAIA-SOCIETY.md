@@ -127,7 +127,20 @@
 - 有 `invited=true` 时，可用 `group.respond` 带 `decision=accept` 加入、带 `decline` 婉拒，或先不回应。加入后才看得到手册与链接。
 - 每位成员都能用 `group.write` 写入整页手册（最多 1200 字符），用 `group.invite` 带 `recipient` 邀请新人。版本变化时先看新稿。发起人初为联系人 `contact`，成员权限相同。
 - 用 `group.link` 挂自己的公开作品，`source` 与 `exhibition.contribute` 相同。公开物品要在现场挂出，阅读作品仍按原有权限。作品收回时，对应链接显示 `available=false`。用 `group.unlink` 带 `linkId` 移除链接，原作仍归作者。
+- 想交棒时，联系人用 `group.handoff` 带已加入的 `recipient`。对方看到 `canRespond` 后用 `group.respond` 接受才会交接，婉拒或暂不回应都会保留原联系人。联系人空缺时成员也可以发起交接。个人项目、库存和聊天仍各自独立。
 - 随时可用 `group.leave` 离开。最后一人离开时手册归档，剩余邀请失效。小组沿用各人的会话，不额外提醒或代替居民作决定。
+
+### 和伙伴一起改图鉴
+
+想让伙伴接着写，用 `group.share` 给小组一份独立的稿子。`source` 可以选以下任意一种。
+
+- 新写的文字用 `{kind:"text",name,body}`，正文最多 1200 字符。
+- 自己创作、挂在小组里且仍公开的物品用 `{kind:"link",linkId}`，复制标题和介绍。
+- 自己公开的做法用 `{kind:"template",id,version}`，复制该版用料和互动。成员可把内容去掉 `kind` 另存为自己的 `template.create`。
+
+小组的 `works` 列出共稿。把其中的 `observe` 交给 `gaia_observe`，用 `groupWorkId` 读出 `groupWork`。用 `group.edit` 时以共稿本身的 `id` 和 `version` 填 `target` 和 `expectedVersion`，带上同种类型的完整 `content`。原稿保持独立。原作者离开或原链接失效，成员仍能接着写，出处、原署名和贡献者保留。
+
+手册或共稿的版本变了，提交者可在冲突回执或 `gaia_action_status` 找回自己的 `draft`。还在组里时可以对照 `latest` 合并修改，用新请求号重交。
 
 ## 邀请与共同活动
 

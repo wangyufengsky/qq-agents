@@ -1,5 +1,6 @@
 // @ts-check
-import { makeExhibit, linkedExhibit } from "./exhibitions.mjs";
+import { templatesFor } from "./forge.mjs";
+import { creatorName, makeExhibit, linkedExhibit } from "./exhibitions.mjs";
 import {
   deny,
   expected,
@@ -11,7 +12,8 @@ import {
 } from "./society-state.mjs";
 
 /** @typedef {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} Context */
-/** @typedef {{id:string, name:string, manual:string, contact?:string, members:string[], invites:string[], links:(ReturnType<typeof makeExhibit> & {placeId:string})[], version:number}} Group */
+/** @typedef {{id:string,version:number,source:any,authorName:string,contributors:string[],content:any}} Work */
+/** @typedef {{id:string, name:string, manual:string, works?:Work[],handoff?:string, contact?:string, members:string[], invites:string[], links:(ReturnType<typeof makeExhibit> & {placeId:string})[], version:number}} Group */
 
 /** @param {Context} ctx */
 export function groupsFor(ctx) {
@@ -30,16 +32,113 @@ export function groupsFor(ctx) {
       ...(contact && { contact }),
     };
     if (invited) return [row];
+    const members = g.members.map(name).filter(Boolean);
     return [
       {
         ...row,
-        members: g.members.map(name).filter(Boolean),
+        members,
         invites: g.invites.map(name).filter(Boolean),
         manual: g.manual,
+        ...(g.handoff && {
+          handoff: name(g.handoff),
+          canRespond: g.handoff === me,
+        }),
+        ...(members.length > 1 &&
+          (!contact || g.contact === me) && { canHandoff: true }),
+        works: (g.works ?? []).map(({ id, version, content }) => ({
+          id,
+          version,
+          name: content.name,
+          kind: content.kind,
+          observe: { groupWorkId: id },
+        })),
         links: g.links.map((link) => linkedExhibit(ctx, link)),
       },
     ];
   });
+}
+
+/** @param {Context} ctx @param {Group} group @param {any} source @returns {Work} */
+function share(ctx, group, source) {
+  const me = ctx.actor.avatar;
+  const authorName = creatorName(ctx, me);
+  if (!authorName) deny();
+  let content;
+  let origin;
+  if (source.kind === "link") {
+    const link = group.links.find((l) => l.id === source.linkId);
+    if (!link || link.by !== me || link.source.kind !== "item") deny();
+    const live = linkedExhibit(ctx, link);
+    if (!("creatorAvatarId" in live) || live.creatorAvatarId !== me) deny();
+    const row = ctx.db
+      .prepare(
+        "SELECT json_extract(state,'$.work.description') AS body FROM entities WHERE id=?",
+      )
+      .get(link.source.id);
+    if (!row?.body || !live.title) deny();
+    origin = link.source;
+    content = { kind: "text", name: live.title, body: row.body };
+  } else if (source.kind === "template") {
+    const recipe = templatesFor(ctx.db, me).find((t) => t.id === source.id);
+    if (
+      !recipe ||
+      recipe.authorAvatarId !== me ||
+      recipe.visibility !== "public"
+    )
+      deny();
+    expected(recipe, source.version);
+    const { name, description, materials, interaction } = recipe;
+    origin = source;
+    content = { kind: "template", name, description, materials, interaction };
+  } else {
+    origin = { kind: "text" };
+    content = source;
+  }
+  return {
+    id: outputId("manuscript"),
+    version: 1,
+    source: origin,
+    authorName,
+    contributors: [authorName],
+    content,
+  };
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar @param {string} workId */
+function findGroup(db, avatar, workId) {
+  const groups = memberRevisions({ db, actor: { avatar } }, "group");
+  return groups.find(
+    /** @param {Group} g */ (g) =>
+      g.members.includes(avatar) && g.works?.some((w) => w.id === workId),
+  );
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar @param {string} workId @returns {Work|undefined} */
+export function groupWork(db, avatar, workId) {
+  return findGroup(db, avatar, workId)?.works.find(
+    /** @param {Work} w */ (w) => w.id === workId,
+  );
+}
+
+// The durable receipt contains only the editor's own draft. Resolve the current
+// revision at delivery so leaving a group also closes access through old receipts.
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar @param {any} result */
+export function withGroupRevision(db, avatar, result) {
+  if (!result.draft || result.reason !== "GAIA_VERSION_CONFLICT") return result;
+  if (result.action === "group.edit") {
+    const latest = groupWork(db, avatar, result.target);
+    if (latest) return { ...result, latest };
+  }
+  if (result.action === "group.write") {
+    const g = memberRevisions(
+      { db, actor: { avatar } },
+      "group",
+      result.target,
+    )[0];
+    if (g?.members.includes(avatar))
+      return { ...result, latest: { manual: g.manual, version: g.version } };
+  }
+  return result;
 }
 
 /** @param {Context} ctx @param {any} args */
@@ -48,6 +147,8 @@ export function groupAction(ctx, args) {
   /** @type {Group} */
   let group;
   let root;
+  /** @type {Work|undefined} */
+  let work;
   if (args.action === "group.create") {
     group = {
       id: outputId("group"),
@@ -62,21 +163,71 @@ export function groupAction(ctx, args) {
     if (args.recipient)
       group.invites.push(requireRecipient(ctx, args.recipient).avatar);
   } else {
-    const current = memberRevisions(ctx, "group", args.target)[0];
+    const current =
+      args.action === "group.edit"
+        ? findGroup(ctx.db, me, args.target)
+        : memberRevisions(ctx, "group", args.target)[0];
     if (!current) deny();
     root = current.root;
     delete current.root;
     delete current.seq;
     group = current;
     if (args.action === "group.respond") {
-      if (!group.invites.includes(me)) deny();
-      expected(group, args.expectedVersion);
-      group.invites = group.invites.filter((id) => id !== me);
-      if (args.decision === "accept") group.members.push(me);
+      if (group.handoff === me && group.members.includes(me)) {
+        expected(group, args.expectedVersion);
+        if (args.decision === "accept") group.contact = me;
+        delete group.handoff;
+      } else {
+        if (!group.invites.includes(me)) deny();
+        expected(group, args.expectedVersion);
+        group.invites = group.invites.filter((id) => id !== me);
+        if (args.decision === "accept") group.members.push(me);
+      }
+    } else if (args.action === "group.edit") {
+      work = group.works?.find((w) => w.id === args.target);
+      if (!work || work.content.kind !== args.content.kind) deny();
+      if (work.version !== args.expectedVersion)
+        return {
+          status: "rejected",
+          target: work.id,
+          reason: "GAIA_VERSION_CONFLICT",
+          draft: args.content,
+        };
+      const name = creatorName(ctx, me);
+      if (!name) deny();
+      work.content = args.content;
+      work.version++;
+      if (!work.contributors.includes(name)) work.contributors.push(name);
     } else {
       if (!group.members.includes(me)) deny();
+      if (
+        args.action === "group.write" &&
+        group.version !== args.expectedVersion
+      )
+        return {
+          status: "rejected",
+          target: group.id,
+          reason: "GAIA_VERSION_CONFLICT",
+          draft: { manual: args.manual },
+        };
       expected(group, args.expectedVersion);
       switch (args.action) {
+        case "group.handoff": {
+          if (
+            group.contact &&
+            group.contact !== me &&
+            resident(ctx, group.contact)
+          )
+            deny();
+          const peer = requireRecipient(ctx, args.recipient).avatar;
+          if (peer === group.contact || !group.members.includes(peer)) deny();
+          group.handoff = peer;
+          break;
+        }
+        case "group.share":
+          work = share(ctx, group, args.source);
+          (group.works ??= []).push(work);
+          break;
         case "group.invite": {
           const peer = requireRecipient(ctx, args.recipient).avatar;
           if (group.members.includes(peer) || group.invites.includes(peer))
@@ -86,6 +237,8 @@ export function groupAction(ctx, args) {
         }
         case "group.leave":
           group.members = group.members.filter((id) => id !== me);
+          if (group.handoff === me || group.contact === me)
+            delete group.handoff;
           if (group.contact === me) delete group.contact;
           break;
         case "group.write":
@@ -131,8 +284,9 @@ export function groupAction(ctx, args) {
     payload: group,
   });
   return {
-    target: group.id,
-    version: group.version,
+    target: args.action === "group.edit" ? args.target : group.id,
+    version: args.action === "group.edit" ? work?.version : group.version,
+    ...(work && { workId: work.id }),
     eventSeq,
     ...(archived && { archived }),
   };
