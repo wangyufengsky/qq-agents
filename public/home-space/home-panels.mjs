@@ -93,7 +93,7 @@ export const homePanels = {
   library: { title: title("library"), mount: mountLibrary },
   facility: {
     title: ({ facility }) => facility.label || facility.name || "场所摆件",
-    mount(root, { place, facility }) {
+    mount(root, { place, facility, api, active, signal, onUsed }) {
       root.append(el("p", "", "所在场所 · " + place.name));
       const work = facility.work;
       if (work?.template) {
@@ -104,7 +104,15 @@ export const homePanels = {
         root.append(
           el("p", "", "制作者 · " + work.creatorName),
           el("p", "", work.description),
-          el("p", "", "用途 · " + work.interaction.label),
+          ...(work.derivedFrom
+            ? [
+                el(
+                  "p",
+                  "",
+                  "改编自 " + work.derivedFrom.originalAuthorName + " 的做法",
+                ),
+              ]
+            : []),
           el(
             "small",
             "",
@@ -112,8 +120,64 @@ export const homePanels = {
               ? "按自己的做法制成"
               : "按 " + work.template.authorName + " 分享的做法制成",
           ),
-          history,
         );
+        const card = el("div", "home-text-card astral-piece");
+        const current = el("p");
+        const counter = el("small");
+        const feedback = el("p");
+        const use = el("button", "piece-use", work.interaction.label);
+        use.type = "button";
+        counter.setAttribute("aria-live", "polite");
+        current.setAttribute("aria-live", "polite");
+        feedback.setAttribute("role", "status");
+        const pages = work.interaction.pages;
+        function display(index) {
+          if (!pages) return;
+          current.textContent = pages[index - 1];
+          current.classList.toggle(
+            "piece-page",
+            current.textContent.length <= 32,
+          );
+          counter.textContent = "第 " + index + " / " + pages.length + " 页";
+        }
+        display(work.page);
+        if (pages) card.append(current, counter);
+        card.append(use, feedback);
+        root.append(card, history);
+        let requestId;
+        use.onclick = async () => {
+          requestId ??= crypto.randomUUID();
+          use.disabled = true;
+          try {
+            const result = await api(
+              "/api/gaia/astral-item",
+              {
+                placeId: place.id,
+                target: facility.id,
+                expectedVersion: facility.version,
+                requestId,
+              },
+              "POST",
+              signal,
+            );
+            if (!active()) return;
+            requestId = undefined;
+            onUsed?.();
+            if (result.status !== "succeeded") {
+              feedback.textContent = "摆件已经变化，请返回场所再看看。";
+              return;
+            }
+            display(result.page);
+            feedback.textContent = work.interaction.effect;
+          } catch (error) {
+            if (active())
+              feedback.textContent = error.code
+                ? error.message
+                : "还没收到结果。再点一次可查询这次操作。";
+          } finally {
+            if (active()) use.disabled = false;
+          }
+        };
       }
     },
   },

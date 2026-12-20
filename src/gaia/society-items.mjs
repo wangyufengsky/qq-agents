@@ -270,6 +270,70 @@ export function expireItemUse(ctx, id) {
   });
 }
 
+/** @param {import("./society-state.mjs").State & {requestId?:string}} ctx @param {any} item @param {string} visitor @param {string} [avatar] */
+function usePiece(ctx, item, visitor, avatar) {
+  const { db } = ctx;
+  const work = JSON.parse(item.work);
+  if (
+    propertyUnavailable(item) ||
+    !interactionSchema.safeParse(work?.interaction).success
+  )
+    deny();
+  const place =
+    db
+      .prepare(
+        "SELECT label FROM habitat_world_islands WHERE place_id=? UNION ALL SELECT label FROM creation_spaces WHERE place_id=?",
+      )
+      .get(item.place_id, item.place_id)?.label ??
+    findArea(item.place_id)?.label ??
+    item.place_id;
+
+  const pages = work.interaction.pages;
+  const page = pages && (work.page % pages.length) + 1;
+  if (page) {
+    // Turning a page changes the display, not the placement version used by exhibits.
+    db.prepare(
+      "UPDATE entities SET state=json_set(state,'$.work.page',?) WHERE id=?",
+    ).run(page, item.id);
+  }
+  const action = `在${place}用了一下「${work.name}」`;
+  const eventSeq = fact(ctx, "society.item.used", {
+    target: item.id,
+    members: avatar ? [avatar] : [],
+    publicPlace: item.place_id,
+    root: item.origin_seq,
+    payload: { title: visitor + action, ...(page && { page }) },
+  });
+  return {
+    target: item.id,
+    version: item.version,
+    eventSeq,
+    ...(page && { page }),
+    feedback:
+      "你" +
+      action +
+      "：" +
+      work.interaction.effect +
+      (page ? " " + pages[page - 1] : ""),
+  };
+}
+
+/** @param {import("./society-state.mjs").State & {requestId:string}} ctx @param {{target:string,expectedVersion:number,placeId:string}} args */
+export function usePublicPiece(ctx, args) {
+  const item = itemRow(ctx.db, args.target);
+  if (
+    !item ||
+    item.placement !== "public" ||
+    item.place_id !== args.placeId ||
+    !ctx.db
+      .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+      .get(args.placeId)
+  )
+    deny();
+  expected(item, args.expectedVersion);
+  return usePiece(ctx, item, "主人");
+}
+
 /** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {any} args */
 export function itemAction(ctx, args) {
   if (args.action === "item.respond") return respond(ctx, args);
@@ -322,30 +386,9 @@ export function itemAction(ctx, args) {
   if (item.placement !== "public") deny();
   if (args.action === "item.use") {
     local(ctx, item.place_id);
-    const work = JSON.parse(item.work);
-    if (
-      propertyUnavailable(item) ||
-      !interactionSchema.safeParse(work?.interaction).success
-    )
-      deny();
-    const place =
-      db
-        .prepare(
-          "SELECT label FROM habitat_world_islands WHERE place_id=? UNION ALL SELECT label FROM creation_spaces WHERE place_id=?",
-        )
-        .get(item.place_id, item.place_id)?.label ??
-      findArea(item.place_id)?.label ??
-      item.place_id;
     const visitor =
       ctx.exhibit?.runtime.agent(actor.agentId)?.name ?? actor.agentId;
-    const action = `在${place}用了一下「${work.name}」`;
-    const eventSeq = itemFact(ctx, item, "used", { title: visitor + action });
-    return {
-      target: item.id,
-      version: item.version,
-      eventSeq,
-      feedback: "你" + action + "：" + work.interaction.effect,
-    };
+    return usePiece(ctx, item, visitor, actor.avatar);
   }
   if (args.action === "item.claim") {
     local(ctx, item.place_id);

@@ -48,6 +48,7 @@ const identity = { name: prose(60), description: prose(240) };
 export const interactionSchema = z.strictObject({
   label: prose(32),
   effect: prose(160),
+  pages: z.array(prose(160)).min(2).max(12).optional(),
 });
 const materialId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const materials = z
@@ -144,6 +145,7 @@ const exhibitSource = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
 ]);
+export const humanItemCommand = z.strictObject({ ...target, placeId: key });
 export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
@@ -369,6 +371,13 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
   recipe.extend({ ...base, action: z.literal("template.create") }),
   recipe.partial().extend({ ...target, action: z.literal("template.update") }),
   existing("template.delete"),
+  existing("template.preview").extend({
+    page: z.number().int().positive().optional(),
+  }),
+  recipe
+    .omit({ visibility: true, sharedWith: true })
+    .partial()
+    .extend({ ...target, action: z.literal("template.remix") }),
   existing("template.craft").extend({
     name: identity.name.optional(),
     description: identity.description.optional(),

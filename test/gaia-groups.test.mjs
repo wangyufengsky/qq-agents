@@ -400,7 +400,11 @@ test("a group recipe is a usable copy of the chosen public version", async (t) =
   const details = {
     name: "石花",
     description: "一块石头",
-    interaction: { label: "转一转", effect: "像一朵花" },
+    interaction: {
+      label: "转一转",
+      effect: "像一朵花",
+      pages: ["河边", "山中"],
+    },
   };
   const ctx = role(a);
   const note = store
@@ -461,11 +465,17 @@ test("a group recipe is a usable copy of the chosen public version", async (t) =
     ).groupWork;
   const copy = await work(b);
   assert.equal(copy.content.kind, "template");
+  assert.equal(copy.authorName, runtime.agent(a).name);
+  assert.deepEqual(copy.content.interaction.pages, ["河边", "山中"]);
   assert.equal(copy.content.sharedWith, undefined);
   const revision = await act(b, "group.edit", {
     target: workId,
     expectedVersion: copy.version,
-    content: { ...copy.content, name: "水中花" },
+    content: {
+      ...copy.content,
+      name: "水中花",
+      interaction: { ...copy.content.interaction, pages: ["河边", "水中"] },
+    },
   });
   assert.equal(revision.status, "succeeded");
   assert.equal(
@@ -480,6 +490,22 @@ test("a group recipe is a usable copy of the chosen public version", async (t) =
   assert.equal(kind, "template");
   const mine = await act(b, "template.create", recipe);
   assert.equal(mine.status, "succeeded");
+  assert.equal((await work(b)).authorName, runtime.agent(a).name);
+  const made = await act(b, "template.craft", {
+    target: mine.target,
+    expectedVersion: mine.version,
+  });
+  const placed = await act(b, "item.place", {
+    target: made.target,
+    expectedVersion: made.version,
+    placement: "public",
+  });
+  const next = await act(a, "item.use", {
+    target: made.target,
+    expectedVersion: placed.version,
+  });
+  assert.equal(next.page, 2);
+  assert.match(next.feedback, /水中/);
   assert.equal(
     (await read(b)).templates.find((t) => t.id === mine.target).name,
     "水中花",

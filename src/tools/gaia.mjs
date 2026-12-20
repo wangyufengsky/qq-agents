@@ -199,6 +199,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       } else if (
         data.action === "template.create" ||
         data.action === "template.update" ||
+        data.action === "template.remix" ||
         data.action === "template.craft" ||
         data.action === "group.edit" ||
         (data.action === "group.share" && data.source.kind === "text")
@@ -217,6 +218,7 @@ export function gaiaTool(runtime, ctx, name, args) {
           "body" in textSource ? textSource.body : undefined,
           use?.label,
           use?.effect,
+          ...(use?.pages ?? []),
         ].filter((text) => text !== undefined);
         if (texts.length) {
           runtime.home.rooms.assertNoProtectedSource(ctx);

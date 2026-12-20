@@ -303,6 +303,10 @@ export function compactAstralObservation(
       id: i.id,
       name: i.work.name,
       label: i.work.interaction.label,
+      ...(i.work.page && {
+        page: i.work.page,
+        text: i.work.interaction.pages[i.work.page - 1],
+      }),
     }));
   const brief = {
     worldId: view.worldId,

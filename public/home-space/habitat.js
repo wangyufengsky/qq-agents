@@ -96,11 +96,22 @@ function societyItemLabel(item, work) {
       item.work.name || work?.label || communityName(item.kind),
       item.work.creatorName,
       ...(item.work.interaction
-        ? [item.work.description, item.work.interaction.label]
+        ? [
+            item.work.description,
+            item.work.interaction.label,
+            ...(item.work.page
+              ? [item.work.interaction.pages[item.work.page - 1]]
+              : []),
+          ]
         : []),
     ]
       .filter(Boolean)
-      .join(" · ") + (credit ? "（灵感源自 " + credit + " 的展品）" : "")
+      .join(" · ") +
+    (credit
+      ? "（灵感源自 " +
+        credit +
+        (item.work.derivedFrom.templateId ? " 的做法）" : " 的展品）")
+      : "")
   );
 }
 
