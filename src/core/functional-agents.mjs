@@ -191,7 +191,7 @@ export function memoryAgentDefinition(role, config) {
   if (role.functionalAgents?.memory) return role.functionalAgents.memory;
   if (memoryRecallMode(role, config) !== "all") return undefined;
   const dedicated = config?.backends.filter(
-    (backend) => backend.functionalAgentOnly,
+    (backend) => backend.functionalAgentOnly && backend.type !== "opencode2",
   );
   if (dedicated?.length !== 1) return undefined;
   const [backend] = dedicated;
@@ -262,7 +262,7 @@ export function dreamAgentProfile(role, config, kind = "dream-cognitive") {
     kind === "dream-imaginative" ? dream?.imaginative : dream?.cognitive;
   if (!dream?.enabled || !mode?.enabled) return undefined;
   const dedicated = config.backends.filter(
-    (backend) => backend.functionalAgentOnly,
+    (backend) => backend.functionalAgentOnly && backend.type !== "opencode2",
   );
   const implicit =
     dedicated.length === 1 && dedicated[0].provider && dedicated[0].model

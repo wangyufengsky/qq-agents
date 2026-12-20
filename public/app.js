@@ -1435,7 +1435,7 @@ function backendCard(b) {
           : s.state === "disconnected"
             ? "服务不可用"
             : "尚未检测";
-    return `<article class="card link-card">${linkHead("chip", b.label, "记忆查证专用 DSH", tag(health, s.state === "ready" ? "live" : "warn"))}<dl class="link-meta">${linkRow("固定地址", b.baseUrl, "mono")}${linkRow("模型", [b.provider, b.model].filter(Boolean).join(" · ") || "按角色配置", "mono")}${linkRow("最近检测", checked)}${linkRow("自动检测", s.autoReconnect ? "已开启" : "已关闭")}</dl>${recent}<div class="card-actions"><button data-do="backend-check" data-id="${esc(b.id)}" ${disabled}>检测专用服务</button><button data-do="backend-auto" data-id="${esc(b.id)}" ${disabled}>${s.autoReconnect ? "关闭" : "开启"}自动检测</button><button class="ghost" data-do="edit-backend" data-id="${esc(b.id)}" ${disabled}>编辑</button></div></article>`;
+    return `<article class="card link-card">${linkHead("chip", b.label, b.type === "opencode2" ? "记忆查证专用 OpenCode 2" : "记忆查证专用 DSH", tag(health, s.state === "ready" ? "live" : "warn"))}<dl class="link-meta">${b.type === "opencode2" ? linkRow("命令", b.command, "mono") : linkRow("固定地址", b.baseUrl, "mono")}${linkRow("模型", [b.provider, b.model].filter(Boolean).join(" · ") || "按角色配置", "mono")}${linkRow("最近检测", checked)}${linkRow("自动检测", s.autoReconnect ? "已开启" : "已关闭")}</dl>${recent}<div class="card-actions"><button data-do="backend-check" data-id="${esc(b.id)}" ${disabled}>检测专用服务</button><button data-do="backend-auto" data-id="${esc(b.id)}" ${disabled}>${s.autoReconnect ? "关闭" : "开启"}自动检测</button><button class="ghost" data-do="edit-backend" data-id="${esc(b.id)}" ${disabled}>编辑</button></div></article>`;
   }
   // The same seven rows for every adapter; the two in the middle say where
   // it runs and what it needs, in that adapter's terms.
@@ -1628,7 +1628,9 @@ async function backendAction(id, operation, extra = {}) {
           : result.error === "DSH_RECOVERY_STATE_UNVERIFIED"
             ? "专用会话清理待核实"
             : result.error
-              ? "记忆专用服务不可用，请检查固定地址上的 DSH 进程。"
+              ? find("backends", id)?.type === "opencode2"
+                ? "请检查 OpenCode 2 命令、登录和模型设置。"
+                : "记忆专用服务不可用，请检查固定地址上的 DSH 进程。"
               : "记忆专用服务可达",
       );
       return;
