@@ -140,6 +140,16 @@ export function societySnapshotStillVisible(current, prior) {
     )
   )
     return false;
+  // A group can lose a linked source even without an edit to its manual.
+  if (
+    prior.society.groups.some(
+      (g) =>
+        !current.society.groups.some(
+          (now) => g.id === now.id && JSON.stringify(g) === JSON.stringify(now),
+        ),
+    )
+  )
+    return false;
   // A source may disappear without changing the exhibition's own version.
   for (const priorShow of prior.society.exhibitions) {
     const now = current.society.exhibitions.find(

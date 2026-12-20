@@ -6,6 +6,7 @@ import {
 } from "./commissions.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
+import { groupsFor, groupAction } from "./groups.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
 import { standAction, standLoans } from "./stand-loans.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
@@ -46,6 +47,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("group.")) return groupAction(ctx, args);
   if (args.action.startsWith("commission.")) return commissionAction(ctx, args);
   if (args.action.startsWith("game.")) return hallAction(ctx, args);
   if (args.action.startsWith("template.")) return templateAction(ctx, args);
@@ -333,7 +335,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {groups:ReturnType<typeof groupsFor>,commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -347,6 +349,7 @@ function drafts(
     standLoans: loans,
     commissions: orders,
     exhibitions: shows,
+    groups,
     templates,
   },
   eligible,
@@ -381,6 +384,17 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
+  for (const group of groups) {
+    if (group.invited) {
+      for (const decision of ["accept", "decline"])
+        add("group.respond", group, { decision });
+    } else {
+      add("group.invite", group);
+      add("group.write", group);
+      add("group.link", group);
+      add("group.leave", group);
+    }
+  }
   for (const entry of shows) {
     if (entry.expiredAtMs !== undefined)
       out.push({ action: "exhibition.create", renewedFrom: entry.id });
@@ -582,6 +596,7 @@ export function societyView(
       games: hallGames(current.db, actor.place, actor.avatar, !canAct),
       templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),
+      groups: groupsFor({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),
       standLoans: standLoans(ctx),
       appointments: appointments(ctx),
