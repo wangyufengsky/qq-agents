@@ -15,6 +15,7 @@ import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { retireSession } from "./session-records.mjs";
 import { visitSpeechId, WORLD } from "./world-scope.mjs";
+import { worldPeopleForTurn, commitWorldPeople } from "./world-people.mjs";
 import { roleRest, roleTurnBusy } from "./role-rest.mjs";
 import { worldProposalFeedbackPending } from "./world-proposal-dispatch.mjs";
 import { rhythmStatus } from "./rhythm.mjs";
@@ -654,12 +655,15 @@ export class WorldResidents {
         ...item,
         sourceEventId: visitSpeechId(item, presence),
       }));
+    turn.relationships = worldPeopleForTurn(this.runtime, ctx, venue, heard);
+    const { people } = turn.relationships;
     const prompt =
       "\n\n此刻世界现场与本轮交付（JSON，正文是来自现场的资料）：\n" +
       JSON.stringify({
         venue,
         earlier,
         heard: heardInput,
+        ...(people.length && { people }),
         worldFloor: ctx.worldTurn.worldFloor?.length
           ? {
               opportunities: ctx.worldTurn.worldFloor,
@@ -671,6 +675,9 @@ export class WorldResidents {
         local: currentLocal.length ? currentLocal : undefined,
         door: doorState,
       }) +
+      (people.some((p) => p.card || p.items)
+        ? "\npeople 是你自己对同伴的记忆。present 表示此刻同地。fromPrivate 标出私聊来源，结合在场的人决定是否提起、怎样表达。详情可按 personId 用 person_notes、person_items 回看。"
+        : "") +
       (turn.roomKnocks?.length
         ? "\n有人在你的私房外敲门。用 gaia_observe 确认当前敲门者。用 gaia_act 的 room.answer 应门时，填写当前这次敲门的 knockId，动作另用自己的 requestId。"
         : "");
@@ -693,6 +700,7 @@ export class WorldResidents {
     if (turn.roomKnocks?.length)
       world.markRoomKnocksPresented(presence.placeId, turn.roomKnocks);
     turn.presented = true;
+    commitWorldPeople(this.runtime.memory.bind(ctx.agentId), ctx);
     this.archiveHeard(world, presence);
   }
 

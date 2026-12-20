@@ -91,42 +91,53 @@ function lastName(memory, id) {
  * @param {any} memory Bound agent memory.
  * @param {string} conversation
  * @param {any[]} items Records this turn shows the model.
- * @param {{fresh: boolean, accountId: string, now?: number}} options
+ * @param {{fresh: boolean, accountId: string, now?: number, personIds?: string[], allowed?: (card: any) => boolean, brief?: boolean}} options
  */
 export function personCardsForTurn(memory, conversation, items, options) {
   const shown = options.fresh
     ? {}
     : { ...memory.state(conversation).personCardsShown };
   const cards = [];
-  for (const id of peopleInTurn(
-    memory,
-    conversation,
-    items,
-    options.accountId,
-  )) {
+  for (const id of options.personIds ??
+    peopleInTurn(memory, conversation, items, options.accountId)) {
     if (cards.length >= MAX_CARDS_PER_TURN) break;
     const card = memory.identity.personCard(id);
-    if (!card || shown[id] === personCardSeenKey(card)) continue;
+    if (
+      !card ||
+      shown[id] === personCardSeenKey(card) ||
+      (options.allowed && !options.allowed(card))
+    )
+      continue;
     const admin = adminCloseness(card);
-    const nickname = lastName(memory, id);
+    const nickname = !options.brief && lastName(memory, id);
+    const impression = options.brief
+      ? Array.from(card.body).slice(0, 120).join("")
+      : card.body;
     cards.push({
       personId: card.personId,
       ...(nickname ? { nickname } : {}),
       call: card.call,
-      impression: card.body,
-      interaction: personInteraction(
-        memory,
-        id,
-        options.now ?? Date.now(),
-        options.accountId,
-      ),
+      impression,
+      ...(impression !== card.body && { truncated: true }),
+      ...(options.brief
+        ? fromPrivate(memory, card, conversation)
+          ? { fromPrivate: true }
+          : {}
+        : {
+            interaction: personInteraction(
+              memory,
+              id,
+              options.now ?? Date.now(),
+              options.accountId,
+            ),
+          }),
       ...(admin ? { adminCloseness: admin } : {}),
       ...(card.recalledEvidence?.length
         ? { recalledEvidence: card.recalledEvidence }
         : {}),
       ...memory.corrections.annotation("person", card.id, card.revision),
       revision: card.revision,
-      updatedAt: card.updatedAt,
+      ...(!options.brief && { updatedAt: card.updatedAt }),
       ...(card.author === "admin" ? { editedBy: "admin" } : {}),
     });
     shown[id] = personCardSeenKey(card);
@@ -152,12 +163,41 @@ const MAX_ITEMS_PER_PERSON = 5;
 // then what was shared.
 const KIND_ORDER = ["boundary", "promise", "shared"];
 
-/** Where an item was written, when that is a private chat other than this one. @param {any} item @param {string} conversation */
-const fromPrivate = (item, conversation) =>
-  [item.createdIn, item.writtenIn].some(
-    (c) =>
-      typeof c === "string" && c.startsWith("private:") && c !== conversation,
+// A later edit in another venue does not erase where this memory came from.
+/** @param {any} memory @param {any} item @param {string} conversation */
+function fromPrivate(memory, item, conversation) {
+  const versions = [item, ...(item.history || [])];
+  if (
+    [item.createdIn, ...versions.map((v) => v.writtenIn)].some(
+      (c) =>
+        typeof c === "string" && c.startsWith("private:") && c !== conversation,
+    )
+  )
+    return true;
+  const ids = versions.flatMap((v) => v.evidence || []);
+  return (
+    ids.length > 0 &&
+    !!memory.db
+      .prepare(
+        "SELECT 1 FROM events WHERE agent_id=? AND id IN (SELECT value FROM json_each(?)) AND conversation LIKE 'private:%' AND conversation<>? LIMIT 1",
+      )
+      .get(memory.agentId, JSON.stringify(ids), conversation)
   );
+}
+
+/** @param {any} memory @param {string} conversation @param {any} x */
+export function personItemBrief(memory, conversation, x) {
+  return {
+    id: x.id,
+    personId: x.personId,
+    kind: x.kind,
+    body: x.body,
+    ...memory.corrections.annotation("item", x.id, x.revision),
+    revision: x.revision,
+    since: new Date(x.createdAt).toISOString(),
+    ...(fromPrivate(memory, x, conversation) ? { fromPrivate: true } : {}),
+  };
+}
 
 /**
  * The open items between the agent and the people in this turn, each once per
@@ -200,16 +240,7 @@ export function personItemsForTurn(memory, conversation, items, options) {
       MAX_ITEMS_PER_TURN - listed.length - (options.reserved ?? 0),
     );
     for (const x of unseen.slice(0, Math.max(0, room))) {
-      listed.push({
-        id: x.id,
-        personId,
-        kind: x.kind,
-        body: x.body,
-        ...memory.corrections.annotation("item", x.id, x.revision),
-        revision: x.revision,
-        since: new Date(x.createdAt).toISOString(),
-        ...(fromPrivate(x, conversation) ? { fromPrivate: true } : {}),
-      });
+      listed.push(personItemBrief(memory, conversation, x));
       shown[x.id] = x.revision;
     }
     if (unseen.length > Math.max(0, room))
