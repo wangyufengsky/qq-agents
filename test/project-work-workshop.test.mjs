@@ -1356,7 +1356,10 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
     return t.skip("local Chromium unavailable");
   }
   const f = await webAuthor(t);
-  const site = await f.turn((call) => f.publish(call, "garden"));
+  const [site, neighbor] = await f.turn(async (call) => [
+    await f.publish(call, "garden"),
+    await f.publish(call, "neighbor", { name: "池边钟楼" }),
+  ]);
   const response = await fetch(f.base + "/api/gaia/astral-world", {
     headers: f.headers,
   });
@@ -1397,6 +1400,21 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
       path: path.join(process.env.XINGYU_SCREENSHOT_DIR, "public-site.png"),
     });
   await content.getByRole("button", { name: "敲钟" }).click();
+  assert.equal(await content.locator("output").textContent(), "叮！");
+  const next = page.locator(".astral-site").filter({ hasText: "池边钟楼" });
+  assert.equal(await next.count(), 1);
+  const withdrawn = await f.turn((call) =>
+    call("gaia_act", {
+      action: "web.withdraw",
+      requestId: "close-neighbor",
+      target: neighbor.target,
+      expectedVersion: neighbor.version,
+    }),
+  );
+  assert.equal(withdrawn.status, "succeeded");
+  // Use the same refresh as reconnecting, without delaying the suite for a poll.
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await next.waitFor({ state: "detached" });
   assert.equal(await content.locator("output").textContent(), "叮！");
   await card.getByRole("button", { name: "收起" }).click();
   await card.locator("iframe").waitFor({ state: "detached" });
