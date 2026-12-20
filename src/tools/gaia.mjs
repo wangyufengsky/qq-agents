@@ -211,6 +211,14 @@ export function gaiaTool(runtime, ctx, name, args) {
           runtime.home.rooms.assertNoProtectedSource(ctx);
           for (const text of texts) runtime.assertSafeOutput(ctx, text);
         }
+      } else if (
+        data.action === "group.create" ||
+        data.action === "group.write"
+      ) {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        if (data.action === "group.create")
+          runtime.assertSafeOutput(ctx, data.name);
+        if (data.manual) runtime.assertSafeOutput(ctx, data.manual);
       } else if (data.action === "commission.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         runtime.assertSafeOutput(ctx, data.title);

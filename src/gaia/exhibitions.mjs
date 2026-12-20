@@ -251,7 +251,7 @@ export function creatorName(ctx, avatar) {
   )
     return agent.name;
 }
-/** @param {Sources} ctx @param {Show} show @param {Entry} entry */
+/** @param {Sources} ctx @param {Pick<Show,"placeId">} show @param {Entry} entry */
 function resolve(ctx, show, { source, by, placementSeq, authorName: signed }) {
   const author = current(ctx, by);
   if (
@@ -332,6 +332,49 @@ function readsBooks(ctx) {
     ctx.exhibit?.bookAccess &&
     ctx.exhibit.runtime.agent(ctx.actor.agentId).tools.includes("story_circle")
   );
+}
+
+/** @param {Context} ctx @param {Source} source @param {string} placeId */
+export function makeExhibit(ctx, source, placeId) {
+  const me = ctx.actor.avatar;
+  if (source.kind === "book" && !readsBooks(ctx)) deny();
+  const entry = {
+    id: outputId("exhibit"),
+    by: me,
+    source,
+    atMs: ctx.now,
+    // Bind the placement fact once. A withdrawn audience cannot fall
+    // back to an earlier public placement of the same object.
+    ...(source.kind === "item" && {
+      placementSeq:
+        ctx.db
+          .prepare(
+            `SELECT a.seq FROM society_event_audiences a JOIN events e USING(seq)
+            WHERE a.target=? AND e.type IN ('creation.item.planted','society.item.placed')
+            ORDER BY a.seq DESC LIMIT 1`,
+          )
+          .get(source.id)?.seq ?? null,
+    }),
+  };
+  const live = resolve(ctx, { placeId }, entry);
+  if (!live) deny();
+  return {
+    ...entry,
+    ...(source.kind === "item" &&
+      ctx.exhibit &&
+      live.authorName && { authorName: live.authorName }),
+  };
+}
+
+/** @param {Context} ctx @param {Entry & {placeId:string}} link */
+export function linkedExhibit(ctx, link) {
+  const live = resolve(ctx, link, link);
+  const limited = restriction(ctx, link, link);
+  const row = { id: link.id, placeId: link.placeId, available: !!live };
+  if (!live) return row;
+  return limited
+    ? { ...row, ...limited }
+    : { ...row, source: link.source, ...live };
 }
 
 // Preparing again after a withdrawal must not turn unselected drafts into exhibits.
@@ -587,39 +630,14 @@ export function exhibitionAction(ctx, args) {
       case "exhibition.contribute": {
         if (!preparing) deny();
         const source = args.source;
-        if (source.kind === "book" && !readsBooks(ctx)) deny();
-        const entry = {
-          id: outputId("exhibit"),
-          by: me,
-          source,
-          atMs: ctx.now,
-          // Bind the placement fact once. A withdrawn audience cannot fall
-          // back to an earlier public placement of the same object.
-          ...(source.kind === "item" && {
-            placementSeq:
-              ctx.db
-                .prepare(
-                  `SELECT a.seq FROM society_event_audiences a JOIN events e USING(seq)
-            WHERE a.target=? AND e.type IN ('creation.item.planted','society.item.placed')
-            ORDER BY a.seq DESC LIMIT 1`,
-                )
-                .get(source.id)?.seq ?? null,
-          }),
-        };
-        const live = resolve(ctx, show, entry);
-        if (!live) deny();
+        const entry = makeExhibit(ctx, source, show.placeId);
         if (
           show.entries.some(
             (e) => e.source.kind === source.kind && e.source.id === source.id,
           )
         )
           deny("GAIA_SOCIETY_CONFLICT");
-        show.entries.push({
-          ...entry,
-          ...(source.kind === "item" &&
-            ctx.exhibit &&
-            live.authorName && { authorName: live.authorName }),
-        });
+        show.entries.push(entry);
         break;
       }
       case "exhibition.withdraw":
@@ -726,7 +744,7 @@ function publicOpening(ctx, show) {
       .get(show.openedSeq, show.placeId)
   );
 }
-/** @param {Context} ctx @param {Show} show @param {Entry} entry */
+/** @param {Context} ctx @param {Pick<Show,"placeId">} show @param {Entry} entry */
 function restriction(ctx, show, entry) {
   if (entry.source.kind === "book" && !readsBooks(ctx))
     return { restricted: true };

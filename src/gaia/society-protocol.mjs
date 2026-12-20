@@ -125,7 +125,34 @@ export const humanGameCommand = z.strictObject({
   ...play,
   gameVersion: play.gameVersion.optional(),
 });
+const groupManual = z.string().trim().min(1).max(1200);
+const exhibitSource = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("item"),
+    id: key,
+    version: z.number().int().positive(),
+  }),
+  z.strictObject({
+    kind: z.literal("book"),
+    id: z.uuid(),
+    publishedAt: z.number().int().nonnegative(),
+  }),
+  z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
+]);
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    ...base,
+    action: z.literal("group.create"),
+    name: prose(60),
+    manual: groupManual.optional(),
+    recipient: agent.optional(),
+  }),
+  existing("group.invite").extend({ recipient: agent }),
+  existing("group.respond").extend({ decision: z.enum(["accept", "decline"]) }),
+  existing("group.write").extend({ manual: groupManual }),
+  existing("group.leave"),
+  existing("group.link").extend({ source: exhibitSource }),
+  existing("group.unlink").extend({ linkId: key }),
   z
     .strictObject({
       ...base,
@@ -189,19 +216,7 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...target,
     action: z.literal("exhibition.contribute"),
-    source: z.discriminatedUnion("kind", [
-      z.strictObject({
-        kind: z.literal("item"),
-        id: key,
-        version: z.number().int().positive(),
-      }),
-      z.strictObject({
-        kind: z.literal("book"),
-        id: z.uuid(),
-        publishedAt: z.number().int().nonnegative(),
-      }),
-      z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
-    ]),
+    source: exhibitSource,
   }),
   z.strictObject({
     ...target,
