@@ -1313,8 +1313,9 @@ body:has(#astral-home:not([hidden])) {
 }
 
 .astral-room-reader .astral-piece {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
   gap: 8px;
   margin: 14px 0;
@@ -1327,7 +1328,8 @@ body:has(#astral-home:not([hidden])) {
   font-weight: 600;
 }
 .astral-room-reader .astral-piece p {
-  grid-column: 1 / -1;
+  flex: 0 0 100%;
+  min-width: 0;
   margin: 0;
 }
 .astral-piece p:empty {

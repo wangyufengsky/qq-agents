@@ -183,7 +183,11 @@ test("a human turns the displayed page on Astral and a resident reads it", async
   const browser = await browserForTest(t);
   if (!browser) return;
   const { runtime, act, place, read } = setup(t);
-  const recipe = await act(a, "template.create", flowers);
+  const caption = "菊花沿着河岸开了一路，最后一朵挨着桥头的路灯。".repeat(6);
+  const recipe = await act(a, "template.create", {
+    ...flowers,
+    interaction: { ...flowers.interaction, pages: ["桃花", "荷花", caption] },
+  });
   const piece = await place(a, recipe);
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime, token, allowLive: true });
@@ -228,6 +232,14 @@ test("a human turns the displayed page on Astral and a resident reads it", async
   assert.equal(
     (await read(c)).items.find((i) => i.id === piece.target).work.page,
     2,
+  );
+  await page.setViewportSize({ width: 320, height: 704 });
+  const turn = panel.getByRole("button", { name: "换一页", exact: true });
+  await turn.click({ timeout: 5000 });
+  await panel.getByText(caption, { exact: true }).waitFor({ timeout: 5000 });
+  const bounds = await turn.boundingBox();
+  assert.ok(
+    bounds && bounds.y + bounds.height <= 704 && bounds.x + bounds.width <= 320,
   );
   await act(a, "item.place", { ...ref(piece), placement: "stored" });
   const stale = await fetch(use.url(), {

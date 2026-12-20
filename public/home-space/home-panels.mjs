@@ -122,7 +122,7 @@ export const homePanels = {
           ),
         );
         const card = el("div", "home-text-card astral-piece");
-        const current = el("p", "piece-page");
+        const current = el("p");
         const counter = el("small");
         const feedback = el("p");
         const use = el("button", "piece-use", work.interaction.label);
@@ -134,6 +134,10 @@ export const homePanels = {
         function display(index) {
           if (!pages) return;
           current.textContent = pages[index - 1];
+          current.classList.toggle(
+            "piece-page",
+            current.textContent.length <= 32,
+          );
           counter.textContent = "第 " + index + " / " + pages.length + " 页";
         }
         display(work.page);
