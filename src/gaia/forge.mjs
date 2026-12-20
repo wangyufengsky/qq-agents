@@ -11,7 +11,7 @@ import {
 import { spendMaterial } from "./world-packs.mjs";
 
 /** @typedef {{packId:string,packVersion:number,material:string,count:number}} Material */
-/** @typedef {{id:string,authorAvatarId:string,authorName:string,version:number,name:string,description:string,visibility:string,sharedWith:string[],status:string,materials:Material[],interaction:{label:string,effect:string}}} Template */
+/** @typedef {{id:string,authorAvatarId:string,authorName:string,version:number,name:string,description:string,visibility:string,sharedWith:string[],status:string,materials:Material[],derivedFrom?:{templateId:string,version:number,originalAuthorAvatarId:string,originalAuthorName:string},interaction:{label:string,effect:string,pages?:string[]}}} Template */
 /** @typedef {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} Context */
 
 // Filtering membership before max(seq) would revive a revoked recipe.
@@ -70,10 +70,30 @@ export function templateAction(ctx, args) {
   if (args.target) {
     if (
       !old ||
-      (args.action !== "template.craft" && old.authorAvatarId !== actor.avatar)
+      (args.action === "template.remix"
+        ? old.visibility !== "public"
+        : !["template.craft", "template.preview"].includes(args.action) &&
+          old.authorAvatarId !== actor.avatar)
     )
       deny();
     expected(old, args.expectedVersion);
+  }
+  if (args.action === "template.preview" && old) {
+    const { label, pages, effect } = old.interaction;
+    const page = args.page ?? 1;
+    const count = pages?.length ?? 1;
+    if (page > count) deny("GAIA_ACTION_INVALID");
+    return {
+      target: old.id,
+      version: old.version,
+      preview: {
+        label,
+        page,
+        count,
+        text: pages?.[page - 1] ?? effect,
+        next: (page % count) + 1,
+      },
+    };
   }
   if (args.action === "template.craft" && old) {
     for (const row of old.materials) spendMaterial(ctx, row);
@@ -85,6 +105,8 @@ export function templateAction(ctx, args) {
       creatorName: who,
       template: { id, version, authorAvatarId, authorName },
       interaction,
+      ...(interaction.pages && { page: 1 }),
+      ...(old.derivedFrom && { derivedFrom: old.derivedFrom }),
     };
     const target = outputId("item");
     const eventSeq = fact(ctx, "society.item.crafted", {
@@ -101,13 +123,25 @@ export function templateAction(ctx, args) {
     });
     return { target, eventSeq, version: 1, work };
   }
-  const visibility =
-    args.visibility ??
-    (args.sharedWith
-      ? args.sharedWith.length
-        ? "shared"
-        : "private"
-      : (old?.visibility ?? "private"));
+  // A remix starts a private lineage, never editing the source or its audience.
+  const remix = args.action === "template.remix";
+  const derivedFrom =
+    remix && old
+      ? {
+          templateId: old.id,
+          version: old.version,
+          originalAuthorAvatarId: old.authorAvatarId,
+          originalAuthorName: old.authorName,
+        }
+      : old?.derivedFrom;
+  const visibility = remix
+    ? "private"
+    : (args.visibility ??
+      (args.sharedWith
+        ? args.sharedWith.length
+          ? "shared"
+          : "private"
+        : (old?.visibility ?? "private")));
   if (visibility !== "shared" && args.sharedWith?.length)
     deny("GAIA_ACTION_INVALID");
   const sharedWith =
@@ -125,10 +159,11 @@ export function templateAction(ctx, args) {
   if (visibility === "shared" && !sharedWith.length)
     deny("GAIA_ACTION_INVALID");
   const template = /** @type {Template} */ ({
-    id: old?.id ?? outputId("template"),
+    id: remix ? outputId("template") : (old?.id ?? outputId("template")),
+    ...(derivedFrom && { derivedFrom }),
     authorAvatarId: actor.avatar,
     authorName: who,
-    version: (old?.version ?? 0) + 1,
+    version: remix ? 1 : (old?.version ?? 0) + 1,
     status: args.action === "template.delete" ? "deleted" : "active",
     visibility,
     sharedWith,
@@ -143,7 +178,7 @@ export function templateAction(ctx, args) {
   });
   const eventSeq = fact(ctx, "society.template.revised", {
     target: template.id,
-    root: prior?.root,
+    root: remix ? undefined : prior?.root,
     members: [actor.avatar],
     payload: template,
   });

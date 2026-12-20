@@ -1112,13 +1112,14 @@ test("world work shares quota, with exemptions only for current on-site administ
         projectId,
       });
       assert.equal(view.latest.workId, submitted.workId);
+      const paths = view.latest.artifacts.map((a) => a.relativePath);
       const preview = await callTool("gaia_act", {
         action: "web.preview",
         requestId: "check-clock",
         projectId,
         workId: submitted.workId,
-        entry: "web/index.html",
-        files: ["web/assets/style.css", "web/assets/main.js", "web/clock.svg"],
+        entry: paths.find((p) => p.endsWith(".html")),
+        files: paths.filter((p) => /\.(css|js|svg)$/.test(p)),
         placeId: "garden",
         name: "花园钟",
         description: "现场改完，挂在花园。",
@@ -1271,6 +1272,10 @@ test("a published site is an explicit project snapshot with a replaceable, revoc
   ).url;
   const [first, neighbor] = await f.turn(async (call, tools) => {
     const spec = tools.find((t) => t.name === "gaia_act");
+    assert.match(
+      spec.description,
+      /主人格或世界回合有 project_work.*web\.preview/,
+    );
     for (const name of ["web.preview", "web.publish", "web.withdraw"]) {
       assert.ok(spec.description.includes(name), name);
       assert.ok(JSON.stringify(spec.inputSchema).includes(name), name);

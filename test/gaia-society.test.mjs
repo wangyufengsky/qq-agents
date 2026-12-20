@@ -1954,6 +1954,11 @@ test("Forge serializes simultaneous crafts and charges one last wood exactly onc
         version: 1,
       }),
     );
+    const stock = () =>
+      f.world.db.prepare("SELECT sum(quantity) n FROM pack_materials").get().n;
+    const count = stock();
+    succeeded(command(f, role, "template.preview", template));
+    assert.equal(stock(), count);
     const gate = new SharedArrayBuffer(4);
     const workers = [1, 2].map(
       (n) =>

@@ -1,4 +1,5 @@
 // @ts-check
+import { displayShelf, shelfAction } from "./display-shelf.mjs";
 import {
   commissionAction,
   commissionDrafts,
@@ -7,6 +8,7 @@ import {
 import { webAction, websites } from "./websites.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
+import { groupsFor, groupAction, withGroupRevision } from "./groups.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
 import { standAction, standLoans } from "./stand-loans.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
@@ -48,6 +50,8 @@ function read(db, query) {
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
   if (args.action.startsWith("web.")) return webAction(ctx, args);
+  if (args.action.startsWith("shelf.")) return shelfAction(ctx, args);
+  if (args.action.startsWith("group.")) return groupAction(ctx, args);
   if (args.action.startsWith("commission.")) return commissionAction(ctx, args);
   if (args.action.startsWith("game.")) return hallAction(ctx, args);
   if (args.action.startsWith("template.")) return templateAction(ctx, args);
@@ -79,7 +83,15 @@ function visibleReceipt(db, avatar, result) {
       .get(result.eventSeq, avatar)
   )
     throw Error("GAIA_ACTION_NOT_FOUND");
-  return projectPlay(db, avatar, result);
+  // A preview is a live read, not an independent copy of the recipe.
+  if (
+    result.preview &&
+    !templatesFor(db, avatar).some(
+      (t) => t.id === result.target && t.version === result.version,
+    )
+  )
+    throw Error("GAIA_ACTION_NOT_FOUND");
+  return withGroupRevision(db, avatar, projectPlay(db, avatar, result));
 }
 
 /** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {string} requestId */
@@ -167,7 +179,11 @@ export function societyAct(
     db.prepare(
       "INSERT INTO avatar_receipts(avatar_id,request_id,digest,result) VALUES(?,?,?,?)",
     ).run(actor.avatar, args.requestId, digest, JSON.stringify(result));
-    return projectPlay(db, actor.avatar, result);
+    return withGroupRevision(
+      db,
+      actor.avatar,
+      projectPlay(db, actor.avatar, result),
+    );
   });
   if (!outcome) throw Error("GAIA_BACKLOG_PENDING");
   return outcome;
@@ -336,7 +352,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {shelf?:ReturnType<typeof displayShelf>,groups:ReturnType<typeof groupsFor>,commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -350,6 +366,8 @@ function drafts(
     standLoans: loans,
     commissions: orders,
     exhibitions: shows,
+    groups,
+    shelf,
     templates,
   },
   eligible,
@@ -384,6 +402,21 @@ function drafts(
       expectedVersion: entry.version,
       ...parameters,
     });
+  for (const group of groups) {
+    if (group.invited || ("canRespond" in group && group.canRespond)) {
+      for (const decision of ["accept", "decline"])
+        add("group.respond", group, { decision });
+    }
+    if (!group.invited) {
+      if ("canHandoff" in group && group.canHandoff)
+        add("group.handoff", group);
+      add("group.share", group);
+      add("group.invite", group);
+      add("group.write", group);
+      add("group.link", group);
+      add("group.leave", group);
+    }
+  }
   for (const entry of shows) {
     if (entry.expiredAtMs !== undefined)
       out.push({ action: "exhibition.create", renewedFrom: entry.id });
@@ -408,6 +441,7 @@ function drafts(
         add("exhibition.derive", entry, { entryId: e.id });
     }
     if (entry.canReschedule) add("exhibition.reschedule", entry);
+    if (entry.canRespond && !entry.deferred) add("exhibition.defer", entry);
     if (entry.canRespond)
       for (const decision of ["accept", "decline"]) {
         if (entry.canRespondTransfer)
@@ -493,11 +527,28 @@ function drafts(
     if (entry.canAccept) add("activity.respond", entry, { decision: "accept" });
     add("activity.respond", entry, { decision: "decline" });
   }
+  for (const e of shelf?.entries ?? []) {
+    if (e.owned) out.push({ action: "shelf.withdraw", target: e.id });
+  }
   for (const entry of items) {
+    if (entry.kind === "display-shelf") continue;
     const here =
       entry.placement === "public" &&
       entry.placeId === ctx.actor.place &&
       ctx.actor.publicPlace;
+    if (
+      shelf &&
+      here &&
+      entry.owned &&
+      !entry.occupied &&
+      !entry.reserved &&
+      !entry.loaned &&
+      !shelf.entries.some((e) => e.source.id === entry.id)
+    )
+      itemActions.push({
+        action: "shelf.submit",
+        source: { kind: "item", id: entry.id, version: entry.version },
+      });
     if (here && entry.usable) add("item.use", entry);
     if (here && entry.using) add("item.release", entry);
     if (here && !entry.using && entry.occupied < entry.useLimit)
@@ -551,12 +602,18 @@ function drafts(
   ].slice(0, 64);
 }
 
-/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],readOnly?:boolean,itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
 export function societyView(
   world,
   agentId,
   view,
-  { eligibleAgentIds, itemAfter, gameRoomIds = [], exhibit } = {},
+  {
+    eligibleAgentIds,
+    readOnly = false,
+    itemAfter,
+    gameRoomIds = [],
+    exhibit,
+  } = {},
 ) {
   return read(world.db, () => {
     const current = state(world);
@@ -572,12 +629,16 @@ export function societyView(
       actor,
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
+    const canAct = !current.paused && !readOnly;
+    const shelf = displayShelf({ ...ctx, exhibit }, actor.place, actor.avatar);
     const result = {
+      ...(shelf && { shelf }),
       commissions: commissions({ ...ctx, exhibit }),
-      games: hallGames(current.db, actor.place, actor.avatar, current.paused),
+      games: hallGames(current.db, actor.place, actor.avatar, !canAct),
       websites: websites(current.db, actor.place, actor.avatar),
       templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),
+      groups: groupsFor({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),
       standLoans: standLoans(ctx),
       appointments: appointments(ctx),
@@ -588,9 +649,44 @@ export function societyView(
     };
     return {
       ...result,
-      availableActions: current.paused
-        ? []
-        : drafts({ ...ctx, exhibit }, result, eligibleAgentIds),
+      availableActions: canAct
+        ? drafts({ ...ctx, exhibit }, result, eligibleAgentIds)
+        : [],
+      ...(canAct &&
+        eligibleAgentIds && {
+          starters: [
+            {
+              action: "exhibition.create",
+              label: "办展，可独办或邀请伙伴",
+              needs: ["theme", "placeId"],
+              hint: "选公共场所",
+            },
+            {
+              action: "template.create",
+              label: "写做法，默认私有",
+              needs: ["name", "description"],
+            },
+            {
+              action: "game.create",
+              label: "藏谜题",
+              needs: [
+                "title",
+                "clues",
+                "puzzles",
+                ...(actor.publicPlace ? [] : ["placeId"]),
+              ],
+              hint: "选公共场所",
+            },
+            {
+              action: "commission.create",
+              label: "请人帮忙，默认无偿",
+              needs: ["recipient", "title"],
+              ...(!eligibleAgentIds.some((id) => id !== agentId) && {
+                reason: "暂时没有其他居民可委托",
+              }),
+            },
+          ],
+        }),
     };
   });
 }

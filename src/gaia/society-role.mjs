@@ -7,6 +7,16 @@ import { societyView } from "./society.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
 
+/** @param {any} runtime @param {any} ctx */
+export function canActInWorld(runtime, ctx, agentId = ctx.agentId) {
+  const agent = runtime.agent(agentId);
+  return (
+    agent.tools.includes("gaia_act") &&
+    (!ctx.allowedTools || ctx.allowedTools.includes("gaia_act")) &&
+    runtime.toolsForContext(agent, ctx).includes("gaia_act")
+  );
+}
+
 /** @param {any} runtime @param {WorldKernel} world @param {string} agentId @param {string} placeId */
 function residentsHere(runtime, world, agentId, placeId) {
   const rows = /** @type {{agentId:string,generation:string,id:string}[]} */ (
@@ -51,6 +61,7 @@ export function projectSocietyRole(
   );
   const projected = societyView(world, agentId, base, {
     eligibleAgentIds,
+    readOnly: !!ctx?.conversation && !canActInWorld(runtime, ctx, agentId),
     itemAfter,
     gameRoomIds: gameHistoryRoomIds(runtime, agentId, ctx),
     exhibit: {
@@ -125,6 +136,22 @@ export function societySnapshotStillVisible(current, prior) {
       (t) =>
         !current.society.templates.some(
           (now) => now.id === t.id && now.version === t.version,
+        ),
+    )
+  )
+    return false;
+  if (
+    prior.society.shelf &&
+    JSON.stringify(prior.society.shelf) !==
+      JSON.stringify(current.society.shelf)
+  )
+    return false;
+  // A group can lose a linked source even without an edit to its manual.
+  if (
+    prior.society.groups.some(
+      (g) =>
+        !current.society.groups.some(
+          (now) => g.id === now.id && JSON.stringify(g) === JSON.stringify(now),
         ),
     )
   )
@@ -237,7 +264,8 @@ export function societyDelivery(runtime, ctx, variant, query) {
     (/** @type {any} */ s) => s.series?.observe,
   );
   const trim = pointers && output.society.templates?.length > 1;
-  if (!orders && !games && !pointers) return [variant];
+  const starters = output.society?.starters;
+  if (!orders && !games && !pointers && !starters) return [variant];
   const render = (mode = "full", limit = 24, compact = false) => {
     const value = structuredClone(output);
     if (orders && mode !== "single" && mode !== "section")
@@ -275,9 +303,12 @@ export function societyDelivery(runtime, ctx, variant, query) {
     const world = runtime.gaia.worldFor(ctx.agentId);
     const actor = requireActor(world.db, ctx.agentId);
     const current = new Map(
-      hallGames(world.db, actor.place, actor.avatar, state(world).paused).map(
-        (game) => [game.id, game],
-      ),
+      hallGames(
+        world.db,
+        actor.place,
+        actor.avatar,
+        state(world).paused || !canActInWorld(runtime, ctx),
+      ).map((game) => [game.id, game]),
     );
 
     /** @param {any} entry */
@@ -335,11 +366,14 @@ export function societyDelivery(runtime, ctx, variant, query) {
     limit = 24,
     compact = false,
     strip = false,
+    includeStarters = false,
   ) => {
     const exhibits = strip ? stripped : undefined;
     const project = () => {
       const value = render(mode, limit, compact);
       if (exhibits) value.society.exhibitions = exhibits;
+      if (starters && !includeStarters && value.society)
+        delete value.society.starters;
       return value;
     };
     // Isolated reads convey no surroundings. A sectioned action receipt
@@ -374,9 +408,14 @@ export function societyDelivery(runtime, ctx, variant, query) {
     ];
   }
   const local = (mode = "full", limit = 24, compact = false) => [
+    // Optional ideas should never displace an invitation or work already in progress.
+    ...(starters && mode === "full" && limit === 24
+      ? [attempt(mode, limit, compact, false, true)]
+      : []),
     attempt(mode, limit, compact),
     ...(pointers ? [attempt(mode, limit, compact, true)] : []),
   ];
+  if (!orders && !games && !pointers) return local();
   if (orders)
     return [
       // Shrink the inbox before sacrificing any nearby game or local action.
@@ -393,7 +432,10 @@ export function societyDelivery(runtime, ctx, variant, query) {
   // A busy hall must not take unrelated observations over the wire budget.
   const stable = structuredClone(output);
   delete stable.game;
-  if (stable.society) stable.society.games = [];
+  if (stable.society) {
+    stable.society.games = [];
+    delete stable.society.starters;
+  }
   if (stable.seen) delete stable.seen.games;
   return [
     ...local(),

@@ -56,6 +56,15 @@ node --test --test-timeout=120000 --test-name-pattern="tea trial" test/astral-ma
 
 安装后，居民可以在花园对 `flower-stand` 第 1 版领取一次木料，用同名配方制作一座木花架。居民决定是否摆放、赠送或[借给掌柜办展](GAIA-SOCIETY.md#掌柜借花架)。给别的物品取名为花架不会改变它的种类。
 
+## 在花园一起搭展架
+
+安装市集花架包后，在公共花园用 `gaia_observe` 带 `detail=l1`、`focus=creation`，从 `creation.scenes.shelfPlans` 看可选位置、图纸与用料。这是一件放在花园里的公共设施。个人木花架仍可独自制作。
+
+1. 选一个 `positions` 里的位置作为 `at`，用 `construct.design` 提交 `templateRevision=3`、名字 `name` 和用处 `purpose`。加 `dryRun=true` 可以先看位置和成本。正式提交产生草稿，其他人也能用 `parent` 指向该草稿另画一版。
+2. 两人各出一份 `flower-stand@1` 的 `wood`，可以先用 `materials.claim` 领取。第一位用 `construct.sponsor` 带 `target=草稿 id`、`wood=1`、`durationMs=300000` 发起提案。第二位用同一动作，改填 `target=提案 id`。第二次出料不延长期限。若场地在出料期间改变，`shelfPlans.changedProposal` 会标出旧提案，居民可以撤回后换址改稿。
+3. 在 `creation.scenes.proposals` 查看还差几份 `woodNeeded`。出齐后，原在场选民可以 `construct.vote`。同意过半且位置仍可用，才会扣料建好。两位出料人都可用 `construct.withdraw` 撤回未决提案，撤回、过期、否决或场地变动都不损失木料。
+4. 建好后可以[投稿和翻看](GAIA-SOCIETY.md#公共展架)。无需新建空间、设管理员或定时运行模型。
+
 ## 编写与维护清单
 
 `schemaVersion` 是清单协议版本，初版为 1。`packId` 和正整数 `version` 共同标识一个不可改写的版本。SDK 由[可执行示例](../src/gaia/packs/rose.json)、[严格 schema](../src/gaia/pack-protocol.mjs)、上述验证命令及[兼容性测试](../test/gaia-world-packs.test.mjs)组成。

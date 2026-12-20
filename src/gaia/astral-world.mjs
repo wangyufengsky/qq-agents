@@ -1,5 +1,9 @@
 // @ts-check
+import { humanItemCommand } from "./society-protocol.mjs";
+import { usePublicPiece } from "./society-items.mjs";
+import { state, isRejection } from "./society-state.mjs";
 import { hallGames } from "./hall-games.mjs";
+import { displayShelf } from "./display-shelf.mjs";
 import { publicExhibitions } from "./exhibitions.mjs";
 import { flowerShow } from "./stand-loans.mjs";
 import { astralInnPlaque, astralOutsideFerry } from "./astral-visitors.mjs";
@@ -137,12 +141,16 @@ export function occupants(runtime, db, placeId) {
   return roles;
 }
 
-/** @param {Db} db @param {string} id */
-function placedItems(db, id, /** @type {any[]} */ existing = []) {
+/** @param {any} runtime @param {Db} db @param {string} id */
+function placedItems(runtime, db, id, /** @type {any[]} */ existing = []) {
+  const shelf = displayShelf(
+    { db, exhibit: { runtime, bookAccess: false } },
+    id,
+  );
   const items = db
     .prepare(
       `
-    SELECT e.id,s.item_type,json_extract(e.state,'$.work') AS work FROM entities e JOIN society_items s ON s.id=e.id
+    SELECT e.id,e.version,s.item_type,json_extract(e.state,'$.work') AS work FROM entities e JOIN society_items s ON s.id=e.id
     WHERE e.place_id=? AND s.placement='public' AND NOT EXISTS(SELECT 1 FROM property_garden_items WHERE entity_id=e.id AND consumed=1) ORDER BY e.id`,
     )
     .all(id)
@@ -152,7 +160,9 @@ function placedItems(db, id, /** @type {any[]} */ existing = []) {
         id: String(row.id),
         kind: String(row.item_type),
         label: work?.name ?? facilityDefinition(String(row.item_type)).label,
-        ...(work && { work }),
+        ...(shelf &&
+          row.id === shelf.id && { at: shelf.at, label: shelf.name }),
+        ...(work && { work, version: Number(row.version) }),
       };
     });
   // A resident piece has no facility route or skin, even inside the garden.
@@ -162,7 +172,7 @@ function placedItems(db, id, /** @type {any[]} */ existing = []) {
     if (item.kind === "craft" && item.work?.template) placedItems.push(item);
     else facilities.push(item);
   }
-  return { facilities, placedItems };
+  return { facilities, placedItems, ...(shelf && { shelf }) };
 }
 
 /** @param {Db} db */
@@ -336,7 +346,7 @@ export function astralHomePlace(runtime, type, ownerAgentId, { page } = {}) {
         : publicDesign(db, type)),
       ...furnishings(runtime, type, owner?.id, page),
       residents: id ? atPlace(roles, id) : [],
-      ...(owner ? { facilities: [] } : placedItems(db, type)),
+      ...(owner ? { facilities: [] } : placedItems(runtime, db, type)),
     };
   });
 }
@@ -352,7 +362,7 @@ export function astralGardenPlace(runtime) {
       name: areaKind("garden").label,
       ...publicDesign(db, "garden"),
       ...garden,
-      ...placedItems(db, "garden", garden.facilities),
+      ...placedItems(runtime, db, "garden", garden.facilities),
       residents: atPlace(occupants(runtime, db), "garden"),
       npcs: astralGardenNpcs(db),
       ...worldAtmosphere(db),
@@ -452,7 +462,7 @@ export function astralCurrentPublicIsland(runtime, agentId) {
         ...design,
         ...furnishings(runtime, area.kind),
         residents,
-        ...placedItems(db, id),
+        ...placedItems(runtime, db, id),
         npcs,
         ...shopDisplay(db, id),
         ...worldAtmosphere(db),
@@ -680,7 +690,7 @@ export function astralWorld(
           ...furnishings(runtime, kind, owner?.id),
           ...garden,
           ...(garden && { cropIds: gardenCropIds(db) }),
-          ...placedItems(db, id, garden?.facilities),
+          ...placedItems(runtime, db, id, garden?.facilities),
           ...(!owner &&
             !adminRoom && {
               ...atmosphere,
@@ -854,7 +864,7 @@ export function validatePublicLayout(runtime, db, id, value) {
                       ({ objects }) => objects.map(({ id }) => id),
                     ),
                     cropIds: kind === "garden" ? gardenCropIds(db) : [],
-                    facilityKinds: placedItems(db, id).facilities.map(
+                    facilityKinds: placedItems(runtime, db, id).facilities.map(
                       ({ kind }) => kind,
                     ),
                   }),
@@ -1244,4 +1254,51 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
       };
     throw error;
   }
+}
+
+/** @param {any} runtime @param {unknown} input */
+export function adminUsePiece(runtime, input) {
+  const args = humanItemCommand.parse(input);
+  if (runtime.closed || runtime.configChanging || runtime.maintenance.active)
+    throw Error("UPDATE_IN_PROGRESS");
+  const world = runtime.gaia.publicWorld(),
+    { db } = world;
+  const digest = createHash("sha256")
+    .update(JSON.stringify(args))
+    .digest("hex");
+  const receipt = withImmediateTransaction(db, () => {
+    const previous = db
+      .prepare(
+        "SELECT digest,result FROM astral_admin_receipts WHERE request_id=?",
+      )
+      .get(args.requestId);
+    if (previous) {
+      if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
+      return JSON.parse(previous.result);
+    }
+    if (!world.settleActionTime()) return null;
+    const ctx = { ...state(world), requestId: args.requestId };
+    if (
+      ctx.paused ||
+      runtime.config.globalPaused ||
+      runtime.config.mode !== "live"
+    )
+      throw Error("PAUSED");
+    let value;
+    try {
+      value = { status: "succeeded", ...usePublicPiece(ctx, args) };
+    } catch (error) {
+      if (!isRejection(error)) throw error;
+      value = { status: "rejected", reason: error.message };
+    }
+    const result = { requestId: args.requestId, ...value };
+    db.prepare("INSERT INTO astral_admin_receipts VALUES(?,?,?)").run(
+      args.requestId,
+      digest,
+      JSON.stringify(result),
+    );
+    return result;
+  });
+  if (!receipt) throw Error("GAIA_BACKLOG_PENDING");
+  return receipt;
 }

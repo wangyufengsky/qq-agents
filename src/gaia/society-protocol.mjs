@@ -48,6 +48,7 @@ const identity = { name: prose(60), description: prose(240) };
 export const interactionSchema = z.strictObject({
   label: prose(32),
   effect: prose(160),
+  pages: z.array(prose(160)).min(2).max(12).optional(),
 });
 const materialId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const materials = z
@@ -125,6 +126,27 @@ export const humanGameCommand = z.strictObject({
   ...play,
   gameVersion: play.gameVersion.optional(),
 });
+const groupManual = z.string().trim().min(1).max(1200);
+const sharedText = z.strictObject({
+  kind: z.literal("text"),
+  name: identity.name,
+  body: groupManual,
+});
+const exhibitItem = z.strictObject({
+  kind: z.literal("item"),
+  id: key,
+  version: z.number().int().positive(),
+});
+const exhibitSource = z.discriminatedUnion("kind", [
+  exhibitItem,
+  z.strictObject({
+    kind: z.literal("book"),
+    id: z.uuid(),
+    publishedAt: z.number().int().nonnegative(),
+  }),
+  z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
+]);
+export const humanItemCommand = z.strictObject({ ...target, placeId: key });
 const webPath = z.string().min(1).max(1024);
 export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
@@ -147,6 +169,45 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     })
     .refine((v) => !!v.target === !!v.expectedVersion),
   existing("web.withdraw"),
+  z.strictObject({
+    ...base,
+    action: z.literal("shelf.submit"),
+    source: exhibitItem,
+  }),
+  z.strictObject({ ...base, action: z.literal("shelf.withdraw"), target: key }),
+  z.strictObject({
+    ...base,
+    action: z.literal("group.create"),
+    name: prose(60),
+    manual: groupManual.optional(),
+    recipient: agent.optional(),
+  }),
+  existing("group.invite").extend({ recipient: agent }),
+  existing("group.respond").extend({ decision: z.enum(["accept", "decline"]) }),
+  existing("group.write").extend({ manual: groupManual }),
+  existing("group.handoff").extend({ recipient: agent }),
+  existing("group.share").extend({
+    source: z.discriminatedUnion("kind", [
+      sharedText,
+      z.strictObject({ kind: z.literal("link"), linkId: key }),
+      z.strictObject({
+        kind: z.literal("template"),
+        id: key,
+        version: target.expectedVersion,
+      }),
+    ]),
+  }),
+  existing("group.edit").extend({
+    content: z.discriminatedUnion("kind", [
+      sharedText,
+      recipe
+        .omit({ visibility: true, sharedWith: true })
+        .extend({ kind: z.literal("template") }),
+    ]),
+  }),
+  existing("group.leave"),
+  existing("group.link").extend({ source: exhibitSource }),
+  existing("group.unlink").extend({ linkId: key }),
   z
     .strictObject({
       ...base,
@@ -210,19 +271,7 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...target,
     action: z.literal("exhibition.contribute"),
-    source: z.discriminatedUnion("kind", [
-      z.strictObject({
-        kind: z.literal("item"),
-        id: key,
-        version: z.number().int().positive(),
-      }),
-      z.strictObject({
-        kind: z.literal("book"),
-        id: z.uuid(),
-        publishedAt: z.number().int().nonnegative(),
-      }),
-      z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
-    ]),
+    source: exhibitSource,
   }),
   z.strictObject({
     ...target,
@@ -241,6 +290,7 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     action: z.literal("exhibition.open"),
     opening: z.strictObject({ capacity, durationMs }).optional(),
   }),
+  existing("exhibition.defer"),
   existing("exhibition.transfer"),
   existing("exhibition.leave").extend({
     keepContributions: z.boolean().optional(),
@@ -349,6 +399,13 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
   recipe.extend({ ...base, action: z.literal("template.create") }),
   recipe.partial().extend({ ...target, action: z.literal("template.update") }),
   existing("template.delete"),
+  existing("template.preview").extend({
+    page: z.number().int().positive().optional(),
+  }),
+  recipe
+    .omit({ visibility: true, sharedWith: true })
+    .partial()
+    .extend({ ...target, action: z.literal("template.remix") }),
   existing("template.craft").extend({
     name: identity.name.optional(),
     description: identity.description.optional(),

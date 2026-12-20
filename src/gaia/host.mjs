@@ -17,6 +17,7 @@ import {
   societyEventsFor,
 } from "./society.mjs";
 import {
+  canActInWorld,
   projectSocietyRole,
   societySnapshotStillVisible,
 } from "./society-role.mjs";
@@ -330,6 +331,11 @@ export class GaiaHost {
         ...view,
         society: { ...view.society, games, ...(gamePage && { gamePage }) },
       };
+      if (!canActInWorld(this.runtime, ctx)) {
+        selected.availableActions = [];
+        selected.creation.availableActions = [];
+        selected.creation.scenes.availableActions = [];
+      }
       const summary =
         !options.gameId &&
         options.detail !== "full" &&

@@ -291,9 +291,12 @@ export function compactAstralObservation(
     view.society
   )?.exhibitions?.length;
   const society =
-    /** @type {{commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string}[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
+    /** @type {{starters?:unknown[],groups?:{name:string,invited:boolean,canRespond?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string}[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
       view.society
     );
+  const groupInvites = society?.groups
+    ?.filter((g) => g.invited || g.canRespond)
+    .map((g) => g.name);
   const websites = society?.websites
     ?.filter((s) => s.placeId === id)
     .slice(0, 4)
@@ -304,6 +307,10 @@ export function compactAstralObservation(
       id: i.id,
       name: i.work.name,
       label: i.work.interaction.label,
+      ...(i.work.page && {
+        page: i.work.page,
+        text: i.work.interaction.pages[i.work.page - 1],
+      }),
     }));
   const brief = {
     worldId: view.worldId,
@@ -385,6 +392,7 @@ export function compactAstralObservation(
     },
     exits,
     my: {
+      ...(groupInvites?.length && { groupInvites }),
       ...(society?.commissions?.length && {
         commissionCount: society.commissions.length,
       }),
@@ -395,6 +403,12 @@ export function compactAstralObservation(
       ...(journey && { journey }),
     },
     ...(actions.length && { actions }),
+    ...(society?.starters &&
+      (detail !== "l1" || focus !== "society") && {
+        startHere: board
+          ? "创作见 l1 society"
+          : "可办展、写做法、藏谜题或请人帮忙，详见 detail=l1、focus=society。",
+      }),
     ...(journey && { cancel: { action: "cancel", target: journey.id } }),
     ...(changed.length && { changed: [...new Set(changed)].slice(-5) }),
     ...(diy && {
