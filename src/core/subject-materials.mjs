@@ -29,12 +29,12 @@ export function subjectLogDraftText({ summary, next }) {
 // Enough of a private target's own card to decide whether to reach out; the
 // chat it hands off to shows the whole card. Cards hold no protected material,
 // and reading one here does not count as that chat having seen it.
-function cardBrief(memory, target, now, accountId) {
+function cardBrief(memory, target, now, accountId, allowed) {
   const id = /^private:(\d+)$/.exec(target)?.[1];
   const card = id && memory.identity.personCard(id);
   if (!id) return {};
   const interaction = personInteraction(memory, id, now, accountId);
-  if (!card) return { interaction };
+  if (!card || !allowed(card)) return { interaction };
   const admin = adminCloseness(card);
   return {
     interaction,
@@ -61,8 +61,9 @@ const noteBrief = (note) => ({
 
 // A promise still owed, with how the agent addresses that person. Like cards,
 // items hold no protected material.
-function owedBrief(memory, item) {
-  const call = memory.identity.personCard(item.personId)?.call;
+function owedBrief(memory, item, allowed) {
+  const card = memory.identity.personCard(item.personId);
+  const call = card && allowed(card) && card.call;
   return {
     id: item.id,
     personId: item.personId,
@@ -161,7 +162,7 @@ export function subjectMaterials(runtime, ctx) {
       .map((x) => ({ ...x, ...m.corrections.annotation("diary", x.id) })),
   );
   // Protected notes are left out before the limit, so they take no place.
-  const owed = m.identity.openPersonItems("promise");
+  const owed = m.identity.openPersonItems("promise").filter(boundary.allowed);
   const creative = listCreativeIntentions(m);
   const byProject = new Map(
     creative
@@ -215,6 +216,7 @@ export function subjectMaterials(runtime, ctx) {
         x.target,
         now,
         runtime.connection(a.connectionId).accountId,
+        boundary.allowed,
       ),
       lastHeardAt: lastAt.get(a.id, x.target, "message.received")?.at || null,
       lastSaidAt: lastAt.get(a.id, x.target, "message.sent")?.at || null,
@@ -416,7 +418,9 @@ export function subjectMaterials(runtime, ctx) {
           owed: {
             notice:
               "你答应别人、还没交代的事，等得最久的在前。空闲时间可以去做（查资料、写东西）；做完或确定做不成，用 intent_create 交给对方所在的聊天去交代：evidence 填这条的 evidence，background 写上它的 id。交代过后在那个聊天用 person_item 关掉。不必每次都处理，也不用为凑数去找人。",
-            items: owed.slice(0, OWED).map((x) => owedBrief(m, x)),
+            items: owed
+              .slice(0, OWED)
+              .map((x) => owedBrief(m, x, boundary.allowed)),
             ...(owed.length > OWED ? { more: owed.length - OWED } : {}),
           },
         }
