@@ -1,5 +1,11 @@
 // @ts-check
-import { humanItemCommand } from "./society-protocol.mjs";
+import {
+  commitWebStep,
+  prepareWebStep,
+  activeVersion,
+  visibleWebStep,
+} from "./web-play.mjs";
+import { humanWebCommand, humanItemCommand } from "./society-protocol.mjs";
 import { usePublicPiece } from "./society-items.mjs";
 import { state, isRejection } from "./society-state.mjs";
 import { hallGames } from "./hall-games.mjs";
@@ -1258,7 +1264,49 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
 
 /** @param {any} runtime @param {unknown} input */
 export function adminUsePiece(runtime, input) {
-  const args = humanItemCommand.parse(input);
+  return adminAction(runtime, humanItemCommand.parse(input));
+}
+
+/** @param {any} runtime @param {boolean} paused */
+function adminReadOnly(runtime, paused) {
+  return (
+    paused || runtime.config.globalPaused || runtime.config.mode !== "live"
+  );
+}
+
+/** @param {any} runtime @param {unknown} input */
+export async function adminWebPlay(runtime, input) {
+  const args = humanWebCommand.parse(input);
+  const world = runtime.gaia.publicWorld(),
+    { db } = world;
+  if (
+    "requestId" in args &&
+    db
+      .prepare("SELECT 1 FROM astral_admin_receipts WHERE request_id=?")
+      .get(args.requestId)
+  )
+    return adminAction(runtime, args);
+  if ("requestId" in args && adminReadOnly(runtime, world.clockState().paused))
+    throw Error("PAUSED");
+  const step = await prepareWebStep(
+    db,
+    "admin",
+    args.target,
+    args.expectedVersion,
+    "actionId" in args ? args.actionId : undefined,
+  );
+  if (world !== runtime.gaia.publicWorld())
+    throw Error("GAIA_TARGET_UNAVAILABLE");
+  if ("requestId" in args) return adminAction(runtime, args, step);
+  if (!step || !activeVersion(db, args.target, args.expectedVersion))
+    throw Error("GAIA_TARGET_UNAVAILABLE");
+  if (step.page && adminReadOnly(runtime, world.clockState().paused))
+    return { readOnly: true, page: { ...step.page, actions: [] } };
+  return { page: step.page, error: step.error };
+}
+
+/** @param {any} runtime @param {z.infer<typeof humanItemCommand>|Extract<z.infer<typeof humanWebCommand>,{requestId:string}>} args @param {import("./web-play.mjs").Prepared} [step] */
+function adminAction(runtime, args, step) {
   if (runtime.closed || runtime.configChanging || runtime.maintenance.active)
     throw Error("UPDATE_IN_PROGRESS");
   const world = runtime.gaia.publicWorld(),
@@ -1274,19 +1322,19 @@ export function adminUsePiece(runtime, input) {
       .get(args.requestId);
     if (previous) {
       if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
-      return JSON.parse(previous.result);
+      return visibleWebStep(db, JSON.parse(previous.result));
     }
     if (!world.settleActionTime()) return null;
     const ctx = { ...state(world), requestId: args.requestId };
-    if (
-      ctx.paused ||
-      runtime.config.globalPaused ||
-      runtime.config.mode !== "live"
-    )
-      throw Error("PAUSED");
+    if (adminReadOnly(runtime, ctx.paused)) throw Error("PAUSED");
     let value;
     try {
-      value = { status: "succeeded", ...usePublicPiece(ctx, args) };
+      value = {
+        status: "succeeded",
+        ...("actionId" in args
+          ? { action: "web.act", ...commitWebStep(db, "admin", args, step) }
+          : usePublicPiece(ctx, args)),
+      };
     } catch (error) {
       if (!isRejection(error)) throw error;
       value = { status: "rejected", reason: error.message };

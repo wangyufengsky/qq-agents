@@ -1,6 +1,102 @@
 import { element } from "./astral-map.mjs";
 
-function siteCard({ id, version, name, description, authorName }, data) {
+function controls(dialog, frame, data, token, target, expectedVersion) {
+  const box = element("section", {
+    class: "astral-web-controls",
+    "aria-label": "使用作品",
+  });
+  const text = element("p", { "aria-live": "polite" }, "正在翻开…");
+  const buttons = element("div");
+  const status = element("small", { role: "status" });
+  box.append(text, buttons, status);
+  dialog.append(box);
+  let page;
+  let busy = false;
+  let pending;
+  const { port1, port2 } = new MessageChannel();
+  const active = () =>
+    dialog.open && dialog.isConnected && data.authorizedToken() === token;
+  async function run(actionId) {
+    if (
+      !active() ||
+      busy ||
+      (actionId !== undefined && !page?.actions.some((a) => a.id === actionId))
+    )
+      return;
+    // A lost response leaves the action unconfirmed. Both sets of controls retry the same receipt.
+    if (actionId !== undefined && pending?.actionId !== actionId)
+      pending = { actionId, requestId: crypto.randomUUID() };
+    busy = true;
+    status.textContent = "";
+    try {
+      const response = await fetch("/api/gaia/astral-web-play", {
+        method: "POST",
+        headers: { "x-admin-token": token, "content-type": "application/json" },
+        body: JSON.stringify({
+          target,
+          expectedVersion,
+          ...(actionId !== undefined && pending),
+        }),
+      });
+      if (response.status === 401 || response.status === 403) data.hideAccess();
+      const value = await response.json();
+      const paused = value.error === "PAUSED";
+      if (!response.ok && !paused) throw Error();
+      pending = undefined;
+      if (!active()) return;
+      if (value.readOnly || paused)
+        status.textContent = "现在只能阅读，恢复活动后重新打开即可操作。";
+      const next = paused && page ? { ...page, actions: [] } : value.page;
+      if (!next) throw Error();
+      page = next;
+      text.textContent = page.text;
+      const focused = buttons.querySelector(":focus")?.value;
+      buttons.replaceChildren(
+        ...page.actions.map(({ id, label }) => {
+          const button = element(
+            "button",
+            { type: "button", value: id },
+            label,
+          );
+          button.onclick = () => run(id);
+          return button;
+        }),
+      );
+      if (focused)
+        Array.from(buttons.children)
+          .find((button) => button.value === focused)
+          ?.focus({ preventScroll: true });
+      port1.postMessage(page);
+    } catch {
+      if (!page) text.textContent = "";
+      status.textContent =
+        pending && actionId !== undefined
+          ? "还没收到结果，再点同一个按钮可确认这次操作。"
+          : "暂时没法继续，请重新打开，或先看看别的作品。";
+    } finally {
+      busy = false;
+    }
+  }
+  // This private channel carries only the displayed page and its action ids.
+  frame.addEventListener(
+    "load",
+    () => {
+      if (active())
+        frame.contentWindow.postMessage({ type: "gaia.play" }, "*", [port2]);
+    },
+    { once: true },
+  );
+  port1.onmessage = ({ data }) => {
+    if (typeof data === "string") run(data);
+  };
+  dialog.addEventListener("close", () => port1.close(), { once: true });
+  return () => run();
+}
+
+function siteCard(
+  { id, version, name, description, authorName, playable },
+  data,
+) {
   const card = element("article", {
     class: "astral-site",
     "data-site": id + "@" + version,
@@ -38,21 +134,22 @@ function siteCard({ id, version, name, description, authorName }, data) {
       close.onclick = () => dialog.close();
       const bar = element("header");
       bar.append(element("strong", {}, name), close);
-      dialog.append(
-        bar,
-        element("iframe", {
-          title: name,
-          sandbox: "allow-scripts",
-          referrerpolicy: "no-referrer",
-          src: url,
-        }),
-      );
+      const frame = element("iframe", {
+        title: name,
+        sandbox: "allow-scripts",
+        referrerpolicy: "no-referrer",
+        src: url,
+      });
+      dialog.append(bar, frame);
+      const start =
+        playable && controls(dialog, frame, data, token, id, version);
       dialog.onclose = () => {
         dialog.remove();
         if (open.isConnected) open.focus({ preventScroll: true });
       };
       card.append(dialog);
       dialog.showModal();
+      if (start) start();
     } catch {
       status.textContent = "暂时打不开，请稍后重新查看作品。";
     } finally {
@@ -75,5 +172,8 @@ export function updateSitePanel(panel, sites, data) {
     if (!current.delete(site.id + "@" + site.version))
       panel.append(siteCard(site, data));
   }
-  for (const node of current.values()) node.remove();
+  for (const node of current.values()) {
+    node.querySelector("dialog")?.close();
+    node.remove();
+  }
 }

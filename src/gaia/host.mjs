@@ -422,13 +422,14 @@ export class GaiaHost {
     return publishedGatheringPhoto(this.runtime, db, id);
   }
 
-  /** @param {string} agentId @param {unknown} input @param {any} [ctx] */
-  societyActFor(agentId, input, ctx) {
+  /** @param {string} agentId @param {unknown} input @param {any} [ctx] @param {import("./web-play.mjs").Prepared} [webStep] */
+  societyActFor(agentId, input, ctx, webStep) {
     const world = this.worldFor(agentId);
     const eligibleAgentIds = this.#roles().filter(
       (id) => this.boundWorld(id) === world,
     );
     return societyAct(world, agentId, input, {
+      webStep,
       readAssets: (selection) =>
         selectedWebAssets(this.runtime, ctx, selection),
       eligibleAgentIds,

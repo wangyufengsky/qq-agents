@@ -10,6 +10,7 @@ import { canActInWorld, commissionPage } from "../gaia/society-role.mjs";
 import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
 import { groupWork } from "../gaia/groups.mjs";
+import { activeVersion, prepareWebStep } from "../gaia/web-play.mjs";
 import { seriesPage } from "../gaia/exhibitions.mjs";
 import { requireActor } from "../gaia/society-state.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
@@ -261,14 +262,41 @@ export function gaiaTool(runtime, ctx, name, args) {
         runtime.assertSafeOutput(ctx, social.data.title);
         runtime.assertSafeOutput(ctx, social.data.description);
       }
-      return sourcedOutput(
-        runtime,
-        ctx,
-        name,
-        runtime.gaia.societyActFor(ctx.agentId, social.data, ctx),
-        available,
-        (requestId) => runtime.gaia.societyStatus(ctx.agentId, requestId),
-      );
+      /** @param {import("../gaia/web-play.mjs").Prepared} [step] */
+      const commit = (step) =>
+        sourcedOutput(
+          runtime,
+          ctx,
+          name,
+          runtime.gaia.societyActFor(ctx.agentId, social.data, ctx, step),
+          available,
+          (requestId) => runtime.gaia.societyStatus(ctx.agentId, requestId),
+        );
+      if (data.action === "web.act")
+        runtime.assertSafeOutput(ctx, data.actionId);
+      if (
+        data.action !== "web.act" ||
+        runtime.gaia.societyStatus(ctx.agentId, data.requestId) ||
+        world.clockState().paused
+      )
+        return commit();
+      const avatar = requireActor(world.db, ctx.agentId).avatar;
+      return prepareWebStep(
+        world.db,
+        "avatar:" + avatar,
+        data.target,
+        data.expectedVersion,
+        data.actionId,
+      ).then((step) => {
+        runtime.assertActive(ctx);
+        if (
+          !available() ||
+          runtime.gaia.boundWorld(ctx.agentId) !== world ||
+          !canActInWorld(runtime, ctx)
+        )
+          throw Error("TOOL_DISABLED");
+        return commit(step);
+      });
     }
   }
   if (name === "gaia_observe") {
@@ -298,6 +326,43 @@ export function gaiaTool(runtime, ctx, name, args) {
       ]);
       return result;
     };
+    if (options.websiteId) {
+      const avatar = requireActor(world.db, ctx.agentId).avatar;
+      return prepareWebStep(
+        world.db,
+        "avatar:" + avatar,
+        options.websiteId,
+      ).then((step) => {
+        if (!step || !observationAccess())
+          throw Error("GAIA_TARGET_UNAVAILABLE");
+        const { site, page, error } = step;
+        return deliverPage(() => {
+          if (
+            avatar !== requireActor(world.db, ctx.agentId).avatar ||
+            !activeVersion(world.db, site.id, site.version)
+          )
+            return;
+          const allowed =
+            !world.clockState().paused && canActInWorld(runtime, ctx);
+          return {
+            website: {
+              ...site,
+              ...(page && { page: allowed ? page : { ...page, actions: [] } }),
+              ...(error && { error }),
+            },
+            availableActions:
+              allowed && page
+                ? page.actions.map(({ id }) => ({
+                    action: "web.act",
+                    target: site.id,
+                    expectedVersion: site.version,
+                    actionId: id,
+                  }))
+                : [],
+          };
+        });
+      });
+    }
     if (options.seriesList || options.seriesId) {
       return deliverPage(() =>
         world.readSnapshot(() =>
@@ -494,7 +559,7 @@ function sourcedOutput(runtime, ctx, name, result, available, status) {
       const now = status(result.requestId);
       return (
         !!now &&
-        (!("latest" in result) ||
+        ((!("latest" in result) && !("page" in result)) ||
           JSON.stringify(now) === JSON.stringify(result))
       );
     } catch {

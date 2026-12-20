@@ -2524,3 +2524,26 @@ body:has(#astral-home:not([hidden])) {
   background: white;
   border: 0;
 }
+
+.astral-site-view:has(.astral-web-controls) iframe {
+  height: min(44svh, 450px);
+}
+.astral-web-controls {
+  margin-top: 0.75rem;
+  padding: 0.8rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--astral-line);
+}
+.astral-web-controls p {
+  margin-top: 0;
+  white-space: pre-wrap;
+}
+.astral-web-controls div {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.astral-web-controls button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
