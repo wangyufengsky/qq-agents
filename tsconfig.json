@@ -83,6 +83,7 @@
     "src/memory/garden-export-privacy.mjs",
     "src/memory/desktop-observation-summaries.mjs",
     "src/tools/schedule-schema.mjs",
+    "src/tools/action-spec.mjs",
     "src/tools/specs.mjs",
     "scripts/privacy-scan.mjs",
     "src/apps/policy.mjs",

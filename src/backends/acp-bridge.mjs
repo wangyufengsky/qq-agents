@@ -1,4 +1,5 @@
 // @ts-check
+import { actionSpec } from "../tools/action-spec.mjs";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -14,10 +15,10 @@ const catalog = [
   {
     name: "bridge_tools",
     description:
-      "List the logical tool names allowed in this turn. Pass name to read its description and input schema before calling it.",
+      "List the logical tool names allowed in this turn. Pass name for details. For gaia_act choose an action from the returned list and pass name and action together for the exact schema.",
     inputSchema: {
       type: "object",
-      properties: { name: { type: "string" } },
+      properties: { name: { type: "string" }, action: { type: "string" } },
       additionalProperties: false,
     },
   },
@@ -62,8 +63,18 @@ export async function acpBridge(params) {
       if (method === "bridge_tools") {
         const result = input?.name ? spec : params.tools.map((t) => t.name);
         if (!result) return reply(403, {});
+        const detail =
+          spec?.name === "gaia_act"
+            ? {
+                ...actionSpec(spec, input.action),
+                ...(!input.action && {
+                  description: spec.description,
+                  hint: "用 bridge_tools 同时传 name=gaia_act 和一个 action 查参数。行动仍由 bridge_call 提交。",
+                }),
+              }
+            : result;
         return reply(200, {
-          content: [{ type: "text", text: JSON.stringify(result) }],
+          content: [{ type: "text", text: JSON.stringify(detail) }],
         });
       }
       if (

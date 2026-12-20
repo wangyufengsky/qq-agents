@@ -105,6 +105,19 @@ async function handleInput(line) {
 
   const catalogueResponse = await fetch(`${endpoint}/catalog`, { headers });
   const catalogue = await catalogueResponse.json();
+  if (turnCount === 1) {
+    const slim = await (
+      await fetch(endpoint + "/catalog", {
+        headers: { ...headers, "x-qq-catalogue": "names" },
+      })
+    ).json();
+    const refs = {
+      ...catalogue,
+      turnTools: catalogue.turnTools.map(({ name }) => ({ name })),
+    };
+    if (JSON.stringify(slim) !== JSON.stringify(refs))
+      throw Error("FIXTURE_HOOK_CATALOG_MISMATCH");
+  }
   if (
     !catalogueResponse.ok ||
     catalogue.turnEpoch !== epoch ||

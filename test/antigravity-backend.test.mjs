@@ -2410,3 +2410,12 @@ test("Antigravity private mail refuses unsupported profile flags before offering
   assert.equal(fs.existsSync(privateProfile(f, "headless")), false);
   assertPrivateMailReclaimed(f, ordinary);
 });
+
+test("Antigravity offers a focused Gaia schema after an invalid action", async (t) => {
+  const { backend, params } = setup(t, "gaia-schema");
+  await backend.run({
+    ...params,
+    tools: toolSpecs(["gaia_act"], { worldTurn: true }),
+    callTool: async (name, args) => registry.gaia_act.schema.parse(args),
+  });
+});

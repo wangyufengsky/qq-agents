@@ -1,4 +1,5 @@
 // @ts-check
+import { actionSpec } from "../tools/action-spec.mjs";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -75,15 +76,17 @@ export class CodexDesktopBridge {
         if (!turn || turn.context !== context || !turn.active())
           throw Error("AGENT_PAUSED_OR_EXPIRED");
         if (request.params.name === "bridge_tools") {
-          const { names, offset } =
-            /** @type {{names?: string[], offset: number}} */ (
+          const { names, offset, action } =
+            /** @type {{names?: string[], offset: number,action?:string}} */ (
               /** @type {unknown} */ (args)
             );
           const specs = names
             ? names.map((name) => {
                 const tool = turn.tools.find((item) => item.name === name);
                 if (!tool) throw Error("TOOL_DISABLED");
-                return tool;
+                return action && tool.name === "gaia_act"
+                  ? actionSpec(tool, action)
+                  : tool;
               })
             : turn.tools
                 .slice(offset, offset + 20)
