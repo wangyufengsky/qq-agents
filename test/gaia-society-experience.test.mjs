@@ -2083,6 +2083,11 @@ test("a crowded garden still delivers invitations and paged works without invent
   assert.deepEqual(brief.observe, { focus: "society" });
   assert.equal(brief.my.groupDecisions[0].kind, "join");
   assert.equal(brief.my.groupDecisions[0].id, group.target);
+  assert.equal(brief.seen.works[0].draft.action, "item.use");
+  assert.deepEqual(brief.more.items, { section: "items" });
+  assert.ok(
+    (await inlineGaia(runtime, guest, brief.more.items)).society.items.length,
+  );
   const invite = (
     await inlineGaia(runtime, guest, brief.observe)
   ).society.availableActions.find(

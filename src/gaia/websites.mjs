@@ -90,7 +90,7 @@ export function webAction(ctx, args) {
       entry,
       files: [
         entry,
-        ...files,
+        ...files.filter((/** @type {string} */ path) => path !== entry),
         ...(args.logic && !files.includes(args.logic) ? [args.logic] : []),
       ],
       ...(args.logic && { logic: args.logic }),

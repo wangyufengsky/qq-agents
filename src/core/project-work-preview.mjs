@@ -37,6 +37,23 @@ const safePath = (name) =>
     return code < 32 || code === 127;
   }) &&
   name.split("/").every((part) => part && part !== "." && part !== "..");
+// Use the existing artifact visibility check without loading file contents. Entry is separate so
+// a resident can leave every other delivery out of the public preview.
+export function webSelection(service, run) {
+  if (!run.artifacts.some((a) => html(a.relativePath))) return;
+  const paths = service
+    .result(run)
+    .artifacts.map((a) => a.relativePath)
+    .filter(
+      (path) =>
+        safePath(path) &&
+        path.length <= 1024 &&
+        Object.hasOwn(contentTypes, extname(path).toLowerCase()),
+    );
+  const entry =
+    paths.find((path) => /(^|\/)index\.html?$/i.test(path)) ?? paths.find(html);
+  if (entry) return { entry, paths: paths.filter((path) => path !== entry) };
+}
 const headers = {
   "cache-control": "no-store",
   "referrer-policy": "no-referrer",

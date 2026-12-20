@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { projectWorkTimeoutMs } from "../backends/project-work-native.mjs";
 import { canActInWorld } from "../gaia/society-role.mjs";
-import { remixInput } from "./project-work-preview.mjs";
+import { remixInput, webSelection } from "./project-work-preview.mjs";
 import { ProjectWorkStore } from "../memory/project-work.mjs";
 import {
   projectWorkBackend,
@@ -253,6 +253,38 @@ export class ProjectWork {
     );
   }
 
+  webPreview(ctx, projectId) {
+    if (!ctx || !["@world", "@subject"].includes(ctx.conversation)) return;
+    const r = this.runtime,
+      role = r.agent(ctx.agentId);
+    if (
+      !role.files.enabled ||
+      !ctx.allowedTools?.includes("project_work") ||
+      !r.toolsForContext(role, ctx).includes("project_work") ||
+      !canActInWorld(r, ctx)
+    )
+      return;
+    // The most recent order can be a note or a failed edit. Look only at
+    // this resident's registered, still readable project deliveries.
+    for (const run of this.store.artifactRuns(role.id, projectId)) {
+      const selection = webSelection(this, run);
+      if (!selection) continue;
+      const { entry, paths } = selection;
+      return {
+        draft: {
+          action: "web.preview",
+          projectId,
+          workId: run.workId,
+          entry,
+          files: [],
+        },
+        needs: ["name", "description", "placeId"],
+        hint: "入口 entry 单列，也能换成同单其他 HTML。files 只选愿意向访客公开的其他文件。预览后再决定是否发布。",
+        paths,
+      };
+    }
+  }
+
   view(origin, projectId) {
     const project = this.project(origin, projectId);
     const { agentId } = origin;
@@ -269,7 +301,13 @@ export class ProjectWork {
       ),
       latest: latest ? this.result(latest) : null,
     };
-    if (origin.channel !== "console") return view;
+    if (origin.channel !== "console") {
+      const webPreview = this.webPreview(
+        this.verifiedOrigins.get(origin)?.ctx,
+        projectId,
+      );
+      return webPreview ? { webPreview, ...view } : view;
+    }
     const timeline = this.store.projectRuns(agentId, projectId).map((run) => ({
       ...this.result(run),
       startedAt: run.startedAt,

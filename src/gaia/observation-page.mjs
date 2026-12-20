@@ -186,12 +186,22 @@ export function societyGuide(value) {
         ...shelfConstruction,
         observe: more.creation,
       };
+    const { works, websites } = value.seen ?? {};
+    if (works?.length) more.items = { section: "items" };
+    if (websites?.length) more.websites = { section: "websites" };
     // Long passages from nearby works may crowd an invitation out of a brief.
     if (value.my?.groupDecisions?.length) {
       const { groupInvites, groupDecisions } = value.my;
       more.groups = { section: "groups" };
       const brief = { ...guide, my: { groupInvites, groupDecisions } };
-      if (fitsInline(brief)) return brief;
+      if (fitsInline(brief)) Object.assign(guide, { my: brief.my });
+    }
+    if (works?.length || websites?.length) {
+      const seen = {
+        websites,
+        ...(works?.length && { works: works.slice(0, 1) }),
+      };
+      if (fitsInline({ ...guide, seen })) return { ...guide, seen };
     }
     return guide;
   }
@@ -299,17 +309,31 @@ export function societyGuide(value) {
               ? { websiteId: id }
               : undefined;
       if (
-        !add(key, {
-          id,
-          version,
-          name: name ?? work?.name,
-          theme,
-          title,
-          status,
-          phase,
-          kind,
-          observe,
-        })
+        !add(
+          key,
+          {
+            id,
+            version,
+            name: name ?? work?.name,
+            theme,
+            title,
+            status,
+            phase,
+            kind,
+            observe,
+            ...(key === "websites" && {
+              playable: row.playable,
+              rooms: row.rooms,
+              allowRemix: row.allowRemix,
+            }),
+          },
+          key === "items"
+            ? s.availableActions.filter(
+                (/** @type {any} */ d) =>
+                  d.action === "item.use" && d.target === id,
+              )
+            : [],
+        )
       )
         break;
     }
