@@ -1983,16 +1983,42 @@ test("a crowded garden still delivers invitations and paged works without invent
   }
   assert.equal(historyRows(store, second).length, 0);
   const page = await read({ detail: "l1", focus: "society" });
+  const works = () =>
+    store.db
+      .prepare(
+        "SELECT payload FROM events WHERE agent_id=? AND kind='gaia.experience' AND json_type(payload,'$.objectSource')='object' ORDER BY seq",
+      )
+      .all(second)
+      .map(({ payload }) => JSON.parse(payload).object);
+  assert.deepEqual(works(), []);
   const shown = [];
   let query = page.more.items;
   for (let n = 0; query && n < 10; n++) {
     const part = await read(query);
     shown.push(...part.society.items.filter((i) => i.work).map((i) => i.id));
-    if (n === 0) assert.ok(part.next);
+    if (n === 0) {
+      assert.ok(part.next);
+      const seen = works();
+      assert.deepEqual(seen.map((o) => o.id).sort(), [...shown].sort());
+      for (const work of seen) {
+        const row = part.society.items.find((i) => i.id === work.id);
+        assert.equal(work.description, row.work.description);
+        assert.equal(work.creatorAvatarId, row.work.creatorAvatarId);
+        assert.equal(work.stage, undefined);
+      }
+      await read(query);
+      assert.deepEqual(works(), seen);
+    }
     query = part.next;
   }
   assert.equal(query, undefined);
   assert.deepEqual(shown.sort(), placed.sort());
+  assert.deepEqual(
+    works()
+      .map((o) => o.id)
+      .sort(),
+    placed,
+  );
   const choice = page.society.availableActions.find(
     (d) => d.action === "exhibition.respond" && d.decision === "accept",
   );
@@ -2011,4 +2037,76 @@ test("a crowded garden still delivers invitations and paged works without invent
     (await read(readOnly.more.items)).society.availableActions,
     [],
   );
+});
+
+test("an oversized single template keeps its summary, the next object and every escaped page", async (t) => {
+  const { runtime } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const reader = context(runtime, second, "@world");
+  const read = (q) => inlineGaia(runtime, reader, q);
+  const pages = Array.from(
+    { length: 12 },
+    (_, i) => String.fromCharCode(65 + i) + '"'.repeat(159),
+  );
+  const ids = [];
+  for (let i = 0; i < 2; i++) {
+    const receipt = await runtime.callModelTool(
+      context(runtime, first, "@subject"),
+      "gaia_act",
+      {
+        action: "template.create",
+        requestId: randomUUID(),
+        visibility: "public",
+        name: "长册" + i,
+        description: "保留原文",
+        interaction: { label: "继续", effect: "读下一页", pages },
+      },
+    );
+    assert.equal(receipt.status, "succeeded");
+    ids.push(receipt.target);
+  }
+  const start = await read({ section: "templates" });
+  const row = start.society.templates[0];
+  assert.ok(ids.includes(row.id));
+  assert.match(row.name, /长册/);
+  const next = await read(start.next);
+  assert.notEqual(next.society.templates[0].id, row.id);
+  let query = start.read,
+    text = "";
+  for (let n = 0; query && n < 20; n++) {
+    const chunk = await read(query);
+    assert.equal(chunk.format, "json");
+    assert.equal(chunk.part, n + 1);
+    text += chunk.fragment;
+    query = chunk.next;
+  }
+  assert.equal(query, undefined);
+  const source = JSON.parse(text);
+  assert.equal(source.id, row.id);
+  assert.deepEqual(source.interaction.pages, pages);
+  const hidden = await inlineGaia(
+    runtime,
+    reader,
+    start.read,
+    "gaia_observe",
+    async () => {
+      const change = await runtime.callModelTool(
+        context(runtime, first, "@subject"),
+        "gaia_act",
+        {
+          action: "template.update",
+          target: row.id,
+          expectedVersion: row.version,
+          visibility: "private",
+          requestId: randomUUID(),
+        },
+      );
+      assert.equal(change.status, "succeeded");
+    },
+  );
+  assert.deepEqual(hidden, { status: "withheld" });
+  await assert.rejects(read(start.read), /GAIA_TARGET_UNAVAILABLE/);
 });

@@ -319,6 +319,43 @@ function societyExperience(fact) {
   };
 }
 
+// The page tells us what was seen. Use the snapshot only to bind the
+// source, not to add unseen neighbors, room details or later stages.
+/** @param {any} runtime @param {any} ctx @param {any} view @param {any} page @param {()=>boolean} current */
+export function offerItemPage(runtime, ctx, view, page, current) {
+  const entities = page.society.items.flatMap((/** @type {any} */ row) => {
+    if (!row.work || row.placeId !== view.place.id) return [];
+    const source = view.entities.find(
+      (/** @type {any} */ e) =>
+        e.kind === "created-item" &&
+        e.id === row.id &&
+        e.version === row.version,
+    )?.source;
+    return [
+      {
+        id: row.id,
+        version: row.version,
+        source,
+        kind: "created-item",
+        label: row.work.name,
+        description: row.work.description,
+        creatorAvatarId: row.work.creatorAvatarId,
+        state: {},
+      },
+    ];
+  });
+  return stageExperiences(
+    runtime,
+    ctx,
+    "gaia_observe",
+    page,
+    current,
+    [],
+    workExperiences({ ...view, entities }, { ...page, entities }),
+    view,
+  );
+}
+
 /** @param {any} runtime @param {any} ctx @param {{worldId:string,logicalMs?:number,events:unknown[]}} projection @param {()=>boolean} current */
 export function offerSocietyHistory(
   runtime,

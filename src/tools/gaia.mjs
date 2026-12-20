@@ -2,6 +2,7 @@
 import {
   currentWorldExperience,
   offerSocietyHistory,
+  offerItemPage,
   offerWorldExperience,
 } from "../gaia/experience.mjs";
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
@@ -328,16 +329,26 @@ export function gaiaTool(runtime, ctx, name, args) {
       return result;
     };
     if (options.section) {
-      const { section, offset, itemAfter, gameAfter } = options;
-      return deliverPage(() =>
-        societyPage(
-          runtime.gaia.modelObservation(ctx.agentId, ctx, {
-            detail: "full",
-            itemAfter,
-            gameAfter,
-          }).output,
-          { section, offset, itemAfter, gameAfter },
-        ),
+      const { section, itemAfter, gameAfter } = options;
+      const read = () =>
+        runtime.gaia.modelObservation(ctx.agentId, ctx, {
+          detail: "full",
+          itemAfter,
+          gameAfter,
+        }).output;
+      const page = (/** @type {any} */ view) =>
+        societyPage(view, { ...options, section });
+      if (section !== "items" || options.part)
+        return deliverPage(() => page(read()));
+      const view = read(),
+        result = page(view);
+      const expected = JSON.stringify(result);
+      return offerItemPage(
+        runtime,
+        ctx,
+        view,
+        result,
+        () => observationAccess() && JSON.stringify(page(read())) === expected,
       );
     }
     if (options.websiteId) {

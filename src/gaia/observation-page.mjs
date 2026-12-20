@@ -6,6 +6,23 @@ export function fitsInline(value) {
   return Buffer.byteLength(JSON.stringify(JSON.stringify(value))) <= 7800;
 }
 
+// A single authorized object may itself exceed the inline budget, even after
+// removing adjacent rows. Preserve every code point and the original fields.
+/** @param {any} value @param {any} query @param {number} [part] */
+export function jsonPart(value, query, part = 1) {
+  const text = [...JSON.stringify(value)];
+  const width = 1100;
+  const parts = Math.ceil(text.length / width);
+  if (part > parts) throw Error("GAIA_TARGET_UNAVAILABLE");
+  return {
+    format: "json",
+    part,
+    parts,
+    fragment: text.slice((part - 1) * width, part * width).join(""),
+    ...(part < parts && { next: { ...query, part: part + 1 } }),
+  };
+}
+
 export const societySections = /** @type {const} */ ([
   "items",
   "templates",
@@ -49,16 +66,21 @@ function entries(society, section) {
   return society[section] ?? [];
 }
 
-/** @param {any} view @param {{section:string,offset?:number,itemAfter?:string,gameAfter?:string}} query */
+/** @param {any} view @param {{section:string,offset?:number,itemAfter?:string,gameAfter?:string,part?:number,rowId?:string}} query */
 export function societyPage(
   view,
-  { section, offset = 0, itemAfter, gameAfter },
+  { section, offset = 0, itemAfter, gameAfter, part, rowId },
 ) {
   const s = view.society;
   const rows = entries(s, section);
   const base = location(view);
   const selected = /** @type {any[]} */ ([]);
   const cursor = section === "games" ? { gameAfter } : { itemAfter };
+  const query = { section, ...cursor, offset };
+  if (part) {
+    if (!rows[offset] || (rowId && rowId !== rows[offset].id)) return;
+    return jsonPart(rows[offset], { ...query, rowId }, part);
+  }
   const page = (actions = true) => {
     const ids = new Set(selected.map((row) => row.id).filter(Boolean));
     const next = offset + selected.length;
@@ -100,11 +122,31 @@ export function societyPage(
   for (let i = offset; i < rows.length; i++) {
     selected.push(rows[i]);
     if (fitsInline(page())) continue;
-    if (selected.length === 1)
-      return {
+    if (selected.length === 1) {
+      const lean = {
         ...page(false),
         more: { availableActions: { section: "availableActions", ...cursor } },
       };
+      if (fitsInline(lean)) return lean;
+      // Page the individual object separately from the list cursor. The
+      // visible summary and the next object must also fit before any click.
+      const { id, version, name, title, work, placeId } = rows[i];
+      selected[0] = {
+        id,
+        version,
+        name,
+        title,
+        placeId,
+        ...(work && {
+          work: {
+            name: work.name,
+            description: work.description,
+            creatorAvatarId: work.creatorAvatarId,
+          },
+        }),
+      };
+      return { ...lean, read: { ...query, rowId: id, part: 1 } };
+    }
     selected.pop();
     break;
   }
