@@ -922,6 +922,7 @@ test("world work shares quota, with exemptions only for current on-site administ
     lifeEnabled: true,
     lifeRoles: { [agentId]: "world", [peer]: "world" },
   };
+  cfg.agents[0].tools.push(...GAIA_TOOLS);
   cfg.agents[1].paused = true;
   let now = 1_800_000_000_000;
   let phase;
@@ -1110,6 +1111,32 @@ test("world work shares quota, with exemptions only for current on-site administ
         projectId,
       });
       assert.equal(view.latest.workId, submitted.workId);
+      const preview = await callTool("gaia_act", {
+        action: "web.preview",
+        requestId: "check-clock",
+        projectId,
+        workId: submitted.workId,
+        entry: "web/index.html",
+        files: ["web/assets/style.css", "web/assets/main.js", "web/clock.svg"],
+        placeId: "garden",
+        name: "花园钟",
+        description: "现场改完，挂在花园。",
+      });
+      assert.equal(preview.status, "succeeded");
+      const site = await callTool("gaia_act", {
+        action: "web.publish",
+        requestId: "publish-clock",
+        previewId: preview.requestId,
+      });
+      assert.equal(site.status, "succeeded");
+      const society = await callTool("gaia_observe", {
+        detail: "l1",
+        focus: "society",
+      });
+      assert.ok(
+        society.society.websites.some((s) => s.id === site.target && s.owned),
+      );
+      assert.equal(quota(f).used, 4);
       const stopped = await callTool("project_work", {
         action: "stop",
         projectId,
@@ -1423,6 +1450,8 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
 
 test("the author can read a diary, skip an unavailable attachment and publish during one turn", async (t) => {
   const f = await webAuthor(t);
+  const first = await f.turn((call) => f.publish(call, "initial"));
+  const target = { target: first.target, expectedVersion: first.version };
   const note = f.memory.diaryWrite(
     { title: "时钟", body: "我想把新时钟放在花园里。" },
     "ai-diary",
@@ -1452,15 +1481,19 @@ test("the author can read a diary, skip an unavailable attachment and publish du
     const blocked = await call("gaia_act", {
       action: "web.publish",
       requestId: "protected-note",
+      ...target,
       previewId: checked.requestId,
     });
     assert.equal(blocked.status, "rejected");
-    return f.publish(call, "clock");
+    const ticket = await (await f.open(first)).json();
+    assert.match(await (await fetch(f.base + ticket.url)).text(), /时钟/);
+    return f.publish(call, "clock", {}, target);
   });
   assert.equal((await f.open(result)).status, 200);
   const [site] = f.runtime.gaia
     .layoutDatabase()
     .prepare("SELECT count(*) n FROM web_versions")
     .all();
-  assert.equal(site.n, 1);
+  assert.equal(site.n, 2);
+  assert.equal(result.version, first.version + 1);
 });
