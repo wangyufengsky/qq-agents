@@ -439,20 +439,26 @@ export function gaiaTool(runtime, ctx, name, args) {
             requireActor(world.db, ctx.agentId).avatar,
             workId,
           );
-          if (work)
+          if (work) {
+            const editable =
+              !world.clockState().paused && canActInWorld(runtime, ctx);
             return {
               groupWork: work,
-              availableActions:
-                world.clockState().paused || !canActInWorld(runtime, ctx)
-                  ? []
-                  : [
-                      {
-                        action: "group.edit",
-                        target: work.id,
-                        expectedVersion: work.version,
-                      },
-                    ],
+              ...(editable &&
+                work.content.kind === "template" && {
+                  hint: "想另存为自己的私人做法时，去掉 content.kind，其他内容用 template.create 提交。",
+                }),
+              availableActions: !editable
+                ? []
+                : [
+                    {
+                      action: "group.edit",
+                      target: work.id,
+                      expectedVersion: work.version,
+                    },
+                  ],
             };
+          }
         }),
       );
     }

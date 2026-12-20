@@ -740,7 +740,7 @@ test("residents rotate the first exhibit by world day and a newcomer can restore
         (x) => x.action === "proposal.create" && x.target === society.shelf.id,
       ),
     );
-    const { label, needs, ...draft } = society.starters.find(
+    const { label, needs, draft } = society.starters.find(
       (x) => x.action === "proposal.create" && x.target === society.shelf.id,
     );
     assert.match(label, /首展/);
@@ -885,7 +885,7 @@ test("a voter can open a full shelf and decide using only the inline community v
   await vote(2, await vote(0, await propose()));
   for (const i of [0, 1, 2]) await ok(i, await exhibit(f, i, "小画册" + i));
   const s = (await view(2)).society;
-  const { label, needs, ...cmd } = s.starters.find((x) => x.shelfMode);
+  const { draft: cmd } = s.starters.find((x) => x.shelfMode);
   const p = await ok(2, {
     ...cmd,
     reason: "每天都能换一幅画",

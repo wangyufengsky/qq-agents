@@ -655,6 +655,10 @@ export function societyView(
       proposals: proposalsView(ctx),
       history: recentFacts(ctx, gameRoomIds),
     };
+    const partner = result.exhibitions.find(
+      (row) =>
+        "cooperating" in row && row.cooperating && "peer" in row && row.peer,
+    )?.peer;
     return {
       ...result,
       availableActions: canAct
@@ -693,6 +697,16 @@ export function societyView(
                 reason: "暂时没有其他居民可委托",
               }),
             },
+            ...(partner && eligibleAgentIds.includes(partner)
+              ? [
+                  {
+                    action: "group.create",
+                    label: "想和联展搭档长期合作时可以组社",
+                    recipient: partner,
+                    needs: ["name"],
+                  },
+                ]
+              : []),
             ...(shelf
               ? [
                   {
@@ -706,7 +720,11 @@ export function societyView(
                   },
                 ]
               : []),
-          ],
+          ].map((starter) => {
+            const { label, needs, hint, reason, ...draft } =
+              /** @type {Record<string,unknown>} */ (starter);
+            return reason ? starter : { ...starter, draft };
+          }),
         }),
     };
   });

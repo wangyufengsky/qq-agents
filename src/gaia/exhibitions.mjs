@@ -916,6 +916,11 @@ export function exhibitions(ctx) {
           ? {
               owner: me === show.owner,
               invited,
+              ...(member &&
+                show.partner &&
+                ["preparing", "arranged", "open"].includes(show.phase) && {
+                  cooperating: true,
+                }),
               ...(deferred.get(show.id) === show.version && { deferred: true }),
               ...(show.confirmed && { confirmed: show.confirmed }),
               ...(show.pending && {

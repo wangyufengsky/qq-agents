@@ -1846,7 +1846,8 @@ for (const conversation of ["@subject", "@world"]) {
         /办展.*写做法.*藏谜题.*请人帮忙.*focus=society/,
       );
       assert.match(tools[0].description, /society.starters/);
-      for (const { action, needs, reason } of society.starters) {
+      for (const { action, needs, reason, draft } of society.starters) {
+        assert.deepEqual(draft, { action });
         assert.equal(reason, undefined);
         assert.ok(tools[1].description.includes(action));
         assert.ok(
@@ -1855,7 +1856,7 @@ for (const conversation of ["@subject", "@world"]) {
         );
         assert.ok(!society.availableActions.some((d) => d.action === action));
         const result = await call("gaia_act", {
-          action,
+          ...draft,
           requestId: randomUUID(),
           ...inputs[action],
         });
@@ -1878,6 +1879,8 @@ test("only the commission needs a peer and a read-only resident still sees works
     view.society.starters.filter((s) => s.reason).map((s) => s.action),
     ["commission.create"],
   );
+  assert.equal(view.society.starters.find((s) => s.reason).draft, undefined);
+  assert.equal(view.society.starters.filter((s) => s.draft).length, 3);
   await runtime.callTool(ctx, "gaia_act", {
     action: "template.create",
     requestId: "my-plan",
@@ -1950,7 +1953,7 @@ test("a crowded garden still delivers invitations and paged works without invent
     recipient: second,
   });
   const placed = [];
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 12; i++) {
     if (i >= 2 && i <= 4) {
       const overview = await read({ focus: "society" });
       assert.equal(overview.society.starters.length, 4);
@@ -1961,7 +1964,7 @@ test("a crowded garden still delivers invitations and paged works without invent
       );
     }
     const pattern = await write(bystander, "template.create", {
-      name: "花架" + i,
+      name: "花架".repeat(14) + i,
       description: "未展开的介绍" + i,
       visibility: "public",
       interaction: {
@@ -2035,6 +2038,21 @@ test("a crowded garden still delivers invitations and paged works without invent
       .sort(),
     placed,
   );
+  const hostPage = await inlineGaia(
+    runtime,
+    context(runtime, first, "@subject"),
+    { focus: "society" },
+  );
+  assert.match(
+    hostPage.society.exhibitions.find((row) => row.id === invitation.target)
+      .invitationHint,
+    /等一位搭档.*两人.*投稿/,
+  );
+  assert.ok(
+    !hostPage.society.availableActions.some(
+      (d) => d.action === "exhibition.invite",
+    ),
+  );
   const choice = page.society.availableActions.find(
     (d) => d.action === "exhibition.respond" && d.decision === "accept",
   );
@@ -2045,6 +2063,43 @@ test("a crowded garden still delivers invitations and paged works without invent
     "gaia_act",
   );
   assert.equal(accept.status, "succeeded");
+  const chance = await read({ detail: "l0" });
+  assert.match(chance.startHere, /联展搭档/);
+  const together = await read(chance.observe);
+  const idea = together.society.starters.find(
+    (s) => s.action === "group.create",
+  );
+  assert.deepEqual(idea.draft, { action: "group.create", recipient: first });
+  assert.deepEqual(idea.needs, ["name"]);
+  const group = await inlineGaia(
+    runtime,
+    player,
+    { ...idea.draft, name: "共看四季", requestId: randomUUID() },
+    "gaia_act",
+  );
+  assert.equal(group.status, "succeeded");
+  const guest = context(runtime, first, "@subject");
+  const brief = await inlineGaia(runtime, guest, { detail: "l0" });
+  assert.deepEqual(brief.observe, { focus: "society" });
+  assert.equal(brief.my.groupDecisions[0].kind, "join");
+  assert.equal(brief.my.groupDecisions[0].id, group.target);
+  const invite = (
+    await inlineGaia(runtime, guest, brief.observe)
+  ).society.availableActions.find(
+    (d) => d.action === "group.respond" && d.decision === "decline",
+  );
+  assert.equal(invite.target, group.target);
+  assert.equal(
+    (
+      await inlineGaia(
+        runtime,
+        guest,
+        { ...invite, requestId: randomUUID() },
+        "gaia_act",
+      )
+    ).status,
+    "succeeded",
+  );
   player.allowedTools = ["gaia_observe"];
   const readOnly = await read({ detail: "l1", focus: "society" });
   assert.equal(readOnly.society.starters, undefined);

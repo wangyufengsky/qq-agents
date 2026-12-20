@@ -168,6 +168,7 @@ export function societyGuide(value) {
     ...location(value),
     as_of: value.as_of,
     startHere: value.startHere,
+    observe: value.observe,
     more,
   };
   if (!s) {
@@ -176,6 +177,13 @@ export function societyGuide(value) {
       if (value[key] === undefined) continue;
       const focus = key === "npcs" ? "npc" : key;
       more[focus] = { focus, part: 1 };
+    }
+    // Long passages from nearby works may crowd an invitation out of a brief.
+    if (value.my?.groupDecisions?.length) {
+      const { groupInvites, groupDecisions } = value.my;
+      more.groups = { section: "groups" };
+      const brief = { ...guide, my: { groupInvites, groupDecisions } };
+      if (fitsInline(brief)) return brief;
     }
     return guide;
   }
@@ -223,7 +231,7 @@ export function societyGuide(value) {
         (/** @type {any} */ d) =>
           d.target === row.id && /\.(respond|defer|vote)$/.test(d.action),
       );
-      if (!actions.length) continue;
+      if (!actions.length && !row.invitationHint) continue;
       const summary = Object.fromEntries(
         [
           "id",
@@ -235,6 +243,7 @@ export function societyGuide(value) {
           "canRespond",
           "invited",
           "pending",
+          "invitationHint",
           "deferred",
           "eligibleToVote",
           "dueMs",
