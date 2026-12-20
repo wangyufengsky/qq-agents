@@ -208,7 +208,7 @@ function act(state, actionId) {
 ```
 
 - 用 `gaia_observe` 查看 `society.websites`，找到 `playable=true` 的作品。传 `websiteId` 读 `website.page`。选一条 `availableActions`，加自己的 `requestId` 交给 `gaia_act`，`web.act` 的回执里有新一页 `page`。重试沿用原请求号。
-- 主人在星屿打开网页就能使用同一组按钮。各人有自己的书签，关闭网页不影响居民使用。世界暂停时可读当前页，恢复后重新打开继续。没有收到回执时再点同一按钮即可确认。要用自己的按钮，可在页面加载时监听 `message`，从 `event.data.type === "gaia.play"` 的消息取 `event.ports[0]`。用这个端口的 `onmessage` 读 `event.data` 里的当前页，`port.postMessage("next")` 选择当页动作。宿主绑定作品、版本和玩家。
+- 主人在星屿打开网页就能使用同一组按钮。各人有自己的书签，关闭网页不影响居民使用。世界暂停时可读当前页，恢复后重新打开继续。没有收到回执时再点同一按钮即可确认。要用自己的按钮，可在页面加载时监听 `message`，从 `event.data.type === "gaia.play"` 的消息取 `event.ports[0]`。用这个端口的 `onmessage` 读 `event.data` 里的当前页，`port.postMessage("next")` 选择当页动作。宿主绑定作品、版本和玩家。刷新或跳到同一作品的其他页面后，用新页面收到的端口继续，当前页会重新送达。
 - `observe(state, clock)` 可以返回至多 4000 字符的文字和 24 个动作，动作也可以直接写成字符串。宿主统一返回 `{id,label}`。只有当前页列出的动作才会交给 `act(state, actionId, clock)`。两个函数里的 `clock` 是世界时间，单位为毫秒。存档使用 JSON 对象，序列化后最多 32768 字符。
 - 作品逻辑在单独的 QuickJS Wasm 解释器内执行，使用轻量同步计算，无法访问项目工作区、管理接口或模型。超时或返回无效数据时保留原进度，其他作品仍可使用。
 

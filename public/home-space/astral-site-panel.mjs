@@ -13,7 +13,7 @@ function controls(dialog, frame, data, token, target, expectedVersion) {
   let page;
   let busy = false;
   let pending;
-  const { port1, port2 } = new MessageChannel();
+  let port;
   const active = () =>
     dialog.open && dialog.isConnected && data.authorizedToken() === token;
   async function run(actionId) {
@@ -66,7 +66,7 @@ function controls(dialog, frame, data, token, target, expectedVersion) {
         Array.from(buttons.children)
           .find((button) => button.value === focused)
           ?.focus({ preventScroll: true });
-      port1.postMessage(page);
+      port?.postMessage(page);
     } catch {
       if (!page) text.textContent = "";
       status.textContent =
@@ -77,19 +77,19 @@ function controls(dialog, frame, data, token, target, expectedVersion) {
       busy = false;
     }
   }
-  // This private channel carries only the displayed page and its action ids.
-  frame.addEventListener(
-    "load",
-    () => {
-      if (active())
-        frame.contentWindow.postMessage({ type: "gaia.play" }, "*", [port2]);
-    },
-    { once: true },
-  );
-  port1.onmessage = ({ data }) => {
-    if (typeof data === "string") run(data);
-  };
-  dialog.addEventListener("close", () => port1.close(), { once: true });
+  // Each document gets its own port. Navigation must not replay an action.
+  frame.addEventListener("load", () => {
+    port?.close();
+    if (!active()) return;
+    const { port1, port2 } = new MessageChannel();
+    port = port1;
+    port1.onmessage = ({ data }) => {
+      if (port === port1 && typeof data === "string") run(data);
+    };
+    frame.contentWindow.postMessage({ type: "gaia.play" }, "*", [port2]);
+    if (page) port1.postMessage(page);
+  });
+  dialog.addEventListener("close", () => port?.close(), { once: true });
   return () => run();
 }
 

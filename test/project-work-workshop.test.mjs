@@ -1758,7 +1758,18 @@ test("an Astral web reader accepts host controls and the author's button, then c
   } catch {
     return t.skip("local Chromium unavailable");
   }
-  const f = await webAuthor(t, guideFiles);
+  const html = guideFiles["web/index.html"];
+  const f = await webAuthor(t, {
+    ...guideFiles,
+    "web/index.html": html.replace(
+      "</button>",
+      '</button><p><a href="./large.html">大字版</a></p>',
+    ),
+    "web/large.html": html
+      .replace("花间册", "大字版")
+      .replace("<h1>", '<h1 style="font-size:44px">'),
+  });
+  f.selection.files.push("web/large.html");
   const site = await f.turn((call) => f.publish(call, "read", guideSite));
   const browser = await chromium.launch({ executablePath, headless: true });
   t.after(() => browser.close());
@@ -1825,6 +1836,22 @@ test("an Astral web reader accepts host controls and the author's button, then c
   }
   await frame.getByRole("button", { name: "翻一页" }).click();
   await panel.getByText("蓝刺头").waitFor();
+  await frame.getByText("蓝刺头").waitFor();
+  await frame.getByRole("link", { name: "大字版" }).click();
+  await frame.locator("header").getByText("大字版").waitFor();
+  await frame.getByText("蓝刺头").waitFor();
+  // After a cross-document navigation Chromium can still hit-test the old frame surface.
+  await frame.getByRole("button", { name: "翻一页" }).press("Enter");
+  await panel.getByText("海石竹").waitFor();
+  const reload = page.waitForEvent("framenavigated", (f) =>
+    f.url().endsWith("/web/large.html"),
+  );
+  await frame.locator("header").evaluate(() => globalThis.location.reload());
+  await reload;
+  await frame.getByText("海石竹").waitFor();
+  await frame.getByRole("button", { name: "翻一页" }).press("Enter");
+  await panel.getByText("野蔷薇").waitFor();
+  await next.click();
   await frame.getByText("蓝刺头").waitFor();
   f.runtime.config.globalPaused = true;
   await next.click();
