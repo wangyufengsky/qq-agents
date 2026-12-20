@@ -646,6 +646,22 @@ test("Genesis delivery keeps regular observations and pages large games under th
     assert.equal(single.society.games[0].availableActions[0].target, id);
     assert.deepEqual(single.society.games[0].puzzles[0].choices, choices);
   }
+  // A legal single puzzle can be larger than one inline result.
+  const gameId = (await observe({ detail: "l1", focus: "society" })).society
+    .games[0].id;
+  let query = { gameId, gamePart: 2 };
+  let serialized = "";
+  for (let i = 0; i < 20 && query; i++) {
+    const piece = await inlineGaia(runtime, player, query);
+    assert.equal(piece.format, "json");
+    serialized += piece.fragment;
+    query = piece.next;
+  }
+  assert.equal(query, undefined);
+  const projected = JSON.parse(serialized).society.games[0];
+  assert.equal(projected.gamePart, 2);
+  assert.deepEqual(projected.puzzles[0].choices, choices);
+  assert.equal(projected.puzzles[0].correctAnswer, undefined);
   // The single game fits, but the resident's templates take the full wire
   // over budget. Following the offered query must not loop back to itself.
   for (let i = 0; i < 24; i++)

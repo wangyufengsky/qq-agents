@@ -1,3 +1,4 @@
+import { inlineGaia } from "./fixtures/gaia-wire.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -555,4 +556,78 @@ test("a group can leave the contact vacant and recover a stale manual without lo
   await write(b, "respond", { decision: "accept" });
   assert.equal((await group(c)).contact, b);
   assert.deepEqual((await read(c)).content, source);
+});
+
+test("an oversized conflict keeps the editor's draft without retaining access to the shared revision", async (t) => {
+  const { runtime, role, act, write } = setup(t);
+  assert.equal(
+    (await act(a, "group.create", { name: "潮汐", recipient: b })).status,
+    "succeeded",
+  );
+  await write(b, "respond", { decision: "accept" });
+  const content = {
+    name: "春日",
+    description: "花儿多好看",
+    interaction: {
+      label: "翻一页",
+      effect: "看下一页",
+      pages: Array.from({ length: 12 }, () => "春".repeat(110)),
+    },
+  };
+  const template = await act(a, "template.create", {
+    ...content,
+    visibility: "public",
+  });
+  const work = await write(a, "share", {
+    source: {
+      kind: "template",
+      id: template.target,
+      version: template.version,
+    },
+  });
+  const target = work.workId;
+  const edit = {
+    target,
+    expectedVersion: 1,
+    content: { kind: "template", ...content },
+  };
+  const updated = await act(a, "group.edit", edit);
+  assert.equal(updated.status, "succeeded");
+  const requestId = "keep-pages";
+  const mine = { ...edit.content, name: "春光" };
+  const cmd = { ...edit, action: "group.edit", requestId, content: mine };
+  const ctx = role(b);
+  const submit = () => inlineGaia(runtime, ctx, cmd, "gaia_act");
+  const status = () =>
+    inlineGaia(runtime, ctx, { requestId }, "gaia_action_status");
+  const reply = await submit();
+  assert.equal(reply.status, "rejected");
+  assert.equal(reply.reason, "GAIA_VERSION_CONFLICT");
+  assert.equal(reply.target, target);
+  assert.equal(reply.requestId, requestId);
+  assert.deepEqual(reply.draft, mine);
+  assert.equal(reply.latest.version, 2);
+  assert.deepEqual(reply.observe, { groupWorkId: target });
+  assert.deepEqual(await status(), reply);
+  assert.deepEqual(await submit(), reply);
+  const latest = await inlineGaia(runtime, ctx, reply.observe);
+  assert.equal(latest.groupWork.version, 2);
+  assert.equal(latest.groupWork.content.name, "春日");
+  const withheld = await inlineGaia(
+    runtime,
+    ctx,
+    { requestId },
+    "gaia_action_status",
+    () => write(b, "leave"),
+  );
+  assert.deepEqual(withheld, { status: "withheld" });
+  const personal = await status();
+  assert.equal(personal.status, "rejected");
+  assert.deepEqual(personal.draft, mine);
+  assert.equal(personal.latest, undefined);
+  assert.equal(personal.observe, undefined);
+  await assert.rejects(
+    inlineGaia(runtime, ctx, reply.observe),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
 });
