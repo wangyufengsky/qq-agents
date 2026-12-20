@@ -181,17 +181,14 @@ test("world speech projection retries credit only the turn that committed speech
           WHEN json_type(NEW.value,'$.worldSpeech')='object'
           BEGIN SELECT RAISE(ABORT,'fixture projection failure'); END;`);
         try {
-          const failed = await Promise.allSettled([
+          const receipts = await Promise.all([
             callTool("gaia_say", speech),
             callTool("gaia_say", speech),
           ]);
-          assert.deepEqual(
-            failed.map((result) => [result.status, result.reason?.message]),
-            [
-              ["rejected", "fixture projection failure"],
-              ["rejected", "fixture projection failure"],
-            ],
-          );
+          // Projection failure must not obscure an already committed publication.
+          assert.equal(receipts[0].status, "succeeded");
+          assert.ok(receipts[0].recordId);
+          assert.deepEqual(receipts[1], receipts[0]);
         } finally {
           store.db.exec("DROP TRIGGER fail_speech_projection");
         }
@@ -227,6 +224,7 @@ test("world speech projection retries credit only the turn that committed speech
   }
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], calls[0]);
+  assert.ok(calls[0].recordId);
   const [{ key }] = listSessionTranscripts(store.db, agentId).sessions;
   const result = await sessionTranscript({
     db: store.db,

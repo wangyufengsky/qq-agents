@@ -2,7 +2,7 @@ import { HomeSourceDenied } from "./rooms.mjs";
 import { subjectLogDraftText } from "../core/subject-materials.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { retireSession } from "../core/session-records.mjs";
-import { WORLD } from "../core/world-scope.mjs";
+import { heardArchive, WORLD } from "../core/world-scope.mjs";
 import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
 import { createHash } from "node:crypto";
 import { DESKTOP_CONVERSATION } from "./desktop-decision.mjs";
@@ -147,14 +147,7 @@ export class DesktopRoleMailbox {
     let event;
     switch (source.kind) {
       case "world-heard":
-        event = memory.db
-          .prepare(
-            "SELECT id, body, payload FROM events WHERE agent_id=? AND kind='gaia.heard' AND conversation='@world' AND origin='gaia' AND dedupe=?",
-          )
-          .get(
-            ctx.agentId,
-            `gaia-resident:${current.worldId}:${current.generation}:${source.eventSeq}`,
-          );
+        event = heardArchive(memory, current, source.eventSeq);
         break;
       case "subject-log":
         event = memory.db
