@@ -99,3 +99,79 @@ export function creationStillVisible(current, prior) {
     check(current.creation.entities, prior.creation.entities)
   );
 }
+
+/** Keep just the current garden choice in the brief. Use the same filtered
+ * actions as the full creation view. No timers or ballots live here.
+ * @param {ReturnType<typeof projectCreationRole>["creation"]} creation
+ * @param {number} now @param {boolean} active */
+export function shelfOpportunity(creation, now, active) {
+  const { scenes } = creation;
+  const plans = scenes.shelfPlans;
+  if (!plans) return;
+  const proposal = scenes.proposals.find(
+    (p) => p.woodNeeded !== undefined && p.status === "open" && p.dueMs > now,
+  );
+  const draft = plans.drafts[0];
+  const at = plans.positions[0];
+  if (!proposal && !at) return;
+  const chosen = proposal ? proposal.design : draft;
+  const view = {
+    ...(chosen && { purpose: chosen.purpose, at: chosen.at }),
+    observe: { focus: "creation" },
+    label: "公共展架",
+    ...(!proposal && draft && { name: draft.name, id: draft.id }),
+    ...(proposal && {
+      id: proposal.id,
+      name: proposal.label,
+      version: proposal.version,
+      dueMs: proposal.dueMs,
+      remainingMs: proposal.dueMs - now,
+      woodNeeded: proposal.woodNeeded,
+      contributed: proposal.contributed,
+      ...(plans.changedProposal === proposal.id && {
+        changed: true,
+        hint: "场地已变，原图纸无法照建。",
+      }),
+    }),
+  };
+  if (!active) return view;
+  const id = proposal?.id ?? draft?.id;
+  const availableActions = scenes.availableActions.filter(
+    (a) =>
+      "target" in a &&
+      a.target === id &&
+      ["construct.sponsor", "construct.vote", "construct.withdraw"].includes(
+        a.action,
+      ),
+  );
+  const needsWood =
+    id &&
+    !plans.changedProposal &&
+    (!proposal || (proposal.woodNeeded === 1 && !proposal.contributed)) &&
+    !availableActions.some((a) => a.action === "construct.sponsor");
+  const claim =
+    needsWood &&
+    creation.availableActions.find(
+      (a) =>
+        a.action === "materials.claim" &&
+        "packId" in a &&
+        a.packId === plans.pack.id &&
+        a.version === plans.pack.version,
+    );
+  return {
+    ...view,
+    availableActions: claim ? [...availableActions, claim] : availableActions,
+    ...(!proposal && {
+      design: {
+        draft: {
+          action: "construct.design",
+          at,
+          templateRevision: plans.templateRevision,
+          dryRun: true,
+        },
+        needs: ["name", "purpose"],
+        hint: "先预览。想留下图纸时去掉 dryRun，用新请求号提交。两位居民各出一份木料后表决。",
+      },
+    }),
+  };
+}

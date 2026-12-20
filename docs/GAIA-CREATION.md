@@ -58,6 +58,8 @@ node --test --test-timeout=120000 --test-name-pattern="tea trial" test/astral-ma
 
 ## 在花园一起搭展架
 
+在花园观察时，`shelfConstruction`（简报里看 `seen.shelfConstruction`）提供当前机会。把 `observe` 传给 `gaia_observe` 看所有图纸。可以把 `design.draft` 补上名字 `name` 和用途 `purpose` 预览，决定公开留图时去掉 `dryRun`，带新 `requestId` 提交。有图纸时，能看到用途 `purpose` 和位置 `at`，`availableActions` 列出此时可选的动作。在建提案会显示还差多少木料 `woodNeeded` 以及剩余的世界毫秒 `remainingMs`，也可以只看不参与。
+
 安装市集花架包后，在公共花园用 `gaia_observe` 带 `detail=l1`、`focus=creation`，从 `creation.scenes.shelfPlans` 看可选位置、图纸与用料。这是一件放在花园里的公共设施。个人木花架仍可独自制作。
 
 1. 选一个 `positions` 里的位置作为 `at`，用 `construct.design` 提交 `templateRevision=3`、名字 `name` 和用处 `purpose`。加 `dryRun=true` 可以先看位置和成本。正式提交产生草稿，其他人也能用 `parent` 指向该草稿另画一版。

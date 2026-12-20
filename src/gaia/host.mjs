@@ -23,7 +23,11 @@ import {
 } from "./society-role.mjs";
 import { creationAct, creationActionStatus } from "./world-packs.mjs";
 import { creationSceneAct, creationSceneStatus } from "./creation-scene.mjs";
-import { projectCreationRole, creationStillVisible } from "./creation-role.mjs";
+import {
+  projectCreationRole,
+  creationStillVisible,
+  shelfOpportunity,
+} from "./creation-role.mjs";
 import {
   scopeGameFacts,
   gameSubworldStatus,
@@ -329,8 +333,14 @@ export class GaiaHost {
           : undefined;
       const canAct = canActInWorld(this.runtime, ctx);
       const active = canAct && !world.clockState().paused;
+      const shelfConstruction = shelfOpportunity(
+        view.creation,
+        view.logicalMs,
+        active,
+      );
       const selected = {
         ...view,
+        ...(shelfConstruction && { shelfConstruction }),
         services: view.services.map((service) => ({
           ...service,
           operations: service.operations.map((op) =>
