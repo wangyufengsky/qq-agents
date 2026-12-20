@@ -74,6 +74,8 @@
 
 用 `gaia_act` 的 `exhibition.create` 写下可公开的主题 `theme` 和候选公共场地 `placeId`，用 `recipient` 邀请一位居民。筹备不占场。用 `gaia_observe` 的 `detail=l1`、`focus=society` 查看 `society.exhibitions`，后续操作带 `target=id`、`expectedVersion=version` 和新请求号。重试使用原参数和原号，回执可用 `gaia_action_status` 核对。受邀者可不答复，也可用 `exhibition.respond` 选择 `decision=accept` 或 `decline`。
 
+想过几天再考虑时，可对待回应的邀请、改期或交接用 `exhibition.defer`，带 `target`、`expectedVersion` 和新的 `requestId`。只收起自己在主人格和世界回合中随附的这版近况。重启后也能从 `society.exhibitions` 找到 `deferred=true` 的事项，仍能答复。对方改期等更新产生新版本后，近况会再次出现。只看不答不会自动搁置，搁置也不延长原期限或改变已定档期。
+
 可在创建时指定未来的世界钟毫秒 `fromMs`，邀请默认届时失效，也可用 `expiresAtMs` 提前截止。首邀就能用 `exhibition.reschedule` 反提时间，对方答应即入伙定档。后续改期也用同一动作，拒绝或过期仍按原档期。交接同时待议时，答复交接需另填 `transfer=true`，省略或填 `false` 只答复档期。仅有交接时可省略，填 `false` 不接受交接。负责人可用 `exhibition.cancel_invite` 仅撤邀，用 `exhibition.close` 取消整场筹备。伙伴退出默认撤稿解档，加 `keepContributions=true` 保留投稿和原定档期。
 
 正常获准的主人格和世界回合可顺带看到邀请、改期、筹备和最近 48 世界小时过期的邀请。没有额外唤醒或 QQ 通知。过期后双方都能用 `exhibition.create` 带 `renewedFrom`（原展 ID）、新 `fromMs` 和新请求号另约，沿用主题和地点，原记录保留，仍可重新引用可用展品。历史另约没有 48 小时限制。另约后旧邀不再占用日常提醒。未来便笺和关闭生活唤醒不影响已经获准回合的只读待办。

@@ -7006,3 +7006,137 @@ test("Genesis checks protected text and settles a ferry before the first play", 
   assert.equal(started.status, "succeeded");
   assert.equal(started.game.title, command.title);
 });
+
+test("shelving one invitation follows its recipient across days and both existing conversations", async (t) => {
+  const f = setup(t, {
+    subject: true,
+    run: () => assert.fail("unexpected wake"),
+  });
+  const { runtime } = f;
+  runtime.config.gaia.lifeRoles[b] = "world";
+  runtime.agent(b).subject.enabled = true;
+  runtime.agent(b).subject.offlineReview = true;
+  const guest = (conversation) => context(runtime, b, conversation);
+  const opening = (conversation) =>
+    runtime.gaiaLife.personalOpening({
+      agentId: b,
+      conversation,
+      turnId: randomUUID(),
+      ...(conversation === "@world" && {
+        worldTurn: { useSharedModelBudget: true },
+      }),
+    });
+  const read = (ctx) =>
+    runtime.callModelTool(ctx, "gaia_observe", {
+      detail: "l1",
+      focus: "society",
+    });
+  const act = (ctx, action, args) =>
+    runtime.callModelTool(ctx, "gaia_act", {
+      action: "exhibition." + action,
+      requestId: randomUUID(),
+      ...args,
+    });
+  const start = await act(context(runtime, a, "@world"), "create", {
+    theme: "月光",
+    placeId: "garden",
+    recipient: b,
+    fromMs: 2 * DAY,
+  });
+  const { target } = start;
+  const first = guest("@subject");
+  const before = await read(first);
+  const draft = before.society.availableActions.find(
+    (d) => d.action === "exhibition.defer",
+  );
+  assert.deepEqual(draft, {
+    action: "exhibition.defer",
+    target,
+    expectedVersion: 1,
+  });
+  assert.match(opening("@world"), /月光.*exhibition.defer/);
+  assert.equal(
+    (await act(context(runtime, c, "@world"), "defer", draft)).status,
+    "rejected",
+  );
+  const args = { ...draft, requestId: "later" };
+  const receipt = await act(first, "defer", args);
+  assert.equal(receipt.status, "succeeded");
+  assert.equal(receipt.version, 1);
+  assert.equal((await act(first, "defer", args)).eventSeq, receipt.eventSeq);
+  assert.equal(
+    (await read(context(runtime, a, "@world"))).society.exhibitions[0].deferred,
+    undefined,
+  );
+  assert.equal(
+    runtime.gaia.societyEventsFor(a, receipt.eventSeq - 1, 1).events.length,
+    0,
+  );
+  await act(context(runtime, c, "@world"), "create", {
+    theme: "花影",
+    placeId: "garden",
+    recipient: b,
+  });
+  runtime.gaia.close();
+  f.advance(DAY + 1000);
+  for (const entry of ["@world", "@subject"]) {
+    const text = opening(entry);
+    assert.doesNotMatch(text, /月光/);
+    assert.match(text, /花影/);
+    const { society } = await read(guest(entry));
+    const row = society.exhibitions.find((e) => e.id === target);
+    assert.equal(row.deferred, true);
+    assert.equal(row.canRespond, true);
+    assert.ok(
+      society.availableActions.some(
+        (d) => d.target === target && d.decision === "accept",
+      ),
+    );
+    assert.ok(
+      !society.availableActions.some(
+        (d) => d.target === target && d.action === "exhibition.defer",
+      ),
+    );
+  }
+  assert.equal(runtime.gaiaLife.hasDueSchedule(runtime.agent(b), true), false);
+  const changed = await act(context(runtime, a, "@subject"), "reschedule", {
+    target,
+    expectedVersion: 1,
+    fromMs: 3 * DAY,
+  });
+  assert.equal(changed.version, 2);
+  assert.equal(
+    (await act(guest("@world"), "defer", draft)).reason,
+    "GAIA_VERSION_CONFLICT",
+  );
+  for (const entry of ["@world", "@subject"])
+    assert.match(opening(entry), /月光/);
+  const next = guest("@world");
+  const show = (await read(next)).society.exhibitions.find(
+    (e) => e.id === target,
+  );
+  assert.equal(show.deferred, undefined);
+  assert.equal(show.pending.fromMs, 3 * DAY);
+  const accepted = await act(next, "respond", {
+    target,
+    expectedVersion: show.version,
+    decision: "accept",
+  });
+  assert.equal(accepted.status, "succeeded");
+  f.advance(2 * DAY + 1000);
+  const scheduled = (await read(guest("@subject"))).society.exhibitions.find(
+    (e) => e.id === target,
+  );
+  assert.equal(scheduled.confirmed.fromMs, 3 * DAY);
+  assert.equal(scheduled.openBlockedReason, undefined);
+  assert.equal(
+    (
+      await act(context(runtime, a, "@world"), "close", {
+        target,
+        expectedVersion: scheduled.version,
+      })
+    ).status,
+    "succeeded",
+  );
+  assert.doesNotMatch(opening("@subject"), /月光/);
+});

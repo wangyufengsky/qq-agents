@@ -371,6 +371,19 @@ export function exhibitionAction(ctx, args) {
   let show;
   let root;
   let previous;
+  if (args.action === "exhibition.defer") {
+    const row = exhibitions(ctx).find((s) => s.id === args.target);
+    if (!row) deny();
+    expected(row, args.expectedVersion);
+    if (!row.canRespond) deny();
+    // A private choice never revises the joint invitation or its schedule.
+    const eventSeq = fact(ctx, "society.exhibition.deferred", {
+      target: row.id,
+      members: [me],
+      payload: { version: row.version },
+    });
+    return { target: row.id, version: row.version, deferred: true, eventSeq };
+  }
   if (args.action.startsWith("exhibition.series_"))
     return writeSeries(ctx, args);
   let change = args.action.slice("exhibition.".length);
@@ -737,8 +750,21 @@ function restriction(ctx, show, entry) {
   )
     return { atVenue: true };
 }
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar */
+function deferredVersions(db, avatar) {
+  const rows = db
+    .prepare(
+      `SELECT a.target,max(json_extract(e.payload,'$.version')) AS version
+    FROM society_event_members m JOIN events e USING(seq) JOIN society_event_audiences a USING(seq)
+    WHERE m.avatar=? AND e.type='society.exhibition.deferred' GROUP BY a.target`,
+    )
+    .all(avatar);
+  return new Map(rows.map((row) => [row.target, row.version]));
+}
+
 /** @param {Context} ctx */
 export function exhibitions(ctx) {
+  const deferred = deferredVersions(ctx.db, ctx.actor.avatar);
   const visible = new Map(
     publicExhibitions(ctx.db, ctx.exhibit?.runtime, ctx.eligible).map((s) => [
       s.id,
@@ -841,6 +867,7 @@ export function exhibitions(ctx) {
           ? {
               owner: me === show.owner,
               invited,
+              ...(deferred.get(show.id) === show.version && { deferred: true }),
               ...(show.confirmed && { confirmed: show.confirmed }),
               ...(show.pending && {
                 pending: {
@@ -1112,9 +1139,11 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
     exhibit: runtime && { runtime, bookAccess: true },
   });
   const latest = shows({ db });
+  const deferred = deferredVersions(db, avatarId);
   const groups = seriesIndex(ctx, latest);
   const renewed = new Set(latest.map((s) => s.renewedFrom));
   return latest.flatMap((s) => {
+    if (deferred.get(s.id) === s.version) return [];
     if (![s.owner, s.invite, s.partner, s.expired?.peer].includes(avatarId))
       return [];
     const peer =
@@ -1186,7 +1215,10 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
         "）的" +
         (s.phase === "ended" ? "续办权" : "策展") +
         "交给你。可以接手、婉拒或先放着。";
-      actions = ["exhibition.respond transfer=true accept/decline"];
+      actions = [
+        "exhibition.respond transfer=true accept/decline",
+        "exhibition.defer",
+      ];
     } else if (s.invite === avatarId && !s.pending) {
       text =
         who +
@@ -1199,6 +1231,7 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
       actions = [
         "exhibition.respond accept/decline",
         "exhibition.reschedule fromMs",
+        "exhibition.defer",
       ];
     } else if (
       !peer &&
@@ -1254,6 +1287,7 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
       actions = [
         "exhibition.respond accept/decline",
         "exhibition.reschedule fromMs",
+        "exhibition.defer",
       ];
     } else if (s.confirmed) {
       const { valid, reason } = assessSelection(ctx, s);
