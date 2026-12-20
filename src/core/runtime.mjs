@@ -45,6 +45,7 @@ import { recoverDraftArchives } from "./draft-delivery.mjs";
 import { QQDraftStore } from "../memory/qq-drafts.mjs";
 import { inputScope } from "../memory/input-state.mjs";
 import { safeToolFailure, noteGaiaFailure } from "../tools/errors.mjs";
+import { gaiaOutcome, encodedGaia } from "../gaia/tool-outcome.mjs";
 import { TurnRunner } from "./turn-runner.mjs";
 import { observeFamiliarity } from "./memory-recall.mjs";
 import { SemanticRecall } from "./semantic-recall.mjs";
@@ -1403,12 +1404,16 @@ export class Runtime {
     if (stale()) throw Error("INPUT_EPOCH_CHANGED");
 
     // A size fallback cannot turn a changed source or malformed encoding into a successful read.
-    let oversized = false;
+    let oversized = false,
+      cause;
     for (const variant of plan.variants) {
       if (variant.overflowOnly && !oversized) continue;
       if (variant.inlineOnly && maxBytes > ACP_INLINE_RESULT_BYTES) continue;
       const { matches, commit, current } = variant;
-      if (current && !current()) continue;
+      if (current && !current()) {
+        cause = "unavailable";
+        continue;
+      }
       const value = variant.render ? variant.render() : variant.value;
       const expected = variant.render
         ? JSON.parse(JSON.stringify(value))
@@ -1420,10 +1425,17 @@ export class Runtime {
       );
       if (bytes > maxBytes) {
         oversized = true;
+        cause = "size";
         continue;
       }
-      if (current && !current()) continue;
-      if (!expected && !matches) return { wire };
+      if (current && !current()) {
+        cause = "unavailable";
+        continue;
+      }
+      if (!expected && !matches) {
+        encodedGaia(plan.gaia, value, bytes, cause);
+        return { wire };
+      }
       let actual;
       try {
         actual = JSON.parse(text);
@@ -1431,12 +1443,17 @@ export class Runtime {
         // Only a structured, complete tool result can prove presentation.
       }
       if (!(matches ? matches(actual) : isDeepStrictEqual(expected, actual))) {
+        cause = "encoding";
         if (plan.variants.length === 1 && value === original) return { wire };
         continue;
       }
       // Reserve a one-shot attachment only after the complete wire fits. A second
       // concurrent tool may finish encoding while the first awaits its receipt.
-      if (variant.reserve && !variant.reserve()) continue;
+      if (variant.reserve && !variant.reserve()) {
+        cause = "reserved";
+        continue;
+      }
+      encodedGaia(plan.gaia, value, bytes, cause);
       if (!commit) return { wire };
       return {
         wire,
@@ -1446,7 +1463,7 @@ export class Runtime {
 
     throw Error("TOOL_OUTPUT_INCOMPLETE");
   }
-  stageOutputReceipt(ctx, { epoch, scope }, text, commit) {
+  stageOutputReceipt(ctx, { epoch, scope, gaia }, text, commit) {
     const receipt = randomUUID();
     let pending = ctx.toolOutputReceipts;
     if (pending?.epoch !== epoch)
@@ -1455,6 +1472,7 @@ export class Runtime {
       digest: createHash("sha256").update(text).digest("hex"),
       scope,
       commit,
+      gaia,
     });
     return receipt;
   }
@@ -1477,7 +1495,9 @@ export class Runtime {
         !this.activeOutputEpoch(ctx, pending.epoch, entry.scope)
       )
         return false;
-      return entry.commit() !== false;
+      const accepted = entry.commit() !== false;
+      if (entry.gaia && accepted) entry.gaia.acknowledged = true;
+      return accepted;
     } catch (error) {
       this.contexts.resetInputEvidence(ctx);
       delete ctx.stagedOpening;
@@ -1528,8 +1548,8 @@ export class Runtime {
     );
     return this.trackWork(queued);
   }
-  // Records name, outcome and duration of every call (never arguments or
-  // results), so a turn's actual activity can be measured afterwards.
+  // A Gaia handler outcome and its encoded reply belong to the same call,
+  // even when delivery callbacks arrive out of order.
   async runTool(ctx, name, args = {}, { deferInput = false } = {}) {
     const epoch = ctx.inputEpoch;
     const portable = !ctx.worldRestrictedRead;
@@ -1587,8 +1607,19 @@ export class Runtime {
         this.messageTiming.stop(ctx.messageTimingId, reason);
       }
       noteChecklistTool(ctx, name, args, result);
-      if (portable && calls.length < 50)
-        calls.push({ name, ok: true, ms: Date.now() - startedAt });
+      if (portable && calls.length < 50) {
+        const gaia = gaiaOutcome(ctx, name, args, result);
+        if (gaia) {
+          const plan = ctx.stagedToolOutputs?.get(result);
+          if (plan) plan.gaia = gaia;
+        }
+        calls.push({
+          name,
+          ok: true,
+          ms: Date.now() - startedAt,
+          ...(gaia && { gaia }),
+        });
+      }
       return deferInput ? result : await this.directToolOutput(ctx, result);
     } catch (error) {
       if (ctx.inputEpoch !== epoch)
@@ -1608,6 +1639,20 @@ export class Runtime {
                 ? error.message
                 : "TOOL_FAILED",
           ...(error instanceof HomeSourceDenied && { reason: error.reason }),
+          ...(name === "gaia_action_status" &&
+            ["GAIA_ACTION_NOT_FOUND", "GAIA_TARGET_UNAVAILABLE"].includes(
+              error?.message,
+            ) && {
+              // A missing page does not undo an earlier successful action.
+              gaia: gaiaOutcome(
+                ctx,
+                name,
+                args,
+                error.message === "GAIA_ACTION_NOT_FOUND"
+                  ? { status: "not_found" }
+                  : undefined,
+              ),
+            }),
           ms: Date.now() - startedAt,
         });
       throw error;

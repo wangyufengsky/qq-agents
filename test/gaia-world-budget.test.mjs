@@ -278,6 +278,18 @@ test("a quiet world waits for 24, but speech reaches a resident at 8 and rest al
   assert.equal(inputs.length, 2);
   assert.equal(f.memory.state("@subject").stamina.amount, 24);
   assert.match(inputs[1].prompt, /上次自主活动消耗 0 点/);
+  const logs = f.memory.db
+    .prepare(
+      "SELECT value FROM model_turns WHERE json_extract(value,'$.conversation')='@world'",
+    )
+    .all()
+    .map((row) => JSON.parse(row.value));
+  assert.equal(
+    logs
+      .flatMap((log) => log.toolCalls)
+      .filter((c) => c.gaia?.choice === "rest").length,
+    2,
+  );
 });
 
 test("garden autonomy shares the subject's durable stamina and coalesces after refill", async (t) => {
