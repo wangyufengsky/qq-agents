@@ -181,6 +181,9 @@ test("native and bridge discovery agree on structured world proposals and preser
     branches.map((branch) => branch.properties.tool.const),
     ["gaia_act", "garden_act", "room_scene_patch"],
   );
+  const handoff = JSON.stringify(branches[0].properties.parameters);
+  assert.match(handoff, /useLimit/);
+  assert.doesNotMatch(handoff, /shelfMode/);
   const garden = branches.find(
     (branch) => branch.properties.tool.const === "garden_act",
   );
@@ -212,6 +215,28 @@ test("world proposal input uses the original typed action, and legacy decisions 
     },
   };
   assert.deepEqual(subject_inbox_submit.schema.parse(move), move);
+  const create = {
+    ...move.proposal.parameters,
+    action: "proposal.create",
+    durationMs: 300000,
+  };
+  const propose = (fields) =>
+    subject_inbox_submit.schema.safeParse({
+      ...move,
+      proposal: { ...move.proposal, parameters: { ...create, ...fields } },
+    }).success;
+  assert.equal(propose({ useLimit: 3 }), true);
+  const shelf = { shelfMode: "daily", reason: "让后来者也有机会" };
+  assert.equal(propose(shelf), false);
+  const direct = (fields) =>
+    registry.gaia_act.schema.safeParse({
+      ...create,
+      ...fields,
+      requestId: "discuss",
+    }).success;
+  assert.equal(direct(shelf), true);
+  assert.equal(direct({ ...shelf, useLimit: 3 }), false);
+  assert.equal(direct({ shelfMode: "daily" }), false);
   assert.equal(
     subject_inbox_submit.schema.safeParse({
       ...move,

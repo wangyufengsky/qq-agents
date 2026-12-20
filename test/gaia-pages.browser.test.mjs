@@ -26,14 +26,14 @@ const flowers = {
 };
 const ref = ({ target, version }) => ({ target, expectedVersion: version });
 
-function setup(t) {
+function setup(t, clock = () => new Date(100)) {
   const cfg = config(3);
   cfg.gaia.avatarRoles = [a, b, c];
   for (const agent of cfg.agents) {
     agent.home.enabled = true;
     agent.tools.push(...GAIA_TOOLS);
   }
-  const { runtime } = fixture(t, { cfg, clock: () => new Date(100) });
+  const { runtime } = fixture(t, { cfg, clock });
   runtime.initializeRuntime();
   const actor = (id) => context(runtime, id, "@world");
   const act = (who, action, params = {}) =>
@@ -284,7 +284,8 @@ test("a visitor's retry keeps completed world deadlines and turns the page once"
 test("visitors at the garden shelf turn their own page and a withdrawn exhibit disappears", async (t) => {
   const browser = await browserForTest(t);
   if (!browser) return;
-  const { runtime, act, place, read } = setup(t);
+  let now = 100;
+  const { runtime, act, place, read, actor } = setup(t, () => new Date(now));
   const manifest = JSON.parse(
     readFileSync(
       new URL("../src/gaia/packs/flower-stand.json", import.meta.url),
@@ -397,9 +398,101 @@ test("visitors at the garden shelf turn their own page and a withdrawn exhibit d
   assert.equal((await read(c)).shelf.entries[0].title, "月光");
   await page.reload();
   await shelf.getByText("月光", { exact: true }).waitFor();
+  const change = async (who, reason) => {
+    const { shelf } = await read(who);
+    return act(who, "proposal.create", {
+      target: shelf.id,
+      expectedVersion: shelf.version,
+      durationMs: 300000,
+      shelfMode: shelf.rule.shelfMode === "daily" ? "submission" : "daily",
+      reason,
+    });
+  };
+  const vote = async (who, p) =>
+    act(who, "proposal.vote", { ...ref(p), vote: "yes" });
+  const guarded = actor(b);
+  guarded.privateRead.add("operations:fixture");
+  await assert.rejects(change(guarded, "仅作受限测试"), {
+    message: "HOME_SOURCE_DENIED",
+  });
+  const daily = await change(c, "让后来的画也有机会");
+  const voted = await vote(guarded, daily);
+  assert.equal(voted.result, "open");
+  assert.equal((await vote(a, voted)).result, "adopted");
+  assert.equal((await read(guarded)).shelf.rule.shelfMode, "daily");
+  assert.ok(guarded.privateRead.has("operations:fixture"));
+  await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
+  await shelf.getByText(/首展 · 每日轮展.*让后来的画也有机会/).waitFor();
+  now += 86400000;
+  runtime.syncGaia();
+  const clock = () => runtime.gaia.worldFor(a).clockState();
+  for (let i = 0; i < 100 && clock().logicalMs < clock().targetMs; i++)
+    runtime.syncGaia();
+  assert.equal(clock().logicalMs, clock().targetMs);
+  await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
+  await shelf.getByText("2 / 2", { exact: true }).waitFor();
+  assert.equal(await shelf.locator("strong").textContent(), "月光");
+  await page.reload();
+  await shelf.getByText("林间", { exact: true }).waitFor();
+  if (process.env.XINGYU_SCREENSHOT_DIR) {
+    await shelf.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: process.env.XINGYU_SCREENSHOT_DIR + "/shelf-rotation.png",
+    });
+  }
+  // This visitor has never turned the page. A vote changes the next visit only.
+  const plain = await change(a, "想顺着投稿读故事");
+  assert.equal((await vote(c, await vote(a, plain))).result, "adopted");
+  await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
+  await shelf.getByText(/首展 · 按投稿顺序.*想顺着投稿读故事/).waitFor();
+  await shelf.getByText(/上次决定 · 每日轮展.*让后来的画也有机会/).waitFor();
+  assert.equal(await shelf.locator("strong").textContent(), "林间");
+  await page.reload();
+  await shelf.getByText("月光", { exact: true }).waitFor();
+  await shelf.getByText(/上次决定 · 每日轮展.*让后来的画也有机会/).waitFor();
+  assert.ok(await shelf.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  if (process.env.XINGYU_SCREENSHOT_DIR) {
+    await shelf.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: process.env.XINGYU_SCREENSHOT_DIR + "/shelf-rule.png",
+    });
+  }
   await act(a, "shelf.withdraw", { target: first.target });
   await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
   await shelf.getByText("林间", { exact: true }).waitFor();
   assert.equal(await shelf.getByText("月光", { exact: true }).count(), 0);
   assert.ok(await shelf.getByRole("button", { name: "下一件" }).isHidden());
+
+  const seats = (await read(b)).availableActions.find(
+    (x) => x.action === "proposal.create" && x.target === "neighbor-table",
+  );
+  assert.equal((await act(b, seats.action, seats)).status, "succeeded");
+  await page.goto(base + "/home-space/");
+  const directory = page.locator("#astral-home-directory");
+  if ((await directory.getAttribute("open")) === null)
+    await directory.locator("summary").click();
+  await directory.locator('[data-astral-directory-action="habitat"]').click();
+  await reader.getByText("社区提案", { exact: true }).waitFor();
+  await reader
+    .getByText("花园一角 · 公共展架 · 按投稿顺序", { exact: true })
+    .waitFor();
+  assert.match(await reader.innerText(), /展架投稿 · 已撤回/);
+  const proposals = reader
+    .locator("h4", { hasText: "社区提案" })
+    .locator("xpath=following-sibling::ul[1]");
+  assert.match(await proposals.innerText(), /设施使用名额 3.*征集中/);
+  assert.match(
+    await proposals.innerText(),
+    /展架首展 · 每日轮展.*让后来的画也有机会.*已采纳/,
+  );
+  assert.match(
+    await proposals.innerText(),
+    /展架首展 · 按投稿顺序.*想顺着投稿读故事.*已采纳/,
+  );
+  if (process.env.XINGYU_SCREENSHOT_DIR) {
+    await proposals.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: process.env.XINGYU_SCREENSHOT_DIR + "/shelf-decisions.png",
+    });
+  }
 });

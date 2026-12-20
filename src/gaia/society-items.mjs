@@ -1,4 +1,5 @@
 // @ts-check
+import { DAY } from "./ecology-cultivated.mjs";
 import { findArea } from "../../public/home-space/area-kinds.mjs";
 import { interactionSchema } from "./society-protocol.mjs";
 import { noticeStand } from "./stand-loans.mjs";
@@ -545,6 +546,42 @@ export function itemsView(ctx, itemAfter) {
   return { items, gifts, itemPage };
 }
 
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} id */
+export function shelfRules(db, id) {
+  const [rule, previous] = db
+    .prepare(
+      `
+   SELECT a.target AS proposalId,e.seq,e.at_ms,e.payload
+   FROM society_proposals p JOIN society_event_audiences a ON a.root_seq=p.root_seq
+   JOIN events e ON e.seq=a.seq
+   WHERE p.item=? AND e.type='society.proposal.adopted' AND json_extract(e.payload,'$.shelfMode') IS NOT NULL
+   ORDER BY e.seq DESC LIMIT 2`,
+    )
+    .all(id)
+    .map((r) => {
+      const { shelfMode, reason, proposerName } = JSON.parse(String(r.payload));
+      return {
+        shelfMode,
+        reason,
+        proposerName,
+        proposalId: r.proposalId,
+        seq: r.seq,
+        effectiveDay: Math.floor(Number(r.at_ms) / DAY) + 1,
+      };
+    });
+  return {
+    rule: rule ?? { shelfMode: "submission" },
+    ...(previous && { previous }),
+  };
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {number} root */
+function proposedRule(db, root) {
+  const data = db.prepare("SELECT payload FROM events WHERE seq=?").get(root);
+  const { shelfMode, reason, proposerName } = JSON.parse(String(data?.payload));
+  if (shelfMode) return { shelfMode, reason, proposerName };
+}
+
 /** @param {import("./society-state.mjs").State} ctx @param {any} row @param {string} status */
 function proposalFact(ctx, row, status) {
   return fact(ctx, "society.proposal." + status, {
@@ -560,7 +597,7 @@ function proposalFact(ctx, row, status) {
         .map(({ avatar }) => avatar),
     ],
     publicPlace: row.place_id,
-    payload: { useLimit: row.use_limit },
+    payload: proposedRule(ctx.db, row.root_seq) ?? { useLimit: row.use_limit },
   });
 }
 
@@ -579,7 +616,7 @@ function electorate(ctx, place) {
     );
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {any} args */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {any} args */
 function createProposal(ctx, args) {
   const { db, actor } = ctx,
     item = itemRow(db, args.target);
@@ -588,13 +625,19 @@ function createProposal(ctx, args) {
     item.owner ||
     item.portable ||
     item.placement !== "public" ||
-    item.item_type === "display-shelf" ||
     item.item_type === "memorial"
   )
     deny();
   local(ctx, item.place_id);
   expected(item, args.expectedVersion);
-  if (item.use_limit === args.useLimit) deny("GAIA_SOCIETY_CONFLICT");
+  const shelf = item.item_type === "display-shelf";
+  if (shelf !== !!args.shelfMode) deny();
+  if (
+    shelf
+      ? shelfRules(db, item.id).rule.shelfMode === args.shelfMode
+      : item.use_limit === args.useLimit
+  )
+    deny("GAIA_SOCIETY_CONFLICT");
   const target = outputId("proposal");
   const voters = electorate(ctx, item.place_id);
   if (!voters.some(({ avatar }) => avatar === actor.avatar)) deny();
@@ -602,7 +645,14 @@ function createProposal(ctx, args) {
     target,
     members: [actor.avatar],
     publicPlace: item.place_id,
-    payload: { useLimit: args.useLimit },
+    payload: shelf
+      ? {
+          shelfMode: args.shelfMode,
+          reason: args.reason,
+          proposerName:
+            ctx.exhibit?.runtime.agent(actor.agentId)?.name ?? "花园居民",
+        }
+      : { useLimit: args.useLimit },
   });
   db.prepare(
     `INSERT INTO society_proposals(id,item,proposer,place_id,expected_item_version,use_limit,due_ms,status,root_seq)
@@ -613,7 +663,7 @@ function createProposal(ctx, args) {
     actor.avatar,
     item.place_id,
     item.version,
-    args.useLimit,
+    args.useLimit ?? item.use_limit,
     ctx.now + args.durationMs,
     eventSeq,
   );
@@ -657,10 +707,11 @@ function vote(ctx, row, args) {
       uses(ctx, item).length > row.use_limit
     )
       return "conflicted";
-    db.prepare("UPDATE society_items SET use_limit=? WHERE id=?").run(
-      row.use_limit,
-      item.id,
-    );
+    if (item.item_type !== "display-shelf")
+      db.prepare("UPDATE society_items SET use_limit=? WHERE id=?").run(
+        row.use_limit,
+        item.id,
+      );
     revision(db, item);
     return "adopted";
   }
@@ -707,14 +758,19 @@ export function proposalsView(ctx) {
   if (!actor.publicPlace) return [];
   return db
     .prepare(
-      `SELECT id,item AS itemId,proposer,version,status,due_ms AS dueMs,use_limit AS useLimit
-    FROM society_proposals WHERE place_id=? ORDER BY rowid DESC LIMIT 24`,
+      `SELECT p.id,p.item AS itemId,p.proposer,p.version,p.status,p.due_ms AS dueMs,p.use_limit AS useLimit,
+    json_extract(e.payload,'$.shelfMode') AS shelfMode,json_extract(e.payload,'$.proposerName') AS proposerName,json_extract(e.payload,'$.reason') AS reason
+    FROM society_proposals p JOIN events e ON p.root_seq=e.seq WHERE p.place_id=? ORDER BY p.rowid DESC LIMIT 24`,
     )
     .all(actor.place)
     .map(
       (
-        /** @type {{id:string,itemId:string,proposer:string,version:number,status:string,dueMs:number,useLimit:number}} */ {
+        /** @type {{id:string,itemId:string,proposer:string,version:number,status:string,dueMs:number,useLimit:number,shelfMode:string|null,reason:string|null,proposerName:string|null}} */ {
           proposer,
+          shelfMode,
+          reason,
+          proposerName,
+          useLimit,
           ...entry
         },
       ) => {
@@ -725,6 +781,7 @@ export function proposalsView(ctx) {
           .get(entry.id, actor.avatar);
         return {
           ...entry,
+          ...(shelfMode ? { shelfMode, reason, proposerName } : { useLimit }),
           ...tally(db, entry.id),
           own: proposer === actor.avatar,
           eligibleToVote: !!ballot,

@@ -63,6 +63,7 @@ const publicTypes = new Map([
   ["creation.pavilion.managed", "花亭经营变更"],
   ["creation.tea.shared", "两位居民共享花亭点心"],
   ["creation.tea.tradition", "居民提议延续花亭茶会"],
+  ["society.proposal.adopted", "展架首展方式变更"],
   ["society.item.used", "使用摆件"],
   ["society.item.placed", "物品公开摆放"],
   ["society.item.stored", "物品收回"],
@@ -131,6 +132,7 @@ function community(db, q, shows) {
   const rows = db
     .prepare(
       `SELECT e.seq,e.type,e.at_ms,a.public_place AS place,a.target,a.root_seq,CASE WHEN e.type='society.item.used' THEN json_extract(e.payload,'$.title') END AS use_title,
+    CASE WHEN e.type='society.proposal.adopted' THEN e.payload END AS rule,
     CASE WHEN i.placement='public' AND work.place_id=a.public_place AND e.seq=(
       SELECT a2.seq FROM society_event_audiences a2 JOIN events e2 USING(seq)
       WHERE a2.target=a.target AND e2.type IN ('society.item.placed','creation.item.planted')
@@ -142,6 +144,7 @@ function community(db, q, shows) {
  LEFT JOIN society_items i ON i.id=a.target LEFT JOIN entities work ON work.id=i.id
  LEFT JOIN creation_spaces s ON s.place_id=a.target
  WHERE e.seq>? AND e.seq<=? AND (? IS NULL OR a.public_place=? OR s.place_id=?)
+ AND (e.type<>'society.proposal.adopted' OR json_extract(e.payload,'$.shelfMode') IS NOT NULL)
  AND (? IS NULL OR i.id=?) AND e.type IN (SELECT value FROM json_each(?)) ORDER BY e.seq`,
     )
     .all(
@@ -183,7 +186,7 @@ function community(db, q, shows) {
       ? "game"
       : type.includes(".item.")
         ? "item"
-        : row.label
+        : row.label || type === "society.proposal.adopted"
           ? "space"
           : show
             ? "exhibition"
@@ -194,6 +197,16 @@ function community(db, q, shows) {
       type === "creation.tea.shared" ? seq : (show?.id ?? row.root_seq),
       kind === "item" ? row.target : null,
     ]);
+    const rule = row.rule && JSON.parse(String(row.rule));
+    const headline = rule
+      ? rule.proposerName +
+        " 提议，展架从第 " +
+        (Math.floor(atMs / DAY) + 1) +
+        " 天起改为" +
+        (rule.shelfMode === "daily" ? "每日轮展" : "按投稿顺序") +
+        " · " +
+        rule.reason
+      : row.use_title;
     const source = publicTypes.get(type) ?? "公共记录";
     const name = show?.theme ?? row.name ?? row.label;
     const evidence = groups.get(root)?.evidence ?? [];
@@ -203,8 +216,8 @@ function community(db, q, shows) {
       atMs,
       place,
       kind,
-      title: row.use_title
-        ? String(row.use_title)
+      title: headline
+        ? String(headline)
         : name
           ? name + " · " + source
           : source,

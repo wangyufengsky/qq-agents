@@ -688,6 +688,19 @@ export function societyView(
                 reason: "暂时没有其他居民可委托",
               }),
             },
+            ...(shelf
+              ? [
+                  {
+                    action: "proposal.create",
+                    label: "商量展架的首展方式",
+                    target: shelf.id,
+                    expectedVersion: shelf.version,
+                    shelfMode:
+                      shelf.rule.shelfMode === "daily" ? "submission" : "daily",
+                    needs: ["reason", "durationMs"],
+                  },
+                ]
+              : []),
           ],
         }),
     };
