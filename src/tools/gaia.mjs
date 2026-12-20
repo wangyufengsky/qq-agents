@@ -6,7 +6,7 @@ import {
 } from "../gaia/experience.mjs";
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
-import { commissionPage } from "../gaia/society-role.mjs";
+import { canActInWorld, commissionPage } from "../gaia/society-role.mjs";
 import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
 import { seriesPage } from "../gaia/exhibitions.mjs";
@@ -288,7 +288,7 @@ export function gaiaTool(runtime, ctx, name, args) {
             {
               db: world.db,
               actor: requireActor(world.db, ctx.agentId),
-              paused: world.clockState().paused,
+              paused: world.clockState().paused || !canActInWorld(runtime, ctx),
               eligible: new Set(
                 runtime.config.gaia.avatarRoles.filter(
                   (/** @type {string} */ id) =>
@@ -321,9 +321,10 @@ export function gaiaTool(runtime, ctx, name, args) {
         const commission = rows[index];
         return {
           commission,
-          availableActions: world.clockState().paused
-            ? []
-            : commissionDrafts(commission),
+          availableActions:
+            world.clockState().paused || !canActInWorld(runtime, ctx)
+              ? []
+              : commissionDrafts(commission),
         };
       };
       return deliverPage(read);

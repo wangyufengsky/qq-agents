@@ -235,6 +235,7 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     action: z.literal("exhibition.open"),
     opening: z.strictObject({ capacity, durationMs }).optional(),
   }),
+  existing("exhibition.defer"),
   existing("exhibition.transfer"),
   existing("exhibition.leave").extend({
     keepContributions: z.boolean().optional(),

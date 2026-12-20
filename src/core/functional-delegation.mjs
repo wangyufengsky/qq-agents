@@ -177,6 +177,7 @@ export class FunctionalDelegation {
         this.#active.set(child, invocation);
         await lease.backend.run({
           ...contract.createExchange(runtime, child, {
+            backendType: lease.backendType,
             profile,
             prompt,
             isCurrent,

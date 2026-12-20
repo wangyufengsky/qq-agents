@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { buildChildEnv } from "../core/child-env.mjs";
 
 /** @typedef {import("./session-contract.mjs").BackendConfig} Config */
-/** @typedef {"role"|"work"|"npc"|"probe"} Purpose */
+/** @typedef {"role"|"memory"|"work"|"npc"|"probe"} Purpose */
 /** @param {string[]} parts */
 export function scopeHash(...parts) {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -44,7 +44,7 @@ export function claudeOptions(purpose) {
 /** @param {Purpose} purpose */
 export function openCodeRules(purpose) {
   const actions =
-    purpose === "role"
+    purpose === "role" || purpose === "memory"
       ? bridgeTools.map((name) => "qq_" + name)
       : purpose === "work"
         ? [
@@ -112,7 +112,7 @@ function openCodeKey(provider) {
 
 /** @param {Config} config @param {string} root @param {string} agentId @param {Purpose} purpose @param {string} scope */
 export function acpProfile(config, root, agentId, purpose, scope) {
-  const { type, id, model, provider, command } = config;
+  const { type, id, model, provider } = config;
   if (!validAcpModel(config)) throw Error("BACKEND_MODEL_UNAVAILABLE");
   const base = path.resolve(
     root,
@@ -120,6 +120,23 @@ export function acpProfile(config, root, agentId, purpose, scope) {
     type,
     scopeHash(id, agentId, purpose, scope, provider, model),
   );
+  // A recall must never load another lookup's transcript, even for the same role.
+  if (purpose === "memory") {
+    fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+    const dir = fs.mkdtempSync(path.join(base, "lookup-"));
+    const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+    try {
+      return { ...prepareProfile(config, dir, purpose, scope), cleanup };
+    } catch (error) {
+      cleanup();
+      throw error;
+    }
+  }
+  return prepareProfile(config, base, purpose, scope);
+}
+/** @param {Config} config @param {string} base @param {Purpose} purpose @param {string} scope */
+function prepareProfile(config, base, purpose, scope) {
+  const { type, model, provider, command } = config;
   const cwd = purpose === "work" ? scope : path.join(base, "workspace");
   fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   if (purpose !== "work") fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });

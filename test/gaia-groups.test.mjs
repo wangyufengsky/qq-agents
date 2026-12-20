@@ -54,7 +54,7 @@ test("three residents can join, write and leave a standing group on equal terms"
   const spec = catalog.find((s) => s.name === "gaia_act");
   assert.match(
     catalog.find((s) => s.name === "gaia_observe").description,
-    /society\.groups/,
+    /my\.groupInvites.*society\.groups/,
   );
   for (const action of [
     "group.create",
@@ -74,6 +74,18 @@ test("three residents can join, write and leave a standing group on equal terms"
     recipient: b,
   });
   assert.equal(await group(c), undefined);
+  const brief = async (id) =>
+    (await runtime.callModelTool(role(id), "gaia_observe", { detail: "l0" }))
+      .my;
+  assert.deepEqual((await brief(b)).groupInvites, ["花园社"]);
+  assert.equal((await brief(c)).groupInvites, undefined);
+  const awaiting = role(b);
+  const pendingInvite = await runtime.callTool(
+    awaiting,
+    "gaia_observe",
+    { detail: "l0" },
+    { deferInput: true },
+  );
   const invite = await group(b);
   assert.equal(invite.invited, true);
   assert.equal(invite.manual, undefined);
@@ -96,12 +108,17 @@ test("three residents can join, write and leave a standing group on equal terms"
     requestId: "join-once",
   });
   assert.equal(accepted.status, "succeeded");
+  assert.equal((await brief(b)).groupInvites, undefined);
+  assert.deepEqual(await runtime.directToolOutput(awaiting, pendingInvite), {
+    status: "withheld",
+  });
   assert.deepEqual(
     await act(b, join.action, { ...join, requestId: "join-once" }),
     accepted,
   );
   await write(b, "invite", { recipient: c });
   await write(c, "respond", { decision: "decline" });
+  assert.equal((await brief(c)).groupInvites, undefined);
   assert.equal(await group(c), undefined);
   assert.deepEqual((await group(a)).members, [a, b]);
   await write(a, "write", { manual: "先挑一株花。" });
