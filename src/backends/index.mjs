@@ -70,13 +70,13 @@ export class BackendRegistry {
     agent,
     { root, spawn, launch, reservedEndpoint, discoverDsh = resolveDshInstance },
   ) {
+    if (config.functionalAgentOnly) return undefined;
     if (config.type === "opencode2" || config.type === "claude")
       return nativeProjectWorkRunner(
         "local-" + config.type + "-acp-v1",
         (cwd) => new AcpWork(config, { root, launch }, agent.id, cwd),
       );
     if (config.type === "dsh") {
-      if (config.functionalAgentOnly) return undefined;
       if (config.dshMode === "cli")
         return nativeProjectWorkRunner(
           "local-dsh-acp-v1",

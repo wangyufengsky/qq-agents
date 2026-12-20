@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { allDreamSources, dreamSources } from "../src/dream/source-filter.mjs";
 import { offerSocietyHistory } from "../src/gaia/experience.mjs";
+import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
 
@@ -1224,9 +1225,17 @@ test("Industry pages the inbox before dropping local actions or offering blind c
     }).target;
   const modes = [{ detail: "l1", focus: "society" }, { detail: "full" }];
   const confirms = (d) => d.decision === "confirm";
-  // First shed duplicate drafts, then force a summary below the lean wire size.
+  // Keep existing work when ideas are omitted, then trim duplicate drafts before summarizing.
   for (const opts of modes) {
-    await observe(requester, opts);
+    const full = await observe(requester, opts);
+    assert.equal(full.society.starters.length, 4);
+    const focused = await observe(requester, opts, wireBytes() - 100);
+    assert.equal(focused.society.starters, undefined);
+    assert.deepEqual(
+      focused.society.availableActions,
+      full.society.availableActions,
+    );
+    assert.deepEqual(focused.society.commissions, full.society.commissions);
     const lean = await observe(requester, opts, wireBytes() - 100);
     assert.equal(lean.society.commissions[0].delivery.itemId, itemId);
     assert.ok(lean.society.availableActions.some(confirms));
@@ -1778,3 +1787,123 @@ for (const operation of ["withdraw", "open", "both", "cancel", "recreate"])
       }
     },
   );
+
+for (const conversation of ["@subject", "@world"]) {
+  test(
+    conversation +
+      " can discover four starters and create after reading a diary",
+    async (t) => {
+      const { hunt } = await import("./fixtures/hall-game.mjs");
+      const { runtime, store } = fixture(t, { cfg: configuration() });
+      runtime.clock = () => new Date(100);
+      runtime.initializeRuntime();
+      const ctx = context(runtime, first, conversation);
+      const names = ["gaia_observe", "gaia_act"];
+      const { tools } = scopedCatalog(runtime, ctx, { names });
+      const call = (name, args) => runtime.callModelTool(ctx, name, args);
+      const diary = store
+        .bind(first)
+        .diaryWrite({ title: "花园", body: "风吹动了花枝。" }, "ai-diary", {
+          conversation: "@subject",
+        });
+      const read = await call("memory_read", { id: diary.id });
+      assert.match(read.chunk, /风吹动了花枝/);
+      const brief = await call("gaia_observe", { detail: "l0" });
+      const { society } = await call("gaia_observe", {
+        detail: "l1",
+        focus: "society",
+      });
+      const inputs = {
+        "exhibition.create": { theme: "花园夜展", placeId: brief.here.id },
+        "template.create": { name: "纸花架", description: "用纸折成的花架" },
+        "game.create": hunt,
+        "commission.create": { recipient: second, title: "一起做个风车" },
+      };
+      assert.deepEqual(
+        society.starters?.map((s) => s.action),
+        Object.keys(inputs),
+        JSON.stringify(society.availableActions.map((a) => a.action)),
+      );
+      assert.match(
+        brief.startHere,
+        /办展.*写做法.*藏谜题.*请人帮忙.*focus=society/,
+      );
+      assert.match(tools[0].description, /society.starters/);
+      for (const { action, needs, reason } of society.starters) {
+        assert.equal(reason, undefined);
+        assert.ok(tools[1].description.includes(action));
+        assert.ok(
+          needs.length &&
+            needs.every((key) => Object.hasOwn(inputs[action], key)),
+        );
+        assert.ok(!society.availableActions.some((d) => d.action === action));
+        const result = await call("gaia_act", {
+          action,
+          requestId: randomUUID(),
+          ...inputs[action],
+        });
+        assert.equal(result.status, "succeeded", action);
+      }
+    },
+  );
+}
+
+test("only the commission needs a peer and a read-only resident still sees works", async (t) => {
+  const cfg = configuration(1);
+  const { runtime } = fixture(t, { cfg });
+  runtime.clock = () => new Date(100);
+  runtime.initializeRuntime();
+  const ctx = context(runtime, first, "@world");
+  const query = { detail: "l1", focus: "society" };
+  const observe = () => runtime.callTool(ctx, "gaia_observe", query);
+  const view = await observe();
+  assert.deepEqual(
+    view.society.starters.filter((s) => s.reason).map((s) => s.action),
+    ["commission.create"],
+  );
+  await runtime.callTool(ctx, "gaia_act", {
+    action: "template.create",
+    requestId: "my-plan",
+    name: "花架",
+    description: "枝条",
+  });
+  ctx.allowedTools = ["gaia_observe"];
+  const { society } = await observe();
+  assert.equal(society.templates[0].name, "花架");
+  assert.equal(society.starters, undefined);
+  assert.deepEqual(society.availableActions, []);
+  assert.equal(
+    (await runtime.callTool(ctx, "gaia_observe", { detail: "l0" })).startHere,
+    undefined,
+  );
+});
+
+test("read-only world access keeps the visible puzzle without suggesting submissions", async (t) => {
+  const { hunt } = await import("./fixtures/hall-game.mjs");
+  const cfg = configuration(2);
+  cfg.agents[1].tools = cfg.agents[1].tools.filter((n) => n !== "gaia_act");
+  const { runtime } = fixture(t, { cfg });
+  runtime.clock = () => new Date(100);
+  runtime.initializeRuntime();
+  const player = context(runtime, second, "@world");
+  const { target } = await runtime.callTool(
+    context(runtime, first),
+    "gaia_act",
+    { action: "game.create", requestId: "puzzle", ...hunt },
+  );
+  const view = await runtime.callModelTool(player, "gaia_observe", {
+    detail: "full",
+  });
+  assert.deepEqual(view.availableActions, []);
+  assert.equal(view.society.starters, undefined);
+  assert.equal(view.society.games[0].id, target);
+  assert.deepEqual(view.society.games[0].availableActions, []);
+  await assert.rejects(
+    runtime.callModelTool(player, "gaia_act", {
+      action: "game.create",
+      requestId: "another",
+      ...hunt,
+    }),
+    /TOOL_DISABLED/,
+  );
+});

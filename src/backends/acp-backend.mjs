@@ -1,4 +1,5 @@
 // @ts-check
+import { MEMORY_AGENT_TOOLS } from "../core/functional-agents.mjs";
 import { AcpClient } from "./acp-client.mjs";
 import { acpBridge } from "./acp-bridge.mjs";
 import { scopeHash } from "./acp-profile.mjs";
@@ -119,9 +120,30 @@ export class AcpBackend {
   async turn(params) {
     const { signal, session, tools, npcText, npcContinuity, modelSelection } =
       params;
+    const memory = this.config.functionalAgentOnly === true;
+    if (
+      memory &&
+      (this.config.type !== "opencode2" ||
+        session ||
+        npcText ||
+        npcContinuity ||
+        params.dream ||
+        params.privateMail ||
+        params.desktop ||
+        params.inputImages?.length ||
+        !modelSelection ||
+        modelSelection.model !== this.config.model ||
+        modelSelection.provider ||
+        !tools.some((t) => t.name === "functional_agent_result") ||
+        tools.some(
+          (t) =>
+            t.name !== "functional_agent_result" &&
+            !MEMORY_AGENT_TOOLS.some((name) => name === t.name),
+        ))
+    )
+      throw Error("FUNCTIONAL_AGENT_BACKEND_UNSUPPORTED");
     if (
       params.recovery ||
-      this.config.functionalAgentOnly ||
       (npcText
         ? session ||
           tools.length ||
@@ -129,14 +151,19 @@ export class AcpBackend {
           !modelSelection?.model ||
           modelSelection.model !== this.config.model ||
           modelSelection.provider !== this.config.provider
-        : modelSelection ||
+        : (!memory && modelSelection) ||
           npcContinuity ||
           ((params.privateMail || params.dream) && session))
     )
       throw Error("FUNCTIONAL_AGENT_BACKEND_UNSUPPORTED");
     const config = {
       ...this.config,
-      effort: npcText ? "" : (params.effort ?? this.config.effort),
+      effort:
+        memory && modelSelection
+          ? modelSelection.effort
+          : npcText
+            ? ""
+            : (params.effort ?? this.config.effort),
     };
     const signature = this.sessionSignature(tools);
     assertSession(session, config.type, signature);
@@ -154,7 +181,12 @@ export class AcpBackend {
       if (!npcText && tools.length) bridge = await acpBridge(params);
       const previous = session?.id ?? prior?.id;
       const worker = await beforeSessionInput(session, async () =>
-        this.worker(config, npcText ? "npc" : "role", scope, signal),
+        this.worker(
+          config,
+          memory ? "memory" : npcText ? "npc" : "role",
+          scope,
+          signal,
+        ),
       );
       client = worker;
       const { id, model } = await beforeSessionInput(session, () =>
@@ -165,7 +197,7 @@ export class AcpBackend {
         ),
       );
       signal.throwIfAborted();
-      if (!npcText && !session && !params.privateMail)
+      if (!memory && !npcText && !session && !params.privateMail)
         params.saveSession({ id, backend: config.type, signature });
       await params.beforeInputSubmitted?.();
       signal.throwIfAborted();

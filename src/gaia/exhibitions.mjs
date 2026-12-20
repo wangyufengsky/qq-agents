@@ -251,7 +251,7 @@ export function creatorName(ctx, avatar) {
   )
     return agent.name;
 }
-/** @param {Sources} ctx @param {Show} show @param {Entry} entry */
+/** @param {Sources} ctx @param {Pick<Show,"placeId">} show @param {Entry} entry */
 function resolve(ctx, show, { source, by, placementSeq, authorName: signed }) {
   const author = current(ctx, by);
   if (
@@ -334,6 +334,49 @@ function readsBooks(ctx) {
   );
 }
 
+/** @param {Context} ctx @param {Source} source @param {string} placeId */
+export function makeExhibit(ctx, source, placeId) {
+  const me = ctx.actor.avatar;
+  if (source.kind === "book" && !readsBooks(ctx)) deny();
+  const entry = {
+    id: outputId("exhibit"),
+    by: me,
+    source,
+    atMs: ctx.now,
+    // Bind the placement fact once. A withdrawn audience cannot fall
+    // back to an earlier public placement of the same object.
+    ...(source.kind === "item" && {
+      placementSeq:
+        ctx.db
+          .prepare(
+            `SELECT a.seq FROM society_event_audiences a JOIN events e USING(seq)
+            WHERE a.target=? AND e.type IN ('creation.item.planted','society.item.placed')
+            ORDER BY a.seq DESC LIMIT 1`,
+          )
+          .get(source.id)?.seq ?? null,
+    }),
+  };
+  const live = resolve(ctx, { placeId }, entry);
+  if (!live) deny();
+  return {
+    ...entry,
+    ...(source.kind === "item" &&
+      ctx.exhibit &&
+      live.authorName && { authorName: live.authorName }),
+  };
+}
+
+/** @param {Context} ctx @param {Entry & {placeId:string}} link */
+export function linkedExhibit(ctx, link) {
+  const live = resolve(ctx, link, link);
+  const limited = restriction(ctx, link, link);
+  const row = { id: link.id, placeId: link.placeId, available: !!live };
+  if (!live) return row;
+  return limited
+    ? { ...row, ...limited }
+    : { ...row, source: link.source, ...live };
+}
+
 // Preparing again after a withdrawal must not turn unselected drafts into exhibits.
 /** @param {Show} show @param {Entry} entry */
 function selected(show, entry) {
@@ -371,6 +414,19 @@ export function exhibitionAction(ctx, args) {
   let show;
   let root;
   let previous;
+  if (args.action === "exhibition.defer") {
+    const row = exhibitions(ctx).find((s) => s.id === args.target);
+    if (!row) deny();
+    expected(row, args.expectedVersion);
+    if (!row.canRespond) deny();
+    // A private choice never revises the joint invitation or its schedule.
+    const eventSeq = fact(ctx, "society.exhibition.deferred", {
+      target: row.id,
+      members: [me],
+      payload: { version: row.version },
+    });
+    return { target: row.id, version: row.version, deferred: true, eventSeq };
+  }
   if (args.action.startsWith("exhibition.series_"))
     return writeSeries(ctx, args);
   let change = args.action.slice("exhibition.".length);
@@ -587,39 +643,14 @@ export function exhibitionAction(ctx, args) {
       case "exhibition.contribute": {
         if (!preparing) deny();
         const source = args.source;
-        if (source.kind === "book" && !readsBooks(ctx)) deny();
-        const entry = {
-          id: outputId("exhibit"),
-          by: me,
-          source,
-          atMs: ctx.now,
-          // Bind the placement fact once. A withdrawn audience cannot fall
-          // back to an earlier public placement of the same object.
-          ...(source.kind === "item" && {
-            placementSeq:
-              ctx.db
-                .prepare(
-                  `SELECT a.seq FROM society_event_audiences a JOIN events e USING(seq)
-            WHERE a.target=? AND e.type IN ('creation.item.planted','society.item.placed')
-            ORDER BY a.seq DESC LIMIT 1`,
-                )
-                .get(source.id)?.seq ?? null,
-          }),
-        };
-        const live = resolve(ctx, show, entry);
-        if (!live) deny();
+        const entry = makeExhibit(ctx, source, show.placeId);
         if (
           show.entries.some(
             (e) => e.source.kind === source.kind && e.source.id === source.id,
           )
         )
           deny("GAIA_SOCIETY_CONFLICT");
-        show.entries.push({
-          ...entry,
-          ...(source.kind === "item" &&
-            ctx.exhibit &&
-            live.authorName && { authorName: live.authorName }),
-        });
+        show.entries.push(entry);
         break;
       }
       case "exhibition.withdraw":
@@ -726,7 +757,7 @@ function publicOpening(ctx, show) {
       .get(show.openedSeq, show.placeId)
   );
 }
-/** @param {Context} ctx @param {Show} show @param {Entry} entry */
+/** @param {Context} ctx @param {Pick<Show,"placeId">} show @param {Entry} entry */
 function restriction(ctx, show, entry) {
   if (entry.source.kind === "book" && !readsBooks(ctx))
     return { restricted: true };
@@ -737,8 +768,21 @@ function restriction(ctx, show, entry) {
   )
     return { atVenue: true };
 }
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar */
+function deferredVersions(db, avatar) {
+  const rows = db
+    .prepare(
+      `SELECT a.target,max(json_extract(e.payload,'$.version')) AS version
+    FROM society_event_members m JOIN events e USING(seq) JOIN society_event_audiences a USING(seq)
+    WHERE m.avatar=? AND e.type='society.exhibition.deferred' GROUP BY a.target`,
+    )
+    .all(avatar);
+  return new Map(rows.map((row) => [row.target, row.version]));
+}
+
 /** @param {Context} ctx */
 export function exhibitions(ctx) {
+  const deferred = deferredVersions(ctx.db, ctx.actor.avatar);
   const visible = new Map(
     publicExhibitions(ctx.db, ctx.exhibit?.runtime, ctx.eligible).map((s) => [
       s.id,
@@ -841,6 +885,7 @@ export function exhibitions(ctx) {
           ? {
               owner: me === show.owner,
               invited,
+              ...(deferred.get(show.id) === show.version && { deferred: true }),
               ...(show.confirmed && { confirmed: show.confirmed }),
               ...(show.pending && {
                 pending: {
@@ -1112,9 +1157,11 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
     exhibit: runtime && { runtime, bookAccess: true },
   });
   const latest = shows({ db });
+  const deferred = deferredVersions(db, avatarId);
   const groups = seriesIndex(ctx, latest);
   const renewed = new Set(latest.map((s) => s.renewedFrom));
   return latest.flatMap((s) => {
+    if (deferred.get(s.id) === s.version) return [];
     if (![s.owner, s.invite, s.partner, s.expired?.peer].includes(avatarId))
       return [];
     const peer =
@@ -1186,7 +1233,10 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
         "）的" +
         (s.phase === "ended" ? "续办权" : "策展") +
         "交给你。可以接手、婉拒或先放着。";
-      actions = ["exhibition.respond transfer=true accept/decline"];
+      actions = [
+        "exhibition.respond transfer=true accept/decline",
+        "exhibition.defer",
+      ];
     } else if (s.invite === avatarId && !s.pending) {
       text =
         who +
@@ -1199,6 +1249,7 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
       actions = [
         "exhibition.respond accept/decline",
         "exhibition.reschedule fromMs",
+        "exhibition.defer",
       ];
     } else if (
       !peer &&
@@ -1254,6 +1305,7 @@ export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
       actions = [
         "exhibition.respond accept/decline",
         "exhibition.reschedule fromMs",
+        "exhibition.defer",
       ];
     } else if (s.confirmed) {
       const { valid, reason } = assessSelection(ctx, s);

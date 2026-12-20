@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
-import { temp, config } from "./helpers.mjs";
+import { temp, config, fixture } from "./helpers.mjs";
 import { validateConfig } from "../src/core/config.mjs";
 import { BackendRegistry } from "../src/backends/index.mjs";
 import { acpProfile } from "../src/backends/acp-profile.mjs";
@@ -147,6 +147,7 @@ function setup(t, type) {
     id,
     state,
     base,
+    create: (backend, role) => registry.create(backend, role, { root, launch }),
     work: () => registry.createProjectWork(cfg, agent, { root, launch }),
   };
 }
@@ -438,4 +439,80 @@ test("setup stays isolated and a separate work backend does not inherit the chat
       /CONFIG_NPC_BACKEND_UNSUPPORTED/,
     );
   }
+});
+
+test("dedicated OpenCode recall verifies the MCP result without a persistent role session", async (t) => {
+  const { cfg, state, create, work, b, base } = setup(t, "opencode2");
+  Object.assign(cfg, {
+    functionalAgentOnly: true,
+    id: "recall",
+    effort: "low",
+  });
+  const raw = config(1);
+  raw.backends.push(cfg);
+  raw.agents[0].memoryRecall = "enabled";
+  raw.agents[0].functionalAgents = {
+    memory: { kind: "memory", enabled: true, backendId: "recall" },
+  };
+  const { runtime } = fixture(t, { cfg: validateConfig(raw) });
+  runtime.backendFactory = create;
+  assert.equal(work(), undefined);
+  const parent = runtime.makeContext("agent-0", "group:20000");
+  assert.equal(
+    (await runtime.backendConnections.check("recall")).state,
+    "ready",
+  );
+  const homes = [];
+  state.prompt = async ({ open, p }) => {
+    assert.equal(open.method, "session/new");
+    const text = p.prompt[0].text;
+    assert.doesNotMatch(text, /context=/);
+    assert.match(text, /argumentsJson/);
+    homes.push(open.options.env.HOME);
+    const { QQ_AGY_ENDPOINT: url, QQ_AGY_TOKEN: token } = Object.fromEntries(
+      open.mcpServers[0].env.map((x) => [x.name, x.value]),
+    );
+    const call = (name) =>
+      fetch(url + "/call", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token },
+        body: JSON.stringify({
+          name: "bridge_call",
+          arguments: {
+            name,
+            argumentsJson: JSON.stringify({ evidenceIds: [] }),
+          },
+        }),
+      });
+    assert.equal((await call("qq_send")).status, 403);
+    assert.equal((await call("functional_agent_result")).status, 200);
+  };
+  for (const resultOnReceipt of [false, true]) {
+    const result = await runtime.functionalDelegation.run(parent, "memory", {
+      prompt: "核对已有记录",
+      resultOnReceipt,
+    });
+    assert.equal(result.status, "completed");
+    assert.deepEqual(result.evidenceIds, []);
+    await Promise.all(
+      runtime.backendConnections.functionalBackendWork("recall"),
+    );
+  }
+  assert.equal(state.selected, "low");
+  assert.equal(new Set(homes).size, 2);
+  assert.ok(homes.every((home) => !fs.existsSync(home)));
+  assert.equal(runtime.transports.get("qq-0").sent.length, 0);
+  await assert.rejects(
+    b.run({
+      ...base,
+      modelSelection: cfg,
+      tools: [{ name: "functional_agent_result" }, { name: "qq_send" }],
+    }),
+    /FUNCTIONAL_AGENT_BACKEND_UNSUPPORTED/,
+  );
+  raw.agents[0].functionalAgents.memory.model = "opencode-go/other";
+  assert.throws(() => validateConfig(raw), /CONFIG_SCHEMA_INVALID/);
+  delete raw.agents[0].functionalAgents.memory.model;
+  raw.agents[0].dream.backendId = "recall";
+  assert.throws(() => validateConfig(raw), /INVALID_REFERENCE/);
 });
