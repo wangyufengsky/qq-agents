@@ -405,6 +405,7 @@ function drafts(
         add("exhibition.derive", entry, { entryId: e.id });
     }
     if (entry.canReschedule) add("exhibition.reschedule", entry);
+    if (entry.canRespond && !entry.deferred) add("exhibition.defer", entry);
     if (entry.canRespond)
       for (const decision of ["accept", "decline"]) {
         if (entry.canRespondTransfer)
