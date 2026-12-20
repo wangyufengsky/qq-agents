@@ -47,7 +47,10 @@ function siteCard({ id, version, name, description, authorName }, data) {
           src: url,
         }),
       );
-      dialog.onclose = () => dialog.remove();
+      dialog.onclose = () => {
+        dialog.remove();
+        if (open.isConnected) open.focus({ preventScroll: true });
+      };
       card.append(dialog);
       dialog.showModal();
     } catch {

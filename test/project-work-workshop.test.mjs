@@ -1404,6 +1404,19 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
   }, f.headers["x-admin-token"]);
   await page.goto(f.base + "/home-space/#place/garden");
   const card = page.locator(".astral-site").filter({ hasText: "小镇时钟" });
+  const addTable = (id) =>
+    createSocietyItem(
+      { db: f.runtime.gaia.layoutDatabase() },
+      { id, itemType: "table", place: "garden", portable: false },
+    );
+  const changeLayout = async (id) => {
+    addTable(id);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page
+      .locator('[data-instance="' + id + '"]')
+      .first()
+      .waitFor({ state: "attached" });
+  };
   await card.getByRole("button", { name: "打开" }).click();
   const content = card.frameLocator("iframe");
   const work = content.locator("body");
@@ -1441,22 +1454,45 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
   );
   assert.equal(withdrawn.status, "succeeded");
   // A change to the garden can trigger a full repaint in the same refresh.
-  createSocietyItem(
-    { db: f.runtime.gaia.layoutDatabase() },
-    { id: "garden-table", itemType: "table", place: "garden", portable: false },
-  );
+  addTable("garden-table");
   // Use the same refresh as reconnecting, without delaying the suite for a poll.
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await next.waitFor({ state: "detached" });
   assert.equal(await card.locator("dialog[open] iframe").count(), 1);
   assert.equal(await content.locator("output").textContent(), "叮！");
-  await card.getByRole("button", { name: "收起" }).click();
+  await page.keyboard.press("Shift+Tab");
+  const close = card.getByRole("button", { name: "收起" });
+  assert.ok(
+    await close.evaluate((el) => el.ownerDocument.activeElement === el),
+  );
+  await page.keyboard.press("Enter");
   await card.locator("iframe").waitFor({ state: "detached" });
   assert.equal(await card.locator("iframe").count(), 0);
   await page
     .locator('#astral-place [data-instance="garden-table"]')
     .waitFor({ state: "attached", timeout: 5000 });
-  await card.getByRole("button", { name: "打开" }).click();
+  const open = card.getByRole("button", { name: "打开" });
+  assert.ok(await open.evaluate((el) => el.ownerDocument.activeElement === el));
+  await changeLayout("new-table");
+  assert.ok(await open.evaluate((el) => el === el.ownerDocument.activeElement));
+  const hold = Promise.withResolvers();
+  await page.route(
+    "**/api/gaia/astral-web",
+    async (route) => {
+      await hold.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    const start = page.waitForRequest("**/api/gaia/astral-web");
+    await page.keyboard.press("Enter");
+    await start;
+    await changeLayout("another-table");
+    assert.equal(await open.isDisabled(), true);
+  } finally {
+    hold.resolve();
+  }
   await content.locator('body[data-asset="loaded"]').waitFor();
   const gone = await f.turn((call) =>
     call("gaia_act", {
@@ -1467,10 +1503,7 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
     }),
   );
   assert.equal(gone.status, "succeeded");
-  createSocietyItem(
-    { db: f.runtime.gaia.layoutDatabase() },
-    { id: "second-table", itemType: "table", place: "garden", portable: false },
-  );
+  addTable("second-table");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await card.waitFor({ state: "detached" });
   assert.equal(await page.locator(".astral-site-view").count(), 0);

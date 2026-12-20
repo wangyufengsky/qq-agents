@@ -1105,7 +1105,7 @@ export function createAstralPlace({
     return design;
   }
 
-  function renderPlace(place, navigation, hall, previousDiy) {
+  function renderPlace(place, navigation, hall, previousDiy, previousSites) {
     placePage.dataset.placeId = place?.id || "";
     const header = element("header");
     const back = element(
@@ -1259,8 +1259,9 @@ export function createAstralPlace({
     const exhibitionPanel = element("section", { class: "astral-exhibitions" });
     const piecePanel = element("section", { class: "astral-pieces" });
     const gamePanel = element("section", { class: "astral-games" });
-    const sitePanel = element("section", { class: "astral-sites" });
-    sitePanel.append(element("h3", {}, "居民网页"));
+    const sitePanel =
+      previousSites ?? element("section", { class: "astral-sites" });
+    if (!previousSites) sitePanel.append(element("h3", {}, "居民网页"));
     aside.append(exhibitionPanel, piecePanel, sitePanel, gamePanel);
     const diy =
       place.canDesign && place.kind === "island" && place.blueprint?.grid
@@ -1580,7 +1581,13 @@ export function createAstralPlace({
         const focusedDiy = previousDiy?.root.contains(document.activeElement)
           ? document.activeElement
           : undefined;
-        heading = renderPlace(place, navigation, hall, previousDiy);
+        // Keep the original button and its pending request through a repaint.
+        const sites = samePlace ? placeView.sitePanel : undefined;
+        const focusedSite = sites?.contains(document.activeElement)
+          ? document.activeElement
+          : undefined;
+        heading = renderPlace(place, navigation, hall, previousDiy, sites);
+        focusedSite?.focus({ preventScroll: true });
         if (diyOpen && placeView.diy) placeView.diy.root.open = true;
         focusedDiy?.focus({ preventScroll: true });
         placeView.structure = structure;
