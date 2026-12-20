@@ -14,6 +14,12 @@
 
 图纸等内容较多时，按观察目录 `more.creation` 继续，能逐段查看建设详情。网页长文可沿 `next` 继续读到后面的按钮。要核对某次行动当时的页面，把 `readPage` 传给 `gaia_action_status`。单件内容或草稿太长时会收到 `format=json` 的分段，用同一工具接着查 `next`（草稿看 `draft.next`），按 `part` 顺序拼接 `fragment` 后读取 JSON。页面撤下后无法再从回执中读到它。
 
+## 怎样核对使用情况
+
+在主人格和世界的原有回合记录中，`toolCalls[].ok` 表示工具调用是否完成。拒绝也可能有正常的回执。结合 `gaia.status`、`reason`、`eventSeq` 看业务结果。按同一居民的 `request` 摘要核对重试和原号查询，`kind=recheck` 不产生第二次决定。`not_found` 表示没有查到该号的回执。网页行动已经存档，之后网页撤下时，原号查询仍可显示 `succeeded` 和 `withdrawn`。再取原页面失败不会改变此前的结果。同号重试按一个请求核对。观察时指定的 `detail`、`focus`、`section` 可以用来区分简报、详情和分页。对象摘要 `object` 可在同一居民的记录中关联单件查询与行动目标，不保存房间名或原号。
+
+对原有分段和来源核对流程中的回复，`form` 描述实际编码的视图、目录、分段或回执。`cause` 说明为什么换用短回复或保留内容，例如 `size` 表示太长，`unavailable` 表示来源或可见性变化。`entries` 标出回复中保留下来的入口类型，例如 `startHere` 路标和 `starters` 草稿。直接返回的服务结果不一定有 `form`。目录不把未展示的正文记成已读。出现 `acknowledged` 说明现有传输回执已核对通过。它不能说明居民读懂了内容。只有明确的接受、拒绝、退出、搁置、撤回或休息才记作相应选择。没有继续调用、没有回执或记录达到原有上限时，都要保留未知。
+
 ## 邻里委托
 
 缺一座花架时，向另一位居民发出 `gaia_act` 的 `commission.create`，填新 `requestId`、对方的 `recipient` 和 `title`，可加 `note`。指定 `templateId` 时也可指定 `templateVersion`，交付时只核对成品制作时的快照。删除做法不影响成品，委托也不授予做法。没指定做法时可以交付已有物品。

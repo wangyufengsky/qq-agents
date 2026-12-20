@@ -850,6 +850,13 @@ test("Genesis oversized clues, puzzles and author drafts remain playable through
   );
   const draft = await call(author, { gameDraft: target });
   assert.equal(draft.parts.length, 5);
+  const editor = context(runtime, first, "@subject");
+  await call(editor, draft.parts[0].observe);
+  const section = editor.toolCalls.at(-1).gaia;
+  assert.equal(section.form, "page");
+  assert.match(section.object, /^[0-9a-f]{16}$/);
+  await call(editor, draft.parts[1].observe);
+  assert.equal(editor.toolCalls.at(-1).gaia.object, section.object);
   for (const { observe } of draft.parts) {
     const page = await call(author, observe);
     assert.deepEqual(page.definition.puzzles, [puzzles[observe.gamePart - 1]]);
@@ -1986,6 +1993,13 @@ test("a crowded garden still delivers invitations and paged works without invent
   ]) {
     const page = await read(args);
     assert.equal(page.here?.id, "garden");
+    const trace = player.toolCalls.at(-1).gaia;
+    assert.equal(trace.cause, "size");
+    assert.equal(trace.form, "directory");
+    assert.equal(trace.acknowledged, undefined);
+    assert.ok(trace.entries.includes("decisions"));
+    assert.ok(trace.entries.includes("starters"));
+    assert.ok(trace.bytes <= 8192);
     assert.equal(page.society.starters.length, 4);
     assert.ok(
       page.society.exhibitions.some(
@@ -2184,5 +2198,146 @@ test("an oversized single template keeps its summary, the next object and every 
     },
   );
   assert.deepEqual(hidden, { status: "withheld" });
+  const hiddenTrace = reader.toolCalls.at(-1).gaia;
+  assert.equal(hiddenTrace.form, "withheld");
+  assert.equal(hiddenTrace.cause, "unavailable");
+  assert.equal(hiddenTrace.entries, undefined);
   await assert.rejects(read(start.read), /GAIA_TARGET_UNAVAILABLE/);
+});
+
+test("the same request ties a business rejection to its recheck without inferring a decision", async (t) => {
+  const { runtime } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const author = context(runtime, first, "@subject"),
+    player = context(runtime, second, "@world");
+  const act = (ctx, input) => inlineGaia(runtime, ctx, input, "gaia_act");
+  const group = await act(author, {
+    action: "group.create",
+    requestId: "secret-open",
+    name: "不会出现在统计里",
+    recipient: second,
+  });
+  const respond = {
+    action: "group.respond",
+    decision: "decline",
+    target: group.target,
+  };
+  const failed = await act(player, {
+    ...respond,
+    requestId: "private-attempt",
+    expectedVersion: group.version + 1,
+  });
+  assert.equal(failed.status, "rejected");
+  const reject = player.toolCalls.at(-1);
+  assert.ok(reject.ok);
+  assert.equal(reject.gaia.status, "rejected");
+  assert.equal(reject.gaia.reason, "GAIA_VERSION_CONFLICT");
+  assert.equal(reject.gaia.choice, undefined);
+  const again = await inlineGaia(
+    runtime,
+    player,
+    { requestId: failed.requestId },
+    "gaia_action_status",
+  );
+  assert.equal(again.status, "rejected");
+  const check = player.toolCalls.at(-1).gaia;
+  assert.equal(check.kind, "recheck");
+  assert.match(check.request, /^[0-9a-f]{16}$/);
+  assert.equal(check.request, reject.gaia.request);
+  assert.equal(check.choice, undefined);
+  await assert.rejects(
+    inlineGaia(
+      runtime,
+      player,
+      { requestId: "private-other" },
+      "gaia_action_status",
+    ),
+    /GAIA_ACTION_NOT_FOUND/,
+  );
+  const miss = player.toolCalls.at(-1);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.gaia.kind, "recheck");
+  assert.equal(miss.gaia.status, "not_found");
+  const result = await act(player, {
+    ...respond,
+    requestId: "private-other",
+    expectedVersion: group.version,
+  });
+  assert.equal(result.status, "succeeded");
+  const accepted = player.toolCalls.at(-1).gaia;
+  assert.equal(accepted.choice, "decline");
+  assert.notEqual(accepted.request, check.request);
+  assert.equal(accepted.request, miss.gaia.request);
+  assert.match(accepted.object, /^[0-9a-f]{16}$/);
+  assert.equal(accepted.object, reject.gaia.object);
+  assert.notEqual(accepted.object, author.toolCalls.at(-1).gaia.object);
+  assert.equal(accepted.eventSeq, result.eventSeq);
+  assert.equal(accepted.form, "receipt");
+  assert.equal(accepted.acknowledged, true);
+  const retry = await act(player, {
+    ...respond,
+    requestId: result.requestId,
+    expectedVersion: group.version,
+  });
+  assert.equal(retry.eventSeq, result.eventSeq);
+  assert.equal(player.toolCalls.at(-1).gaia.request, accepted.request);
+  await inlineGaia(
+    runtime,
+    player,
+    { requestId: result.requestId },
+    "gaia_action_status",
+  );
+  assert.equal(player.toolCalls.at(-1).gaia.choice, undefined);
+  await assert.rejects(act(player, { action: "private-invalid" }));
+  assert.doesNotMatch(
+    JSON.stringify([author.toolCalls, player.toolCalls]),
+    /secret-open|private-|不会出现在统计里|group:/,
+  );
+});
+
+test("two pending observation encodings keep independent delivery evidence", async (t) => {
+  const { runtime } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const viewer = context(runtime, first, "@subject");
+  const stage = () =>
+    runtime.callModelTool(
+      viewer,
+      "gaia_observe",
+      { detail: "l0" },
+      { deferInput: true },
+    );
+  const one = await stage(),
+    a = viewer.toolCalls.at(-1).gaia;
+  const two = await stage(),
+    b = viewer.toolCalls.at(-1).gaia;
+  assert.equal(a.detail, "l0");
+  assert.equal(a.form, undefined);
+  const second = await finalize(runtime, viewer, two);
+  assert.equal(b.form, "view");
+  assert.ok(b.entries.includes("startHere"));
+  assert.ok(!b.entries.includes("starters"));
+  assert.ok(b.bytes > 0);
+  assert.equal(b.acknowledged, undefined);
+  if (second.receipt)
+    assert.equal(
+      runtime.commitToolOutput(viewer, second.receipt, "truncated"),
+      false,
+    );
+  assert.equal(b.acknowledged, undefined);
+  const firstPage = await finalize(runtime, viewer, one);
+  assert.equal(
+    runtime.commitToolOutput(viewer, firstPage.receipt, firstPage.wire),
+    true,
+  );
+  assert.equal(a.acknowledged, true);
+  assert.equal(b.acknowledged, undefined);
+  const chat = context(runtime, first, "group:20000");
+  await inlineGaia(runtime, chat, { detail: "l0" });
+  assert.equal(chat.toolCalls.at(-1).gaia, undefined);
 });

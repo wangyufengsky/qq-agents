@@ -2384,7 +2384,18 @@ test("a long web page keeps the receipt, controls and a single save on retries",
   assert.equal(original.version, site.version);
   assert.equal(original.requestId, requestId);
   assert.deepEqual(original.observe, q);
+  const receipt = ctx.toolCalls.at(-1).gaia;
+  assert.equal(receipt.form, "short-receipt");
+  assert.equal(receipt.cause, "size");
+  assert.equal(receipt.status, "succeeded");
+  assert.ok(receipt.bytes <= 8192);
+  assert.equal(receipt.object, ctx.toolCalls.at(-2).gaia.object);
   assert.deepEqual(await status(requestId), original);
+  const recheck = ctx.toolCalls.at(-1).gaia;
+  assert.equal(recheck.kind, "recheck");
+  assert.equal(recheck.status, "succeeded");
+  assert.equal(recheck.request, receipt.request);
+  assert.equal(recheck.form, "short-receipt");
   assert.deepEqual(await act(cmd), original);
   let text = "",
     query = original.observe,
@@ -2403,6 +2414,9 @@ test("a long web page keeps the receipt, controls and a single save on retries",
     encoded = "";
   for (let i = 0; part && i < 15; i++) {
     const page = await inlineGaia(runtime, ctx, part, "gaia_action_status");
+    const piece = ctx.toolCalls.at(-1).gaia;
+    assert.equal(piece.form, "fragment");
+    assert.equal(piece.request, receipt.request);
     encoded += page.fragment;
     part = page.next;
   }
@@ -2435,13 +2449,15 @@ test("a long web page keeps the receipt, controls and a single save on retries",
     next,
     "gaia_observe",
     async () => {
-      const result = await playWeb(f, agentId).call("gaia_act", {
+      const owner = playWeb(f, agentId);
+      const result = await owner.call("gaia_act", {
         action: "web.withdraw",
         target: site.target,
         expectedVersion: site.version,
         requestId: "withdraw",
       });
       assert.equal(result.status, "succeeded");
+      assert.equal(owner.ctx.toolCalls.at(-1).gaia.choice, "withdraw");
     },
   );
   assert.deepEqual(hidden, { status: "withheld" });
@@ -2450,10 +2466,20 @@ test("a long web page keeps the receipt, controls and a single save on retries",
   assert.equal(after.withdrawn, true);
   assert.equal(after.page, undefined);
   assert.equal(after.observe, undefined);
+  const noPage = ctx.toolCalls.at(-1).gaia;
+  assert.equal(noPage.status, "succeeded");
+  assert.equal(noPage.withdrawn, true);
+  assert.equal(noPage.request, receipt.request);
+  assert.equal(noPage.choice, undefined);
   await assert.rejects(
     inlineGaia(runtime, ctx, original.readPage, "gaia_action_status"),
     /GAIA_TARGET_UNAVAILABLE/,
   );
+  const unavailable = ctx.toolCalls.at(-1);
+  assert.equal(unavailable.code, "GAIA_TARGET_UNAVAILABLE");
+  assert.equal(unavailable.gaia.request, receipt.request);
+  assert.equal(unavailable.gaia.status, undefined);
+  assert.equal(unavailable.gaia.form, undefined);
 });
 
 test("a long preview file selection is recoverable before publication", async (t) => {
