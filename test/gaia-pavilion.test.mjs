@@ -4,6 +4,7 @@ import { scopedCatalog } from "../src/tools/catalog.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { inlineGaia } from "./fixtures/gaia-wire.mjs";
 import test from "node:test";
 import { installWorldPack, retireWorldPack } from "../src/gaia/world-packs.mjs";
 import { astralToday, todayQuery } from "../src/gaia/astral-today.mjs";
@@ -872,4 +873,52 @@ test("residents rotate the first exhibit by world day and a newcomer can restore
   for (const i of [0, 2])
     await ok(i, { action: "shelf.withdraw", target: entries[i].target });
   assert.deepEqual((await shelf()).entries, []);
+});
+
+test("a voter can open a full shelf and decide using only the inline community view", async (t) => {
+  const f = shelfSetup(t);
+  const { ok, view, propose, vote, runtime, people } = f;
+  for (const [i, p] of people.entries())
+    people[i] = context(runtime, p.agentId, "@world");
+  await ok(0, wood);
+  await ok(1, wood);
+  await vote(2, await vote(0, await propose()));
+  for (const i of [0, 1, 2]) await ok(i, await exhibit(f, i, "小画册" + i));
+  const s = (await view(2)).society;
+  const { label, needs, ...cmd } = s.starters.find((x) => x.shelfMode);
+  const p = await ok(2, {
+    ...cmd,
+    reason: "每天都能换一幅画",
+    durationMs: 300000,
+  });
+  const query = { detail: "l1", focus: "society" };
+  const page = await inlineGaia(runtime, people[1], query);
+  assert.ok(
+    page.society?.proposals.some(
+      (x) => x.id === p.target && x.eligibleToVote && x.reason,
+    ),
+  );
+  const choices = page.society.availableActions.filter(
+    (a) => a.action === "proposal.vote",
+  );
+  assert.deepEqual(
+    choices.map((x) => x.vote),
+    ["yes", "no"],
+  );
+  const decided = await inlineGaia(
+    runtime,
+    people[1],
+    { ...choices[0], requestId: randomUUID() },
+    "gaia_act",
+  );
+  assert.equal(decided.status, "succeeded");
+  const item = s.shelf.entries[0];
+  const hidden = await inlineGaia(
+    runtime,
+    people[1],
+    query,
+    "gaia_observe",
+    () => ok(0, { action: "shelf.withdraw", target: item.id }),
+  );
+  assert.deepEqual(hidden, { status: "withheld" });
 });

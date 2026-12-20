@@ -1322,6 +1322,7 @@ export class AntigravityBackend {
               "memory_search",
               "memory_related",
               "file_read",
+              "gaia_observe",
               "qq_wait_for_messages",
             ].includes(name));
         /** @type {typeof screenFrame} */

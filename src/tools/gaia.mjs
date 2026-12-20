@@ -2,6 +2,7 @@
 import {
   currentWorldExperience,
   offerSocietyHistory,
+  offerItemPage,
   offerWorldExperience,
 } from "../gaia/experience.mjs";
 import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs";
@@ -9,6 +10,7 @@ import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { canActInWorld, commissionPage } from "../gaia/society-role.mjs";
 import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
+import { societyPage } from "../gaia/observation-page.mjs";
 import { groupWork } from "../gaia/groups.mjs";
 import { activeVersion, prepareWebStep } from "../gaia/web-play.mjs";
 import { seriesPage } from "../gaia/exhibitions.mjs";
@@ -300,6 +302,7 @@ export function gaiaTool(runtime, ctx, name, args) {
   }
   if (name === "gaia_observe") {
     const options = gaiaObservationSchema.parse(args);
+    if (options.focus && !options.detail) options.detail = "l1";
     const observationAccess = () => {
       try {
         runtime.assertActive(ctx);
@@ -325,6 +328,29 @@ export function gaiaTool(runtime, ctx, name, args) {
       ]);
       return result;
     };
+    if (options.section) {
+      const { section, itemAfter, gameAfter } = options;
+      const read = () =>
+        runtime.gaia.modelObservation(ctx.agentId, ctx, {
+          detail: "full",
+          itemAfter,
+          gameAfter,
+        }).output;
+      const page = (/** @type {any} */ view) =>
+        societyPage(view, { ...options, section });
+      if (section !== "items" || options.part)
+        return deliverPage(() => page(read()));
+      const view = read(),
+        result = page(view);
+      const expected = JSON.stringify(result);
+      return offerItemPage(
+        runtime,
+        ctx,
+        view,
+        result,
+        () => observationAccess() && JSON.stringify(page(read())) === expected,
+      );
+    }
     if (options.websiteId) {
       const avatar = requireActor(world.db, ctx.agentId).avatar;
       return prepareWebStep(world.db, "avatar:" + avatar, {

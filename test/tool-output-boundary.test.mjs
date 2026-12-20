@@ -1029,7 +1029,12 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
     );
     return { receipt: delivered.receipt, result: JSON.parse(delivered.text) };
   };
-  for (const tool of ["file_read", "memory_search", "memory_related"]) {
+  for (const tool of [
+    "file_read",
+    "memory_search",
+    "memory_related",
+    "gaia_observe",
+  ]) {
     const { receipt, result } = await read(tool, {}, true);
     assert.equal(receipt, undefined);
     assert.equal(result.code, "TOOL_OUTPUT_INCOMPLETE");

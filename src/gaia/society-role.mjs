@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
 import { hallGames, gameSummary, gameSection } from "./hall-games.mjs";
 import { requireActor, state } from "./society-state.mjs";
+import { societyGuide } from "./observation-page.mjs";
 import { societyView } from "./society.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
@@ -265,7 +266,11 @@ export function societyDelivery(runtime, ctx, variant, query) {
   );
   const trim = pointers && output.society.templates?.length > 1;
   const starters = output.society?.starters;
-  if (!orders && !games && !pointers && !starters) return [variant];
+  const guide =
+    !query &&
+    !output.requestId &&
+    (output.here || (output.place && output.society));
+  if (!orders && !games && !pointers && !starters && !guide) return [variant];
   const render = (mode = "full", limit = 24, compact = false) => {
     const value = structuredClone(output);
     if (orders && mode !== "single" && mode !== "section")
@@ -371,6 +376,7 @@ export function societyDelivery(runtime, ctx, variant, query) {
     const exhibits = strip ? stripped : undefined;
     const project = () => {
       const value = render(mode, limit, compact);
+      if (mode === "guide") return societyGuide(value);
       if (exhibits) value.society.exhibitions = exhibits;
       if (starters && !includeStarters && value.society)
         delete value.society.starters;
@@ -379,12 +385,15 @@ export function societyDelivery(runtime, ctx, variant, query) {
     // Isolated reads convey no surroundings. A sectioned action receipt
     // still carries the player's own experience and must keep its commit.
     const isolated =
-      mode === "inbox" || (query && (mode === "single" || mode === "section"));
+      mode === "guide" ||
+      mode === "inbox" ||
+      (query && (mode === "single" || mode === "section"));
     const current = isolated && query ? query.current : variant.current;
     let delivered = false;
     let sent = "";
     return {
       ...variant,
+      overflowOnly: mode === "guide",
       render() {
         const value = project();
         delivered = Boolean(value.game);
@@ -415,11 +424,16 @@ export function societyDelivery(runtime, ctx, variant, query) {
     attempt(mode, limit, compact),
     ...(pointers ? [attempt(mode, limit, compact, true)] : []),
   ];
-  if (!orders && !games && !pointers) return local();
+  // On narrow transports, offer a directory before dropping actions or starters.
+  const index = guide ? [attempt("guide", 4, true)] : [];
+  const first = local();
+  if (guide && !orders && starters)
+    first.splice(1, 0, { ...attempt("guide", 4, true), inlineOnly: true });
+  if (!orders && !games && !pointers) return [...first, ...index];
   if (orders)
     return [
       // Shrink the inbox before sacrificing any nearby game or local action.
-      ...local(),
+      ...first,
       ...local("full", 4),
       ...local("full", 1),
       ...(output.society.templates?.length > 1 ? local("lean", 1) : []),
@@ -427,6 +441,7 @@ export function societyDelivery(runtime, ctx, variant, query) {
       ...(games
         ? [...local("summary", 1, true), ...local("omitGames", 1, true)]
         : []),
+      ...index,
       attempt("inbox", 24, true),
     ];
   // A busy hall must not take unrelated observations over the wire budget.
@@ -438,9 +453,10 @@ export function societyDelivery(runtime, ctx, variant, query) {
   }
   if (stable.seen) delete stable.seen.games;
   return [
-    ...local(),
+    ...first,
     ...(trim ? local("lean") : [attempt()]),
     ...local(output.game ? "section" : "summary"),
     { ...variant, value: stable, expected: stable },
+    ...index,
   ];
 }
