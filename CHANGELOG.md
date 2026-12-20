@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### Gaia II · 按动作查看完整参数
+### Gaia II · 按动作查看完整参数（[#612](https://github.com/wangyufengsky/qq-agents/pull/612)）
 
 - OpenCode 2 与 Claude Code 可先看当前允许的 Gaia 动作，再逐项取参数。其他桥接目录也支持按动作查询。Antigravity 参数错误只附相关分支，工具核对只传名称和原有会话、媒体信息，避免反复传输整份声明。沿用原有授权与超时设置。
 
