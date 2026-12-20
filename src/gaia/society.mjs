@@ -77,6 +77,14 @@ function visibleReceipt(db, avatar, result) {
       .get(result.eventSeq, avatar)
   )
     throw Error("GAIA_ACTION_NOT_FOUND");
+  // A preview is a live read, not an independent copy of the recipe.
+  if (
+    result.preview &&
+    !templatesFor(db, avatar).some(
+      (t) => t.id === result.target && t.version === result.version,
+    )
+  )
+    throw Error("GAIA_ACTION_NOT_FOUND");
   return projectPlay(db, avatar, result);
 }
 

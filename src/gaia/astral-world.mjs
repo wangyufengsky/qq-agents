@@ -1,4 +1,7 @@
 // @ts-check
+import { humanItemCommand } from "./society-protocol.mjs";
+import { usePublicPiece } from "./society-items.mjs";
+import { state, isRejection } from "./society-state.mjs";
 import { hallGames } from "./hall-games.mjs";
 import { publicExhibitions } from "./exhibitions.mjs";
 import { flowerShow } from "./stand-loans.mjs";
@@ -141,7 +144,7 @@ function placedItems(db, id, /** @type {any[]} */ existing = []) {
   const items = db
     .prepare(
       `
-    SELECT e.id,s.item_type,json_extract(e.state,'$.work') AS work FROM entities e JOIN society_items s ON s.id=e.id
+    SELECT e.id,e.version,s.item_type,json_extract(e.state,'$.work') AS work FROM entities e JOIN society_items s ON s.id=e.id
     WHERE e.place_id=? AND s.placement='public' AND NOT EXISTS(SELECT 1 FROM property_garden_items WHERE entity_id=e.id AND consumed=1) ORDER BY e.id`,
     )
     .all(id)
@@ -151,7 +154,7 @@ function placedItems(db, id, /** @type {any[]} */ existing = []) {
         id: String(row.id),
         kind: String(row.item_type),
         label: work?.name ?? facilityDefinition(String(row.item_type)).label,
-        ...(work && { work }),
+        ...(work && { work, version: Number(row.version) }),
       };
     });
   // A resident piece has no facility route or skin, even inside the garden.
@@ -1242,4 +1245,49 @@ export function runAstralDiy(runtime, command, adminPlace, ctx) {
       };
     throw error;
   }
+}
+
+/** @param {any} runtime @param {unknown} input */
+export function adminUsePiece(runtime, input) {
+  const args = humanItemCommand.parse(input);
+  if (runtime.closed || runtime.configChanging || runtime.maintenance.active)
+    throw Error("UPDATE_IN_PROGRESS");
+  const world = runtime.gaia.publicWorld(),
+    { db } = world;
+  const digest = createHash("sha256")
+    .update(JSON.stringify(args))
+    .digest("hex");
+  return withImmediateTransaction(db, () => {
+    const previous = db
+      .prepare(
+        "SELECT digest,result FROM astral_admin_receipts WHERE request_id=?",
+      )
+      .get(args.requestId);
+    if (previous) {
+      if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
+      return JSON.parse(previous.result);
+    }
+    if (!world.settleActionTime()) throw Error("GAIA_BACKLOG_PENDING");
+    const ctx = { ...state(world), requestId: args.requestId };
+    if (
+      ctx.paused ||
+      runtime.config.globalPaused ||
+      runtime.config.mode !== "live"
+    )
+      throw Error("PAUSED");
+    let value;
+    try {
+      value = { status: "succeeded", ...usePublicPiece(ctx, args) };
+    } catch (error) {
+      if (!isRejection(error)) throw error;
+      value = { status: "rejected", reason: error.message };
+    }
+    const result = { requestId: args.requestId, ...value };
+    db.prepare("INSERT INTO astral_admin_receipts VALUES(?,?,?)").run(
+      args.requestId,
+      digest,
+      JSON.stringify(result),
+    );
+    return result;
+  });
 }

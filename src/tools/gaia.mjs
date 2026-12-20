@@ -198,6 +198,7 @@ export function gaiaTool(runtime, ctx, name, args) {
       } else if (
         data.action === "template.create" ||
         data.action === "template.update" ||
+        data.action === "template.remix" ||
         data.action === "template.craft"
       ) {
         const use = "interaction" in data ? data.interaction : undefined;
@@ -206,6 +207,7 @@ export function gaiaTool(runtime, ctx, name, args) {
           data.description,
           use?.label,
           use?.effect,
+          ...(use?.pages ?? []),
         ].filter((text) => text !== undefined);
         if (texts.length) {
           runtime.home.rooms.assertNoProtectedSource(ctx);

@@ -37,6 +37,9 @@ function mountPanels() {
         route,
         place,
         facility,
+        onUsed() {
+          active.modified = true;
+        },
         overview,
         toast,
         visit,

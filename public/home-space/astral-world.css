@@ -1312,6 +1312,40 @@ body:has(#astral-home:not([hidden])) {
   white-space: pre-wrap;
 }
 
+.astral-room-reader .astral-piece {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+  background: var(--fill-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+.astral-piece .piece-page {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.astral-room-reader .astral-piece p {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.astral-piece p:empty {
+  display: none;
+}
+.astral-piece .piece-use {
+  min-height: var(--touch-target);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-md);
+  padding: 6px 14px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--accent);
+  background: var(--accent-fill);
+  cursor: pointer;
+}
+
 .astral-room-reader .home-text {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
