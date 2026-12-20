@@ -715,7 +715,7 @@ test("a recovered memory wake retains the acknowledged sources and can supplemen
       p.saveSession({ id: "fixture-recoverable-recall", backend: "fixture" });
     }
   });
-  assert.equal((await f.start()).status, "completed-no-send");
+  assert.equal((await startLateLookup(t, f)).status, "completed-no-send");
   f.release();
   while (f.runtime.work.size) await Promise.allSettled([...f.runtime.work]);
   assert.equal(deliveries, 1);
