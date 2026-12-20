@@ -98,7 +98,13 @@ test("Forge copies a public recipe with credit and turns just one page on one ob
     ...ref(copy),
     interaction: flowers.interaction,
   });
-  const params = { ...ref(one), requestId: "one-click" };
+  const nearby = async (ctx) =>
+    (await runtime.callModelTool(ctx, "gaia_observe", { detail: "l0" })).seen
+      .works;
+  const local = (await nearby(actor(c))).find((i) => i.id === one.target);
+  assert.deepEqual(local.draft, { action: "item.use", ...ref(one) });
+  assert.equal(local.remix, undefined);
+  const params = { ...local.draft, requestId: "one-click" };
   const clicked = await act(c, "item.use", params);
   assert.equal(clicked.page, 2);
   assert.match(clicked.feedback, /夏日晚霞/);
@@ -495,4 +501,26 @@ test("visitors at the garden shelf turn their own page and a withdrawn exhibit d
       path: process.env.XINGYU_SCREENSHOT_DIR + "/shelf-decisions.png",
     });
   }
+});
+
+test("a public work points to its own reusable recipe while it is visible", async (t) => {
+  const { act, runtime, actor, place } = setup(t);
+  const source = await act(a, "template.create", {
+    ...flowers,
+    visibility: "public",
+  });
+  const piece = await place(a, source);
+  const nearby = async (ctx) =>
+    (
+      await runtime.callModelTool(ctx, "gaia_observe", { detail: "l0" })
+    ).seen.works.find((i) => i.id === piece.target);
+  const guard = actor(b);
+  guard.allowedTools = ["gaia_observe"];
+  assert.equal((await nearby(guard)).draft, undefined);
+  assert.equal((await nearby(guard)).remix, undefined);
+  const { remix } = await nearby(actor(b));
+  assert.deepEqual(remix, { action: "template.remix", ...ref(source) });
+  assert.equal((await act(b, remix.action, remix)).status, "succeeded");
+  await act(a, "template.update", { ...ref(source), visibility: "private" });
+  assert.equal((await nearby(actor(b))).remix, undefined);
 });

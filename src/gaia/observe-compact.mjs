@@ -291,7 +291,7 @@ export function compactAstralObservation(
     view.society
   )?.exhibitions?.length;
   const society =
-    /** @type {{starters?:{action:string,label:string}[],availableActions?:any[],groups?:{id:string,version:number,name:string,invited:boolean,canRespond?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string}[],templates?:unknown[],items?:{id:string,usable?:boolean,work?:any}[]}|undefined} */ (
+    /** @type {{starters?:{action:string,label:string}[],availableActions?:any[],groups?:{id:string,version:number,name:string,invited:boolean,canRespond?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string,version:number,playable?:boolean,rooms?:string[],allowRemix?:boolean}[],templates?:{id:string,version:number,visibility?:string}[],items?:{id:string,version:number,usable?:boolean,work?:any}[]}|undefined} */ (
       view.society
     );
   const groupStarter = society?.starters?.find(
@@ -312,18 +312,52 @@ export function compactAstralObservation(
   const websites = society?.websites
     ?.filter((s) => s.placeId === id)
     .slice(0, 4)
-    .map(({ id, name }) => ({ id, name }));
+    .map(({ id, name, version, playable, rooms, allowRemix }) => ({
+      id,
+      name,
+      version,
+      ...(playable && {
+        playable,
+        observe: { websiteId: id },
+        ...(rooms && { rooms }),
+      }),
+      ...(allowRemix && { allowRemix }),
+    }));
   const works = society?.items
     ?.filter((i) => i.usable)
-    .map((i) => ({
-      id: i.id,
-      name: i.work.name,
-      label: i.work.interaction.label,
-      ...(i.work.page && {
-        page: i.work.page,
-        text: i.work.interaction.pages[i.work.page - 1],
-      }),
-    }));
+    .map((i) => {
+      const draft = society?.availableActions?.find(
+        (d) => d.action === "item.use" && d.target === i.id,
+      );
+      const source = i.work.template;
+      const canRemix =
+        draft &&
+        source &&
+        society?.templates?.some(
+          (t) =>
+            t.visibility === "public" &&
+            t.id === source.id &&
+            t.version === source.version,
+        );
+      return {
+        id: i.id,
+        version: i.version,
+        ...(draft && { draft }),
+        ...(canRemix && {
+          remix: {
+            action: "template.remix",
+            target: source.id,
+            expectedVersion: source.version,
+          },
+        }),
+        name: i.work.name,
+        label: i.work.interaction.label,
+        ...(i.work.page && {
+          page: i.work.page,
+          text: i.work.interaction.pages[i.work.page - 1],
+        }),
+      };
+    });
   const brief = {
     worldId: view.worldId,
     as_of: {

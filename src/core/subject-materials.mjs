@@ -405,7 +405,17 @@ export function subjectMaterials(runtime, ctx) {
               const intention = byProject.get(project.id);
               const draft =
                 intention && currentPersonalDraft(runtime, a.id, project, ctx);
-              return projectBrief(project, intention, draft);
+              const preview = runtime.projectWork?.webPreview?.(
+                ctx,
+                project.id,
+              );
+              return {
+                ...projectBrief(project, intention, draft),
+                ...(preview && {
+                  webPreview:
+                    "有登记的网页。想展示时用 project_work 的 status 看 webPreview 草稿。入口单列，只选愿意公开的其他文件。",
+                }),
+              };
             }),
             ...(paused.length
               ? { paused: paused.map((p) => ({ id: p.id, title: p.title })) }

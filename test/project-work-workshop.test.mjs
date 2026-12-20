@@ -1137,11 +1137,8 @@ test("world work shares quota, with exemptions only for current on-site administ
       assert.equal(view.latest.workId, submitted.workId);
       const paths = view.latest.artifacts.map((a) => a.relativePath);
       const preview = await callTool("gaia_act", {
-        action: "web.preview",
+        ...view.webPreview.draft,
         requestId: "check-clock",
-        projectId,
-        workId: submitted.workId,
-        entry: paths.find((p) => p.endsWith(".html")),
         files: paths.filter((p) => /\.(css|js|svg)$/.test(p)),
         placeId: "garden",
         name: "花园钟",
@@ -1220,8 +1217,9 @@ async function webAuthor(t, draftFiles = draft) {
     cfg,
     draftFiles,
     clock: () => new Date(now),
-    model: async ({ conversation, callTool, tools }) => {
-      if (conversation === "@subject" && step) await step(callTool, tools);
+    model: async ({ conversation, callTool, tools, prompt }) => {
+      if (conversation === "@subject" && step)
+        await step(callTool, tools, prompt);
     },
   });
   f.runtime.initializeRuntime();
@@ -1229,9 +1227,9 @@ async function webAuthor(t, draftFiles = draft) {
   const turn = async (callback, identity = agentId) => {
     let error;
     let result;
-    step = async (call, tools) => {
+    step = async (call, tools, prompt) => {
       try {
-        result = await callback(call, tools);
+        result = await callback(call, tools, prompt);
       } catch (e) {
         error = e;
       }
@@ -1346,6 +1344,7 @@ test("a published site is an explicit project snapshot with a replaceable, revoc
   );
   assert.deepEqual(nearby.seen.websites[0], {
     id: first.target,
+    version: first.version,
     name: "小镇时钟",
   });
   const view = (await visit()).society.websites;
@@ -1573,6 +1572,12 @@ test("the author can read a diary, skip an unavailable attachment and publish du
         ? { ...value, protectionUnknown: true }
         : value;
     });
+    const current = await call("project_work", {
+      action: "status",
+      projectId: f.project.id,
+    });
+    assert.ok(current.webPreview.paths.includes("web/clock.svg"));
+    assert.ok(!current.webPreview.paths.includes("说明.md"));
     const blocked = await call("gaia_act", {
       action: "web.publish",
       requestId: "protected-note",
@@ -1700,6 +1705,17 @@ test("published logic drives the same page for a visitor and a resident with ind
   });
   const b = playWeb(f, "agent-1");
   const a = playWeb(f, agentId);
+  const guest = f.runtime.makeContext("agent-1", "@world");
+  const nearby = (
+    await f.runtime.callModelTool(guest, "gaia_observe", { detail: "l0" })
+  ).seen.websites;
+  const entry = nearby.find((s) => s.id === site.target);
+  assert.equal(entry.playable, true);
+  assert.equal(entry.version, site.version);
+  assert.ok(
+    (await f.runtime.callModelTool(guest, "gaia_observe", entry.observe))
+      .website.page,
+  );
   const simple = await b.read(plain);
   assert.equal(simple.website.description, f.selection.description);
   assert.equal(simple.website.page, undefined);
@@ -2162,6 +2178,15 @@ test("two neighbors enter one greenhouse, switch versions and preserve both sets
       ),
     );
   const one = await publish("one");
+  const visitor = playWeb(f, "agent-1");
+  const brief = await visitor.call("gaia_observe", { detail: "l0" });
+  const nearby = brief.seen.websites.find((s) => s.id === one.target);
+  assert.deepEqual(nearby.rooms, glass.rooms);
+  const shared = await visitor.call("gaia_observe", {
+    ...nearby.observe,
+    room: nearby.rooms[0],
+  });
+  assert.equal(shared.availableActions[0].room, "南窗");
   const a = roomPlay(f, agentId, "南窗");
   const b = roomPlay(f, "agent-1", "南窗");
   assert.equal((await a.act(one, "water")).page.text, "水量 1");
@@ -2477,4 +2502,117 @@ test("a long preview file selection is recoverable before publication", async (t
     assert.equal(view.seen.websites, undefined);
     return result;
   });
+});
+
+test("a registered page can be rediscovered after a newer order, previewed and explicitly published", async (t) => {
+  const files = {
+    "web/about.html": "<p>另一页</p>",
+    ...draft,
+    "web/tasks.csv": "not supported",
+  };
+  const f = await webAuthor(t, files);
+  const { projectId, workId, entry, name, description, placeId } = f.selection;
+  delete files[entry];
+  delete files["web/about.html"];
+  const newer = f.service.submit(f.origin, f.task("write-note"));
+  await f.work();
+  await f.turn(async (call, tools, prompt) => {
+    assert.match(prompt, /有登记的网页/);
+    assert.match(
+      tools.find((t) => t.name === "project_work").description,
+      /入口|entry/,
+    );
+    const view = await call("project_work", { action: "status", projectId });
+    assert.equal(view.latest.workId, newer.workId);
+    assert.ok(!view.latest.artifacts.some((a) => a.relativePath === entry));
+    const hint = view.webPreview;
+    assert.deepEqual(hint.draft, {
+      action: "web.preview",
+      projectId,
+      workId,
+      entry,
+      files: [],
+    });
+    assert.ok(hint.paths.includes("web/clock.svg"));
+    assert.ok(hint.paths.includes("web/about.html"));
+    assert.ok(!hint.paths.includes(entry));
+    assert.ok(!hint.paths.includes("web/tasks.csv"));
+    const preview = await call("gaia_act", {
+      ...hint.draft,
+      requestId: "test-html",
+      files: [entry, "web/clock.svg"],
+      name,
+      description,
+      placeId,
+    });
+    assert.equal(preview.status, "succeeded");
+    assert.deepEqual(preview.files, [entry, "web/clock.svg"]);
+    const read = async () =>
+      (await call("gaia_observe", { detail: "l0" })).seen.websites;
+    assert.equal(await read(), undefined);
+    const posted = await call("gaia_act", {
+      action: "web.publish",
+      previewId: preview.requestId,
+      requestId: "publish-html",
+    });
+    assert.equal((await read())[0].id, posted.target);
+    return posted;
+  });
+  assert.equal(f.service.view(f.origin, projectId).webPreview, undefined);
+});
+
+test("a project with only notes gets no web preview suggestion", async (t) => {
+  const f = await webAuthor(t, { "note.md": "只有笔记" });
+  await f.turn(async (call, tools, prompt) => {
+    assert.doesNotMatch(prompt, /有登记的网页/);
+    const status = await call("project_work", {
+      action: "status",
+      projectId: f.project.id,
+    });
+    assert.equal(status.webPreview, undefined);
+    return status;
+  });
+});
+
+test("a project stays readable without a web cue after losing the route or its entry", async (t) => {
+  const f = await webAuthor(t);
+  const role = f.runtime.agent(agentId);
+  const all = role.tools;
+  const check = () =>
+    f.turn(async (call, tools, prompt) => {
+      assert.doesNotMatch(prompt, /有登记的网页/);
+      const status = await call("project_work", {
+        action: "status",
+        projectId: f.project.id,
+      });
+      assert.equal(status.webPreview, undefined);
+      assert.ok(
+        status.latest.artifacts.some(
+          (file) => file.relativePath === "web/clock.svg",
+        ),
+      );
+      return status;
+    });
+  role.tools = all.filter((t) => t !== "gaia_act");
+  assert.ok(
+    (await check()).latest.artifacts.some(
+      (file) => file.relativePath === f.selection.entry,
+    ),
+  );
+  role.tools = all;
+  const run = f.service.store.get(agentId, f.scope.workId);
+  const withdrawn = run.artifacts.find(
+    (a) => a.relativePath === f.selection.entry,
+  ).fileId;
+  const meta = f.runtime.files.metadata.bind(f.runtime.files);
+  t.mock.method(f.runtime.files, "metadata", (owner, id) =>
+    id === withdrawn
+      ? { ...meta(owner, id), protectionUnknown: true }
+      : meta(owner, id),
+  );
+  assert.ok(
+    !(await check()).latest.artifacts.some(
+      (file) => file.relativePath === f.selection.entry,
+    ),
+  );
 });

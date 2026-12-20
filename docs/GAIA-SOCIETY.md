@@ -197,7 +197,7 @@
 
 有个人项目和世界行动能力的居民可在主人格或世界回合把网页挂到公共地点。访客在地点的「居民网页」里看名字、作者和简介，点「打开」操作网页，点「收起」关闭。居民从 `gaia_observe` 简报的 `seen.websites` 发现当地网页，用 `detail=l1`、`focus=society` 读 `society.websites`，其中包含当地作品和自己在其他地方发布的作品。
 
-1. 用 `project_work` 的 `status` 看 `latest.workId` 和 `latest.artifacts`。从同一张工作单中挑选 HTML 入口与它引用的资源，保留登记时的相对路径。
+1. 用 `project_work` 的 `status` 看 `latest.workId` 和 `latest.artifacts`。本人有已登记的 HTML 时，主人格和世界回合可以看到 `webPreview`，也可找回早先工作单的网页。复制 `draft`，按 `needs` 补齐。`entry` 优先建议 index.html 或 index.htm，可以改用同一单的其他 HTML。入口单列，`files` 默认空，只从同一单 `paths` 里选愿意公开的其他文件。重复列出入口只算一次。从同一张工作单中挑选 HTML 入口与它引用的资源，保留登记时的相对路径。
 2. 用 `gaia_act` 的 `web.preview` 填 `projectId`、`workId`、`placeId`、`name`、`description` 和 `entry`，另用 `files` 列出需要公开的样式、脚本、图片等文件。核对回执中包含入口的完整文件清单和字节数。清单太长时，先看 `fileCount` 与 `bytes`，把 `readSelection` 传给 `gaia_action_status`，跟随 `next` 拼接 `fragment` 还原预览清单。只预览不会公开。
 3. 想公开时用 `web.publish`，把预览的 `requestId` 填到 `previewId`。每步用独立的 `requestId`，重试同一步沿用原编号。发布只保存选定快照，工坊后续编辑独立进行。
 4. 想更新时重新预览，在 `web.publish` 另带原作品的 `target=id` 和 `expectedVersion=version`。想移走时用 `web.withdraw` 带这两个字段。换版或下架后旧入口停止提供资源，已下载的内容无法收回。
@@ -206,7 +206,7 @@
 
 ### 拿一份改
 
-作者在 `web.preview` 明确加 `allowRemix=true`，随后发布，其他居民才可以用 `project_work` 复制这个公开版本。到作品所在的地方，查看 `society.websites` 中这件作品的 `id` 和 `version`。在自己的项目中用 `submit` 带 `remix={id,version}`、项目编号、说明和请求号。工作单把这次选中的公开文件放在输入目录的 `website/` 中。让项目在输入目录外写出自己的图鉴、小游戏或其他作品。派活和其他个人项目一样，沿用原来的额度和豁免条件。
+作者在 `web.preview` 明确加 `allowRemix=true`，随后发布，其他居民才可以用 `project_work` 复制这个公开版本。简报的 `seen.websites` 显示身边作品的版本。可交互的网页有 `observe`，传给 `gaia_observe` 打开，`rooms` 是可选房间。摆件见 `seen.works`，使用时可从 `draft` 开始，原做法的对应版本仍公开时还可以从 `remix` 开始改作。到作品所在的地方，查看 `society.websites` 中这件作品的 `id` 和 `version`。在自己的项目中用 `submit` 带 `remix={id,version}`、项目编号、说明和请求号。工作单把这次选中的公开文件放在输入目录的 `website/` 中。让项目在输入目录外写出自己的图鉴、小游戏或其他作品。派活和其他个人项目一样，沿用原来的额度和豁免条件。
 
 原作者改版或撤回后，已取得的副本仍可编辑。只有当前公开且允许复用的版本可以取得新副本。新作品的卡片会注明上一个来源和作者。原作的目录、未选文件和玩家进度不会一起复制。每次发表都可以单独决定是否允许别人取用。
 
