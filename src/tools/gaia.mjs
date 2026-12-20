@@ -9,6 +9,7 @@ import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { canActInWorld, commissionPage } from "../gaia/society-role.mjs";
 import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
+import { groupWork } from "../gaia/groups.mjs";
 import { seriesPage } from "../gaia/exhibitions.mjs";
 import { requireActor } from "../gaia/society-state.mjs";
 import { societyCommandSchema } from "../gaia/society-protocol.mjs";
@@ -198,12 +199,22 @@ export function gaiaTool(runtime, ctx, name, args) {
       } else if (
         data.action === "template.create" ||
         data.action === "template.update" ||
-        data.action === "template.craft"
+        data.action === "template.craft" ||
+        data.action === "group.edit" ||
+        (data.action === "group.share" && data.source.kind === "text")
       ) {
-        const use = "interaction" in data ? data.interaction : undefined;
+        const textSource =
+          data.action === "group.edit"
+            ? data.content
+            : data.action === "group.share"
+              ? data.source
+              : data;
+        const use =
+          "interaction" in textSource ? textSource.interaction : undefined;
         const texts = [
-          data.name,
-          data.description,
+          "name" in textSource ? textSource.name : undefined,
+          "description" in textSource ? textSource.description : undefined,
+          "body" in textSource ? textSource.body : undefined,
           use?.label,
           use?.effect,
         ].filter((text) => text !== undefined);
@@ -305,6 +316,32 @@ export function gaiaTool(runtime, ctx, name, args) {
             options,
           ),
         ),
+      );
+    }
+    if (options.groupWorkId) {
+      const workId = options.groupWorkId;
+      return deliverPage(() =>
+        world.readSnapshot(() => {
+          const work = groupWork(
+            world.db,
+            requireActor(world.db, ctx.agentId).avatar,
+            workId,
+          );
+          if (work)
+            return {
+              groupWork: work,
+              availableActions:
+                world.clockState().paused || !canActInWorld(runtime, ctx)
+                  ? []
+                  : [
+                      {
+                        action: "group.edit",
+                        target: work.id,
+                        expectedVersion: work.version,
+                      },
+                    ],
+            };
+        }),
       );
     }
     if (options.commissionId || options.commissionAfter) {
@@ -447,7 +484,13 @@ function sourcedOutput(runtime, ctx, name, result, available, status) {
   return offerWorldExperience(runtime, ctx, name, projection, () => {
     try {
       runtime.assertActive(ctx);
-      return available() && Boolean(status(result.requestId));
+      if (!available()) return false;
+      const now = status(result.requestId);
+      return (
+        !!now &&
+        (!("latest" in result) ||
+          JSON.stringify(now) === JSON.stringify(result))
+      );
     } catch {
       return false;
     }

@@ -14,7 +14,7 @@ function setup(t) {
     agent.subject.enabled = true;
     agent.subject.offlineReview = true;
   }
-  const { runtime } = fixture(t, { cfg });
+  const { runtime, store } = fixture(t, { cfg });
   runtime.clock = () => new Date(100);
   runtime.initializeRuntime();
   const role = (id) => context(runtime, id, id === b ? "@world" : "@subject");
@@ -43,7 +43,7 @@ function setup(t) {
     assert.equal(result.status, "succeeded", JSON.stringify(result));
     return result;
   }
-  return { runtime, role, read, act, group, write };
+  return { runtime, store, role, read, act, group, write };
 }
 
 test("three residents can join, write and leave a standing group on equal terms", async (t) => {
@@ -241,4 +241,292 @@ test("group links keep each placement independent and never grant another person
   assert.equal((await group(b)).links.length, 1);
   await write(b, "leave");
   assert.ok((await read(a)).items.some((i) => i.id === second.id));
+});
+
+test("the contact accepts a handoff while two partners keep editing an independent field guide", async (t) => {
+  const { runtime, role, act, group, write, read } = setup(t);
+  const tools = scopedCatalog(runtime, role(a), {
+    names: ["gaia_observe", "gaia_act"],
+  }).tools;
+  const observe = tools.find((t) => t.name === "gaia_observe");
+  const action = tools.find((t) => t.name === "gaia_act");
+  for (const name of ["group.share", "group.edit", "group.handoff"]) {
+    assert.ok(action.description.includes(name));
+    assert.ok(JSON.stringify(action.inputSchema).includes(name));
+  }
+  assert.ok(observe.description.includes("groupWorkId"));
+  assert.ok(JSON.stringify(observe.inputSchema).includes("groupWorkId"));
+  const guide = await placeWork(act, a, "花园图鉴");
+  const second = await placeWork(act, a, "荷塘图鉴");
+  await act(a, "group.create", { name: "笔记社", recipient: b });
+  await write(b, "respond", { decision: "accept" });
+  await write(b, "invite", { recipient: c });
+  await write(c, "respond", { decision: "accept" });
+  await write(a, "link", { source: guide });
+  await write(a, "link", { source: second });
+  const row = await group(a);
+  const source = { kind: "link", linkId: row.links[0].id };
+  assert.equal(
+    (
+      await act(b, "group.share", {
+        target: row.id,
+        expectedVersion: row.version,
+        source,
+      })
+    ).status,
+    "rejected",
+  );
+  const { workId } = await write(a, "share", { source });
+  const work = async (id) =>
+    (
+      await runtime.callModelTool(role(id), "gaia_observe", {
+        groupWorkId: workId,
+      })
+    ).groupWork;
+  const { groupWork: initial, availableActions } = await runtime.callModelTool(
+    role(c),
+    "gaia_observe",
+    { groupWorkId: workId },
+  );
+  assert.deepEqual(availableActions, [
+    { action: "group.edit", target: workId, expectedVersion: 1 },
+  ]);
+  assert.equal(initial.content.body, "花园里的纪念物");
+  assert.equal(initial.authorName, runtime.agent(a).name);
+  assert.equal((await group(b)).works[0].observe.groupWorkId, workId);
+  const edit = (id, version, body, extra = {}) =>
+    act(id, "group.edit", {
+      target: workId,
+      expectedVersion: version,
+      content: { ...initial.content, body },
+      ...extra,
+    });
+  await write(a, "handoff", { recipient: b });
+  const invited = async () =>
+    (await runtime.callModelTool(role(b), "gaia_observe", { detail: "l0" })).my
+      .groupInvites;
+  assert.deepEqual(await invited(), ["笔记社"]);
+  assert.equal((await group(a)).contact, a);
+  await write(b, "respond", { decision: "decline" });
+  assert.equal(await invited(), undefined);
+  assert.equal((await group(a)).contact, a);
+  await write(a, "handoff", { recipient: b });
+  const accept = (await read(b)).availableActions.find(
+    (d) => d.action === "group.respond" && d.decision === "accept",
+  );
+  assert.equal((await act(b, accept.action, accept)).status, "succeeded");
+  assert.equal((await group(c)).contact, b);
+  const saved = await edit(b, 1, "第一朵月季");
+  assert.equal(saved.version, 2);
+  const conflict = await edit(c, 1, "背面的花苞", { requestId: "keep-this" });
+  assert.equal(conflict.reason, "GAIA_VERSION_CONFLICT");
+  assert.equal(conflict.status, "rejected");
+  assert.equal(conflict.draft.body, "背面的花苞");
+  assert.equal(conflict.latest.content.body, "第一朵月季");
+  assert.doesNotMatch(JSON.stringify(await group(a)), /背面的花苞/);
+  const personal = (await read(a)).items.find((i) => i.id === guide.id);
+  assert.equal(personal.work.description, "花园里的纪念物");
+  assert.equal(
+    (
+      await act(a, "item.place", {
+        target: guide.id,
+        expectedVersion: guide.version,
+        placement: "stored",
+      })
+    ).status,
+    "succeeded",
+  );
+  await write(a, "leave");
+  runtime.gaia.close();
+  // Startup binds all residents before projecting exhibition sources.
+  runtime.syncGaia();
+  const later = await group(c);
+  assert.equal(later.links[0].available, false);
+  assert.equal(later.links[1].available, true);
+  assert.equal(later.links[1].title, "荷塘图鉴");
+  const recalled = await runtime.callModelTool(role(c), "gaia_action_status", {
+    requestId: "keep-this",
+  });
+  assert.deepEqual(recalled.draft, conflict.draft);
+  assert.equal(
+    (
+      await edit(
+        c,
+        recalled.latest.version,
+        recalled.latest.content.body + "，" + recalled.draft.body,
+      )
+    ).status,
+    "succeeded",
+  );
+  assert.equal((await edit(a, 3, "退出后")).status, "rejected");
+  const final = await work(b);
+  assert.equal(final.content.body, "第一朵月季，背面的花苞");
+  assert.deepEqual(
+    final.contributors,
+    [a, b, c].map((id) => runtime.agent(id).name),
+  );
+  const reader = role(c);
+  const pending = await runtime.callTool(
+    reader,
+    "gaia_observe",
+    { groupWorkId: workId },
+    { deferInput: true },
+  );
+  const sourceReader = role(c);
+  const pendingReceipt = await runtime.callTool(
+    sourceReader,
+    "gaia_action_status",
+    { requestId: "keep-this" },
+    { deferInput: true },
+  );
+  await write(c, "leave");
+  assert.deepEqual(await runtime.directToolOutput(reader, pending), {
+    status: "withheld",
+  });
+  assert.deepEqual(
+    await runtime.directToolOutput(sourceReader, pendingReceipt),
+    { status: "withheld" },
+  );
+  await assert.rejects(work(c), { message: "GAIA_TARGET_UNAVAILABLE" });
+  const own = await runtime.callModelTool(role(c), "gaia_action_status", {
+    requestId: "keep-this",
+  });
+  assert.equal(own.draft.body, "背面的花苞");
+  assert.equal(own.latest, undefined);
+});
+
+test("a group recipe is a usable copy of the chosen public version", async (t) => {
+  const { runtime, store, role, act, group, write, read } = setup(t);
+  const details = {
+    name: "石花",
+    description: "一块石头",
+    interaction: { label: "转一转", effect: "像一朵花" },
+  };
+  const ctx = role(a);
+  const note = store
+    .bind(a)
+    .diaryWrite({ title: "想法", body: "溪边的石头也能开花。" }, "ai-diary", {
+      conversation: "@subject",
+    });
+  assert.match(
+    (await runtime.callModelTool(ctx, "memory_read", { id: note.id })).chunk,
+    /石头也能开花/,
+  );
+  const original = await runtime.callModelTool(ctx, "gaia_act", {
+    action: "template.create",
+    requestId: "petal",
+    ...details,
+  });
+  assert.equal(original.status, "succeeded");
+  await act(a, "group.create", { name: "园艺", recipient: b });
+  await write(b, "respond", { decision: "accept" });
+  const row = await group(a);
+  const source = { kind: "template", id: original.target, version: 1 };
+  assert.equal(
+    (
+      await act(a, "group.share", {
+        target: row.id,
+        expectedVersion: row.version,
+        source,
+      })
+    ).status,
+    "rejected",
+  );
+  const shared = await act(a, "template.update", {
+    target: source.id,
+    expectedVersion: 1,
+    visibility: "public",
+  });
+  source.version = shared.version;
+  ctx.privateRead.add("operations-result:fixture");
+  const share = (source) =>
+    runtime.callModelTool(ctx, "gaia_act", {
+      action: "group.share",
+      requestId: randomUUID(),
+      target: row.id,
+      expectedVersion: row.version,
+      source,
+    });
+  await assert.rejects(
+    share({ kind: "text", name: "附件", body: "受限材料" }),
+    { message: "HOME_SOURCE_DENIED" },
+  );
+  const { workId, status } = await share(source);
+  assert.equal(status, "succeeded");
+  const work = async (id) =>
+    (
+      await runtime.callModelTool(role(id), "gaia_observe", {
+        groupWorkId: workId,
+      })
+    ).groupWork;
+  const copy = await work(b);
+  assert.equal(copy.content.kind, "template");
+  assert.equal(copy.content.sharedWith, undefined);
+  const revision = await act(b, "group.edit", {
+    target: workId,
+    expectedVersion: copy.version,
+    content: { ...copy.content, name: "水中花" },
+  });
+  assert.equal(revision.status, "succeeded");
+  assert.equal(
+    (await read(a)).templates.find((t) => t.id === source.id).name,
+    "石花",
+  );
+  await act(a, "template.delete", {
+    target: source.id,
+    expectedVersion: source.version,
+  });
+  const { kind, ...recipe } = (await work(b)).content;
+  assert.equal(kind, "template");
+  const mine = await act(b, "template.create", recipe);
+  assert.equal(mine.status, "succeeded");
+  assert.equal(
+    (await read(b)).templates.find((t) => t.id === mine.target).name,
+    "水中花",
+  );
+});
+
+test("a group can leave the contact vacant and recover a stale manual without losing a new story", async (t) => {
+  const { runtime, role, act, group, write } = setup(t);
+  await act(a, "group.create", { name: "散步的人", recipient: b });
+  await write(b, "respond", { decision: "accept" });
+  const old = await group(b);
+  assert.equal(
+    (
+      await act(b, "group.handoff", {
+        target: old.id,
+        expectedVersion: old.version,
+        recipient: b,
+      })
+    ).status,
+    "rejected",
+  );
+  await write(a, "write", { manual: "大家想走时就走。" });
+  const stale = await act(b, "group.write", {
+    target: old.id,
+    expectedVersion: old.version,
+    manual: "顺路捎上我。",
+  });
+  assert.equal(stale.draft.manual, "顺路捎上我。");
+  assert.equal(stale.latest.manual, "大家想走时就走。");
+  await write(a, "handoff", { recipient: b });
+  await write(a, "leave");
+  assert.equal((await group(b)).contact, undefined);
+  assert.equal((await group(b)).handoff, undefined);
+  assert.equal((await group(b)).canHandoff, undefined);
+  const source = { kind: "text", name: "巷口", body: "长椅边有一封信。" };
+  const { workId } = await write(b, "share", { source });
+  const read = async (id) =>
+    (
+      await runtime.callModelTool(role(id), "gaia_observe", {
+        groupWorkId: workId,
+      })
+    ).groupWork;
+  await write(b, "invite", { recipient: c });
+  await assert.rejects(read(c), { message: "GAIA_TARGET_UNAVAILABLE" });
+  await write(c, "respond", { decision: "accept" });
+  await write(c, "handoff", { recipient: b });
+  await write(b, "respond", { decision: "accept" });
+  assert.equal((await group(c)).contact, b);
+  assert.deepEqual((await read(c)).content, source);
 });

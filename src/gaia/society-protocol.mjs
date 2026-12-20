@@ -126,6 +126,11 @@ export const humanGameCommand = z.strictObject({
   gameVersion: play.gameVersion.optional(),
 });
 const groupManual = z.string().trim().min(1).max(1200);
+const sharedText = z.strictObject({
+  kind: z.literal("text"),
+  name: identity.name,
+  body: groupManual,
+});
 const exhibitSource = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("item"),
@@ -150,6 +155,26 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
   existing("group.invite").extend({ recipient: agent }),
   existing("group.respond").extend({ decision: z.enum(["accept", "decline"]) }),
   existing("group.write").extend({ manual: groupManual }),
+  existing("group.handoff").extend({ recipient: agent }),
+  existing("group.share").extend({
+    source: z.discriminatedUnion("kind", [
+      sharedText,
+      z.strictObject({ kind: z.literal("link"), linkId: key }),
+      z.strictObject({
+        kind: z.literal("template"),
+        id: key,
+        version: target.expectedVersion,
+      }),
+    ]),
+  }),
+  existing("group.edit").extend({
+    content: z.discriminatedUnion("kind", [
+      sharedText,
+      recipe
+        .omit({ visibility: true, sharedWith: true })
+        .extend({ kind: z.literal("template") }),
+    ]),
+  }),
   existing("group.leave"),
   existing("group.link").extend({ source: exhibitSource }),
   existing("group.unlink").extend({ linkId: key }),

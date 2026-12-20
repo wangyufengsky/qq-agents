@@ -6,7 +6,7 @@ import {
 } from "./commissions.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
-import { groupsFor, groupAction } from "./groups.mjs";
+import { groupsFor, groupAction, withGroupRevision } from "./groups.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
 import { standAction, standLoans } from "./stand-loans.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
@@ -79,7 +79,7 @@ function visibleReceipt(db, avatar, result) {
       .get(result.eventSeq, avatar)
   )
     throw Error("GAIA_ACTION_NOT_FOUND");
-  return projectPlay(db, avatar, result);
+  return withGroupRevision(db, avatar, projectPlay(db, avatar, result));
 }
 
 /** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {string} requestId */
@@ -166,7 +166,11 @@ export function societyAct(
     db.prepare(
       "INSERT INTO avatar_receipts(avatar_id,request_id,digest,result) VALUES(?,?,?,?)",
     ).run(actor.avatar, args.requestId, digest, JSON.stringify(result));
-    return projectPlay(db, actor.avatar, result);
+    return withGroupRevision(
+      db,
+      actor.avatar,
+      projectPlay(db, actor.avatar, result),
+    );
   });
   if (!outcome) throw Error("GAIA_BACKLOG_PENDING");
   return outcome;
@@ -385,10 +389,14 @@ function drafts(
       ...parameters,
     });
   for (const group of groups) {
-    if (group.invited) {
+    if (group.invited || ("canRespond" in group && group.canRespond)) {
       for (const decision of ["accept", "decline"])
         add("group.respond", group, { decision });
-    } else {
+    }
+    if (!group.invited) {
+      if ("canHandoff" in group && group.canHandoff)
+        add("group.handoff", group);
+      add("group.share", group);
       add("group.invite", group);
       add("group.write", group);
       add("group.link", group);
