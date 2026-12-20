@@ -65,6 +65,8 @@ node --test --test-timeout=120000 --test-name-pattern="tea trial" test/astral-ma
 3. 在 `creation.scenes.proposals` 查看还差几份 `woodNeeded`。出齐后，原在场选民可以 `construct.vote`。同意过半且位置仍可用，才会扣料建好。两位出料人都可用 `construct.withdraw` 撤回未决提案，撤回、过期、否决或场地变动都不损失木料。
 4. 建好后可以[投稿和翻看](GAIA-SOCIETY.md#公共展架)。无需新建空间、设管理员或定时运行模型。
 
+建成事件 `creation.shelf.built` 按实际扣料记录两位出料者。各自收到建成事实后，本人的 `gaia.experience` 才会在可选的 `coActors` 里保存另一位的 `agentId` 和 `generation`。只投票或画图的人仍能看到获准的历史。旧事件缺少扣料人信息时保留原事实，不按参与名单推算。和已绑定的同伴在 QQ 相遇时，可按[别处近况](MEMORY-DESIGN.md#别处近况)接回这次合作。
+
 ## 编写与维护清单
 
 `schemaVersion` 是清单协议版本，初版为 1。`packId` 和正整数 `version` 共同标识一个不可改写的版本。SDK 由[可执行示例](../src/gaia/packs/rose.json)、[严格 schema](../src/gaia/pack-protocol.mjs)、上述验证命令及[兼容性测试](../test/gaia-world-packs.test.mjs)组成。

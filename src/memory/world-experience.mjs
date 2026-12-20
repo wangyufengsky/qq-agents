@@ -274,6 +274,44 @@ export function confirmedSocietyFact(
   }
 }
 
+/** The same source check is used at personal delivery and later when suggesting a partner.
+ * @param {any} runtime @param {string} agentId @param {string} worldId @param {SocietyFact | undefined} seen
+ * @returns {{agentId:string,generation:string}|undefined} */
+export function shelfPartner(runtime, agentId, worldId, seen) {
+  if (seen?.type !== "creation.shelf.built" || seen.relation !== "participant")
+    return;
+  try {
+    const generation = runtime.home.generation(agentId);
+    const donors = runtime.gaia.readHistory(
+      (/** @type {import("node:sqlite").DatabaseSync} */ db) =>
+        db
+          .prepare(
+            `SELECT json_extract(e.payload,'$.donors') AS donors
+         FROM events e JOIN society_event_audiences a ON e.seq=a.seq
+         WHERE e.seq=? AND a.root_seq=? AND e.type='creation.shelf.built'
+           AND EXISTS (SELECT 1 FROM world WHERE id=?)`,
+          )
+          .get(seen.seq, seen.rootSeq, worldId)?.donors,
+    );
+    if (typeof donors !== "string") return;
+    const paid = JSON.parse(donors);
+    if (
+      !Array.isArray(paid) ||
+      paid.length !== 2 ||
+      !paid.some((x) => x?.agentId === agentId && x.generation === generation)
+    )
+      return;
+    const peer = paid.find((x) => x?.agentId !== agentId);
+    if (
+      typeof peer?.agentId === "string" &&
+      typeof peer.generation === "string"
+    )
+      return { agentId: peer.agentId, generation: peer.generation };
+  } catch {
+    // Missing attribution must not make a previously delivered fact unreadable.
+  }
+}
+
 /** Read the exact committed care fact under the original role's identity.
  * @param {any} runtime @param {string} agentId @param {unknown} id @param {unknown} worldId */
 export function gardenCareFact(runtime, agentId, id, worldId) {

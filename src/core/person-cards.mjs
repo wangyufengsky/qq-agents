@@ -249,6 +249,7 @@ export function personItemsForTurn(memory, conversation, items, options) {
   );
   const available = [...results, ...memory.identity.openPersonItems()];
   const listed = [],
+    /** @type {string[]} */ evidence = [],
     /** @type {Record<string, number>} */ more = {};
   const personIds =
     options.personIds ??
@@ -272,11 +273,17 @@ export function personItemsForTurn(memory, conversation, items, options) {
     );
     for (const x of unseen.slice(0, Math.max(0, room))) {
       listed.push(personItemBrief(memory, conversation, x));
+      evidence.push(...(x.evidence ?? []));
     }
     if (unseen.length > Math.max(0, room))
       more[personId] = unseen.length - Math.max(0, room);
   }
-  return { items: listed, shown: recordPersonItems(shown, listed), more };
+  return {
+    items: listed,
+    shown: recordPersonItems(shown, listed),
+    more,
+    evidence,
+  };
 }
 
 /** An item the agent just wrote is already known to this session. @param {any} memory @param {string} conversation @param {any} item */

@@ -175,6 +175,7 @@ export class MemoryStore {
       CREATE INDEX IF NOT EXISTS events_scene ON events(agent_id,connection_id,conversation,seq);
       CREATE INDEX IF NOT EXISTS events_message_ref ON events(agent_id,connection_id,conversation,message_id);
       CREATE INDEX IF NOT EXISTS events_people ON events(agent_id,sender_id,occurred_at);
+      CREATE INDEX IF NOT EXISTS events_gaia_observed ON events(agent_id,observed_at,seq) WHERE conversation='@gaia' AND kind='gaia.experience';
       CREATE TABLE IF NOT EXISTS diaries(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,revision INTEGER NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,metadata TEXT NOT NULL,origin TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS diaries_agent ON diaries(agent_id,updated_at);
       CREATE TABLE IF NOT EXISTS diary_revisions(id TEXT NOT NULL,revision INTEGER NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,metadata TEXT NOT NULL,written_at TEXT NOT NULL,PRIMARY KEY(id,revision),FOREIGN KEY(id) REFERENCES diaries(id));

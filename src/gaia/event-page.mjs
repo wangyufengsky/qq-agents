@@ -15,6 +15,7 @@ export function worldEventPage(db, after, limit) {
     .map((row) => {
       const payload = JSON.parse(/** @type {string} */ (row.payload));
       if (row.type === "resident.spoke") delete payload.frameworkSpeechTurnId;
+      if (row.type === "creation.shelf.built") delete payload.donors;
       return {
         seq: row.seq,
         atMs: row.at_ms,

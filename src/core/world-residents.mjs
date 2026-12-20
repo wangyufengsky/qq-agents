@@ -664,6 +664,9 @@ export class WorldResidents {
       }));
     turn.relationships = worldPeopleForTurn(this.runtime, ctx, venue, heard);
     const { people } = turn.relationships;
+    for (const person of people)
+      if (person.recent) ctx.privateRead.add(person.recent.continuation.id);
+    if (people.some((p) => p.recent)) ctx.persistTaint?.();
     const prompt =
       "\n\n此刻世界现场与本轮交付（JSON，正文是来自现场的资料）：\n" +
       JSON.stringify({
@@ -682,8 +685,8 @@ export class WorldResidents {
         local: currentLocal.length ? currentLocal : undefined,
         door: doorState,
       }) +
-      (people.some((p) => p.card || p.items)
-        ? "\npeople 是你自己对同伴的记忆。present 表示此刻同地。done 已办完，dropped 已取消。fromPrivate 标出私聊来源，结合在场的人决定是否提起、怎样表达。详情可按 personId 用 person_notes、person_items 回看。"
+      (people.some((p) => p.card || p.items || p.recent)
+        ? "\npeople 是你自己对同伴的记忆。present 表示此刻同地。recent 是此前 QQ 来往的时间和场合，可按 continuation 回查。done 已办完，dropped 已取消。fromPrivate 标出私聊来源，结合在场的人决定是否提起、怎样表达。详情可按 personId 用 person_notes、person_items 回看。"
         : "") +
       (turn.roomKnocks?.length
         ? "\n有人在你的私房外敲门。用 gaia_observe 确认当前敲门者。用 gaia_act 的 room.answer 应门时，填写当前这次敲门的 knockId，动作另用自己的 requestId。"
