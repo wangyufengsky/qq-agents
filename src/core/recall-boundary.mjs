@@ -11,7 +11,10 @@ import {
   worldExperienceSocietySource,
 } from "../memory/world-experience.mjs";
 import { WORLD } from "./world-scope.mjs";
-import { residentSpeechWasPresented } from "../gaia/resident-signals.mjs";
+import {
+  residentSpeechWasPresented,
+  residentSpeechWasPublished,
+} from "../gaia/resident-signals.mjs";
 import {
   hasRecallNotice,
   messageWithdrawal,
@@ -112,7 +115,7 @@ export function recallBoundary(
       const stored = prepared(
         runtime.memory.db,
         `SELECT conversation,origin,direction,kind,payload,body FROM events WHERE agent_id=? AND id=?
-          AND (kind='gaia.heard' OR conversation='@desktop' OR conversation LIKE '@desktop-%')`,
+          AND (kind IN ('gaia.heard','gaia.spoke') OR conversation='@desktop' OR conversation LIKE '@desktop-%')`,
       ).get(ctx.agentId, id);
       let current = true;
       if (stored && desktopArchive.test(stored.conversation))
@@ -122,7 +125,7 @@ export function recallBoundary(
         if (
           stored.conversation === "@world" &&
           stored.origin === "gaia" &&
-          stored.direction === "in"
+          stored.direction === (stored.kind === "gaia.spoke" ? "out" : "in")
         ) {
           try {
             const source = JSON.parse(stored.payload);
@@ -131,7 +134,9 @@ export function recallBoundary(
               presence?.worldId === source.worldId &&
               presence?.generation === source.generation &&
               runtime.gaia.readHistory((db) =>
-                residentSpeechWasPresented(
+                (stored.kind === "gaia.spoke"
+                  ? residentSpeechWasPublished
+                  : residentSpeechWasPresented)(
                   db,
                   ctx.agentId,
                   source,

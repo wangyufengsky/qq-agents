@@ -89,7 +89,7 @@ export const astralPostHelp =
 
 export const gaiaDefinitions = {
   gaia_say: [
-    "每个世界回合最多发表一条新发言。地点是本次 @world 回合开始时所在的地点。提交时仍须处于同一次在场。世界按提交瞬间同地居民确定听众。callResident 可填当前在场居民 ID，叫住两格内的漫步者，发言仍由在场听众听见。自然语言回答不会发表，也可以沉默。管理员房间可附自己的花园快照 mediaId。回执丢失时用相同 requestId、正文和附件重查；也可用 gaia_action_status 确认。",
+    "每个世界回合最多发表一条新发言。地点是本次 @world 回合开始时所在的地点。提交时仍须处于同一次在场。世界按发表瞬间同地居民确定听众。成功后可用回执的 recordId 作为 person_note 或 person_item 的依据。向听众中的同伴交代后可当场用它更新选定的约定，多人在场也无需点名或等待回应。callResident 可填当前在场居民 ID，仅用来叫住两格内的漫步者，发言仍由在场听众听见。自然语言回答不会发表，也可以沉默。管理员房间可附自己的花园快照 mediaId。回执丢失或缺 recordId 时用相同 requestId、正文和附件重查；也可用 gaia_action_status 确认。",
     z.strictObject({
       requestId,
       text: z.string().trim().max(1000),

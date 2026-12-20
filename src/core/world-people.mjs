@@ -1,6 +1,12 @@
 // @ts-check
 import { identityAnchors } from "./prompts.mjs";
-import { personCardsForTurn, personItemBrief } from "./person-cards.mjs";
+import {
+  personCardsForTurn,
+  personItemBrief,
+  pendingPromiseResult,
+  recordPersonItems,
+  retainedPersonItems,
+} from "./person-cards.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { WORLD } from "./world-scope.mjs";
 
@@ -101,8 +107,9 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
     const unseen = memory.identity
       .personItems(personId)
       .filter((/** @type {any} */ x) => {
-        if (x.status !== "open") return false;
         const seen = state.personItemsShown?.[x.id];
+        if (x.status !== "open")
+          return pendingPromiseResult(x, seen) && allowed(x);
         if (meeting && x.kind === "promise") return allowed(x);
         if (
           seen === x.revision ||
@@ -116,7 +123,9 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
     candidates.push({
       speech,
       meeting,
-      hasPromise: selected.some((x) => x.kind === "promise"),
+      hasPromise: selected.some(
+        (x) => x.kind === "promise" && x.status === "open",
+      ),
       hasContent: !!card || !!selected.length,
       seenKey: shown[personId],
       person: {
@@ -168,9 +177,12 @@ export function commitWorldPeople(memory, ctx) {
         ]
       : [],
   );
-  const items = people
-    .flatMap((p) => p.items ?? [])
-    .map(({ id, revision }) => ({ id, revision }));
+  const displayed = people.flatMap((p) => p.items ?? []);
+  const items = displayed.map(({ id, revision }) => ({ id, revision }));
+  const { shown } = retainedPersonItems(
+    memory,
+    ctx.initialSession ? {} : state.personItemsShown,
+  );
   memory.store.transaction(() => {
     memory.setState(WORLD, {
       ...state,
@@ -179,10 +191,7 @@ export function commitWorldPeople(memory, ctx) {
         ...(!ctx.initialSession && state.personCardsShown),
         ...cardKeys,
       },
-      personItemsShown: {
-        ...(!ctx.initialSession && state.personItemsShown),
-        ...Object.fromEntries(items.map((x) => [x.id, x.revision])),
-      },
+      personItemsShown: recordPersonItems(shown, displayed),
     });
     if (cards.length || items.length)
       memory.identity.put("model_turns", {

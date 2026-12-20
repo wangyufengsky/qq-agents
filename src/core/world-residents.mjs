@@ -10,11 +10,11 @@ import { isEmptyDesktopGrantListing } from "../home/desktop-local-grant.mjs";
 import { gardenSnapshotAttachment } from "../home/desktop-attachments.mjs";
 import { gaiaRestInputSchema } from "../tools/gaia-definitions.mjs";
 import { mediaLease, privateTurnResult } from "../tools/media-lease.mjs";
-import { ADMIN_ROOM } from "../gaia/resident-signals.mjs";
+import { ADMIN_ROOM, residentPublication } from "../gaia/resident-signals.mjs";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import { retireSession } from "./session-records.mjs";
-import { visitSpeechId, WORLD } from "./world-scope.mjs";
+import { heardArchiveKey, visitSpeechId, WORLD } from "./world-scope.mjs";
 import { worldPeopleForTurn, commitWorldPeople } from "./world-people.mjs";
 import { roleRest, roleTurnBusy } from "./role-rest.mjs";
 import { worldProposalFeedbackPending } from "./world-proposal-dispatch.mjs";
@@ -622,19 +622,26 @@ export class WorldResidents {
     ctx.worldTurn.submitting = true;
     const earlier = ctx.initialSession ? this.recentHeard(presence) : undefined;
     let heardInput = ctx.worldAttachments?.messages ?? heard;
-    if (ctx.allowedTools?.includes(DESKTOP_ROLE_MAIL)) {
+    const mail = ctx.allowedTools?.includes(DESKTOP_ROLE_MAIL);
+    if (
+      mail ||
+      ctx.allowedTools?.some(
+        (name) => name === "person_note" || name === "person_item",
+      )
+    ) {
       heardInput = heardInput.map((item) => ({
         ...item,
         sourceId: "heard:" + item.eventSeq,
       }));
-      ctx.desktopRoleMailSources = heardInput.map(
-        ({ sourceId, eventSeq, text }) => ({
-          sourceId,
-          eventSeq,
-          text,
-          kind: "world-heard",
-        }),
-      );
+      if (mail)
+        ctx.desktopRoleMailSources = heardInput.map(
+          ({ sourceId, eventSeq, text }) => ({
+            sourceId,
+            eventSeq,
+            text,
+            kind: "world-heard",
+          }),
+        );
     }
     const adminHeard = new Map();
     for (const item of heardInput) {
@@ -676,7 +683,7 @@ export class WorldResidents {
         door: doorState,
       }) +
       (people.some((p) => p.card || p.items)
-        ? "\npeople 是你自己对同伴的记忆。present 表示此刻同地。fromPrivate 标出私聊来源，结合在场的人决定是否提起、怎样表达。详情可按 personId 用 person_notes、person_items 回看。"
+        ? "\npeople 是你自己对同伴的记忆。present 表示此刻同地。done 已办完，dropped 已取消。fromPrivate 标出私聊来源，结合在场的人决定是否提起、怎样表达。详情可按 personId 用 person_notes、person_items 回看。"
         : "") +
       (turn.roomKnocks?.length
         ? "\n有人在你的私房外敲门。用 gaia_observe 确认当前敲门者。用 gaia_act 的 room.answer 应门时，填写当前这次敲门的 knockId，动作另用自己的 requestId。"
@@ -715,7 +722,7 @@ export class WorldResidents {
     memory.store.transaction(() => {
       for (const item of heard) {
         memory.append({
-          dedupe: `gaia-resident:${presence.worldId}:${presence.generation}:${item.eventSeq}`,
+          dedupe: heardArchiveKey(presence, item.eventSeq),
           conversation: WORLD,
           kind: "gaia.heard",
           direction: "in",
@@ -955,27 +962,53 @@ export class WorldResidents {
       ctx.turnId,
     );
     turn.speechRequest = speech.requestId;
-    const published = turn.world.db
-      .prepare(
-        `SELECT m.wall_ms AS at, m.text FROM resident_speech m
-      JOIN events e ON e.seq=m.event_seq
-      WHERE m.event_seq=? AND m.sender_id=? AND m.sender_generation=?
-        AND json_extract(e.payload,'$.frameworkSpeechTurnId')=?`,
-      )
-      .get(receipt.eventSeq, ctx.agentId, turn.presence.generation, ctx.turnId);
-    if (!published) return receipt;
-    const { identity } = this.runtime.memory.bind(ctx.agentId);
-    const record = identity.get("model_turns", ctx.turnId);
-    if (!record.worldSpeech)
-      identity.put("model_turns", {
-        ...record,
-        worldSpeech: {
-          worldId: receipt.worldId,
-          eventSeq: receipt.eventSeq,
-          ...published,
-        },
+    // Publishing has committed. A missing memory projection must never turn
+    // that success into a second publication attempt.
+    const memory = this.runtime.memory.bind(ctx.agentId);
+    const warn = () =>
+      this.runtime.diagnostics.report(Error("GAIA_SPEECH_ARCHIVE_FAILED"), {
+        component: "runtime",
       });
-    return receipt;
+    try {
+      const published = residentPublication(turn.world.db, ctx.agentId, {
+        worldId: receipt.worldId,
+        generation: turn.presence.generation,
+        eventSeq: receipt.eventSeq,
+      });
+      if (!published?.turnId) return receipt;
+      const { text, turnId, source } = published;
+      try {
+        // A receipt replay can repair the original transcript, never claim it.
+        const record = memory.identity.get("model_turns", turnId);
+        if (record?.conversation === WORLD && !record.worldSpeech)
+          memory.identity.put("model_turns", {
+            ...record,
+            worldSpeech: {
+              worldId: source.worldId,
+              eventSeq: source.eventSeq,
+              at: source.wallMs,
+              text,
+            },
+          });
+      } catch {
+        warn();
+      }
+      const { id } = memory.append({
+        dedupe: `gaia-spoke:${source.worldId}:${source.generation}:${source.eventSeq}`,
+        conversation: WORLD,
+        kind: "gaia.spoke",
+        direction: "out",
+        origin: "gaia",
+        senderId: ctx.agentId,
+        body: text,
+        occurredAt: new Date(source.wallMs).toISOString(),
+        payload: source,
+      });
+      return { ...receipt, recordId: id };
+    } catch {
+      warn();
+      return receipt;
+    }
   }
 
   door(ctx, command) {
