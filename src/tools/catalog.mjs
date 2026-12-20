@@ -44,7 +44,7 @@ import {
 } from "./names.mjs";
 import { memoryRecallPolicy } from "../core/functional-agents.mjs";
 import { allowed } from "../core/policy.mjs";
-import { toolSpecs } from "./specs.mjs";
+import { toolSpecs, visibleTool } from "./specs.mjs";
 import { canUseDraftTool } from "../core/draft-input.mjs";
 import { profileConversation } from "../core/profile.mjs";
 import { CHAT_MIND_TOOLS } from "./mind.mjs";
@@ -111,8 +111,8 @@ export function scopedCatalog(runtime, ctx, input) {
   const current = restricted
     ? restricted.map(({ name }) => name)
     : runtime.toolsForContext(a, ctx);
-  const allowed = (ctx.allowedTools || current).filter((n) =>
-    current.includes(n),
+  const allowed = (ctx.allowedTools || current).filter(
+    (n) => current.includes(n) && visibleTool(n, !!ctx.worldTurn),
   );
   if (args.names?.some((n) => !allowed.includes(n)))
     throw Error("TOOL_DISABLED");
@@ -129,6 +129,7 @@ export function scopedCatalog(runtime, ctx, input) {
     tools: (restricted
       ? names.map((name) => restricted.find((spec) => spec.name === name))
       : toolSpecs(names, {
+          worldTurn: !!ctx.worldTurn,
           worldMail:
             (ctx.conversation === WORLD || ctx.conversation === "@subject") &&
             runtime.desktopRoleMailbox.unified(a.id),

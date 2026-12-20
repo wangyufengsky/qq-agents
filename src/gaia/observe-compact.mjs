@@ -32,7 +32,7 @@ import { flowerShow } from "./stand-loans.mjs";
 import { astralGathering, astralWishes } from "./astral-seasonal.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
-/** @typedef {{worldId:string,place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView>,availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown,pastryDonation?:unknown}} ProjectedView */
+/** @typedef {{worldId:string,place:{id:string,label:string},avatar:{id:string,version:number},logicalMs:number,astral:ReturnType<typeof localAstralView> & {post?:{hint:string,draft?:unknown}},availableActions:{action:string,target?:string,operation?:string,vendorVisitId?:number}[],exits:{id:string,label:string,ownerAgentId?:string}[],residents?:{id:string,agentId:string,name:string}[],services:unknown,society:unknown,creation:unknown,pastryDonation?:unknown}} ProjectedView */
 
 /** @param {Db} db @param {{place:{id:string},avatar:{id:string}}} view @param {string} agentId */
 export function localAstralView(db, view, agentId) {
@@ -374,7 +374,10 @@ export function compactAstralObservation(
         }),
       ),
       ...(view.astral.transits && { transits: view.astral.transits }),
-      ...(view.astral.postOffice && { postOffice: true }),
+      ...(view.astral.postOffice && {
+        postOffice: true,
+        post: view.astral.post,
+      }),
       ...(view.astral.innPlaque && { innPlaque: view.astral.innPlaque }),
       ...(view.astral.litWindows && { litWindows: view.astral.litWindows }),
       landmarks: [

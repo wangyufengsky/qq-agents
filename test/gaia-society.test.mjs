@@ -917,6 +917,7 @@ test("Continuum counter, recovery, independent transfer, expiry and one opening"
   const counter = succeeded(
     command(f, guest, "exhibition.reschedule", start, { fromMs: 9000 }),
   );
+  assert.equal(f.view(owner).exhibitions[0].invitationHint, undefined);
   const accept = { decision: "accept", requestId: randomUUID() };
   const agreed = succeeded(
     command(f, owner, "exhibition.respond", counter, accept),
@@ -2699,4 +2700,39 @@ test("Industry inspects a native stand by pinned label without attributing it to
   succeeded(
     command(f, owner, "commission.respond", delivered, { decision: "confirm" }),
   );
+});
+
+test("an organizer can contribute while one invitation is unanswered and invite another only after withdrawal", (t) => {
+  const f = fixture(t);
+  jointResult(f);
+  const start = succeeded(
+    f.act(owner, "exhibition.create", {
+      theme: "月亮",
+      placeId: "garden",
+      recipient: guest,
+    }),
+  );
+  const show = () => f.view(owner).exhibitions[0];
+  assert.equal(show().canInvite, false);
+  assert.match(show().invitationHint, /等一位搭档.*两人.*投稿/);
+  // Waiting is context for an organizer who looks, not a request to act again.
+  assert.deepEqual(
+    residentExhibitionTodos(f.world.db, f.world.observe(owner).avatar.id, 100),
+    [],
+  );
+  rejected(
+    command(f, owner, "exhibition.invite", start, { recipient: other }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  assert.deepEqual(f.view(other).exhibitions, []);
+  const entry = exhibitItem(f, owner, start);
+  const canceled = succeeded(
+    command(f, owner, "exhibition.cancel_invite", entry),
+  );
+  assert.equal(show().canInvite, true);
+  assert.equal(show().invitationHint, undefined);
+  succeeded(
+    command(f, owner, "exhibition.invite", canceled, { recipient: other }),
+  );
+  assert.equal(f.view(other).exhibitions[0].id, show().id);
 });

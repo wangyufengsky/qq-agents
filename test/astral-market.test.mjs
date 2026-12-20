@@ -5518,6 +5518,46 @@ test("resident postal tools list actual library entries, reject a walking dispat
     world.db.prepare("SELECT due_ms FROM astral_avatar_journeys").get().due_ms;
   f.advance(due());
   assert.equal(world.residentPresence(a).placeId, placeId);
+  const { scopedCatalog } = await import("../src/tools/catalog.mjs");
+  const { inlineGaia } = await import("./fixtures/gaia-wire.mjs");
+  const examine = async (ctx) => {
+    const schema = scopedCatalog(runtime, ctx, { names: ["gaia_act"] })
+      .tools[0];
+    const branch = schema.inputSchema.oneOf.filter(
+      (x) => x.properties.action.const === "astral.post",
+    );
+    const seen = (await inlineGaia(runtime, ctx, { detail: "l0" })).seen;
+    assert.equal(seen.postOffice, true);
+    if (ctx.worldTurn) {
+      assert.equal(branch.length, 4);
+      assert.match(schema.description, /read 和 books 不带 requestId/);
+      assert.deepEqual(seen.post.draft, {
+        action: "astral.post",
+        operation: "read",
+      });
+      const receipt = await inlineGaia(
+        runtime,
+        ctx,
+        seen.post.draft,
+        "gaia_act",
+      );
+      assert.equal(receipt.bottle, undefined);
+      ctx.allowedTools = ["gaia_observe"];
+      assert.equal(
+        (await inlineGaia(runtime, ctx, { detail: "l0" })).seen.post.draft,
+        undefined,
+      );
+    } else {
+      assert.equal(branch.length, 0);
+      assert.equal(seen.post.draft, undefined);
+      assert.match(seen.post.hint, /世界回合/);
+    }
+  };
+  await runtime.withContext(a, "@subject", examine);
+  await runtime.withContext(a, "@world", (ctx) => {
+    ctx.worldTurn = { world, presence: world.residentPresence(a) };
+    return examine(ctx);
+  });
   const books = await post("books");
   assert.deepEqual(books, { items: [{ id: bookId, title }], nextOffset: null });
   const write = {
@@ -6846,10 +6886,18 @@ test("Forge protected context can inherit, replay and narrow sharing without sub
     });
   const made = await send("template.craft", 1);
   assert.equal(made.status, "succeeded");
-  await assert.rejects(
-    send("template.craft", 1, { name: "私稿" }),
-    /HOME_SOURCE_DENIED/,
+  const { safeToolFailure } = await import("../src/tools/errors.mjs");
+  await assert.rejects(send("template.craft", 1, { name: "私稿" }), (e) => {
+    const error = safeToolFailure(e);
+    assert.equal(error.code, "HOME_SOURCE_DENIED");
+    assert.match(error.hint, /继续观察/);
+    assert.doesNotMatch(JSON.stringify(error), /私稿|operations:fixture/);
+    return true;
+  });
+  assert.ok(
+    (await f.runtime.callModelTool(ctx, "gaia_observe", { detail: "l0" })).here,
   );
+  assert.ok(ctx.privateRead.has("operations:fixture"));
   assert.equal(
     (await send("template.update", 1, { sharedWith: [] })).status,
     "succeeded",
@@ -7044,6 +7092,15 @@ test("shelving one invitation follows its recipient across days and both existin
     fromMs: 2 * DAY,
   });
   const { target } = start;
+  const ownerView = (await read(context(runtime, a, "@world"))).society;
+  const waiting = ownerView.exhibitions.find((e) => e.id === target);
+  assert.match(waiting.invitationHint, /等一位搭档.*仍可投稿/);
+  assert.equal(waiting.canInvite, false);
+  assert.ok(
+    !ownerView.availableActions.some(
+      (d) => d.target === target && d.action === "exhibition.invite",
+    ),
+  );
   const first = guest("@subject");
   const before = await read(first);
   const draft = before.society.availableActions.find(

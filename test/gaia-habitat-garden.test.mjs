@@ -1365,3 +1365,140 @@ for (const allowed of [true, false])
       assert.deepEqual((await requests(friend))[0].proof, item.proof);
     },
   );
+
+test("world discovery offers the live garden route and keeps the subject's separate management tools", async (t) => {
+  const { scopedCatalog } = await import("../src/tools/catalog.mjs");
+  const { safeToolFailure } = await import("../src/tools/errors.mjs");
+  const { toolSpecs } = await import("../src/tools/specs.mjs");
+  const { runtime } = setup(t, undefined, true);
+  const id = gardener.id;
+  const ctx = registerGardenTurn(t, runtime, context(runtime, id, "@world"));
+  ctx.worldTurn = {
+    world: runtime.gaia.worldFor(id),
+    presence: runtime.worldResidents.presence(id),
+  };
+  const allowed = runtime.toolsForContext(runtime.agent(id), ctx);
+  assert.ok(allowed.includes("garden_read"));
+  ctx.allowedTools = allowed;
+  const direct = toolSpecs(allowed, { worldTurn: true, desktopUnified: true });
+  for (const name of ["garden_read", "garden_act"]) {
+    assert.ok(!direct.some((t) => t.name === name));
+    assert.throws(
+      () => scopedCatalog(runtime, ctx, { names: [name] }),
+      /TOOL_DISABLED/,
+    );
+  }
+  const subject = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, id, "@subject"),
+  );
+  assert.equal(
+    scopedCatalog(runtime, subject, { names: ["garden_read", "garden_act"] })
+      .tools.length,
+    2,
+  );
+  const q = { focus: "services" };
+  const { inlineGaia } = await import("./fixtures/gaia-wire.mjs");
+  const v = await inlineGaia(runtime, ctx, q);
+  const garden = v.services.find((s) => s.id === "service:garden");
+  assert.ok(garden);
+  const op = garden.operations.find((o) => o.tool === "garden_read");
+  assert.ok(!garden.operations.some((o) => o.tool === "garden_act"));
+  const draft = op.draft;
+  assert.deepEqual(draft, {
+    action: "use-service",
+    target: garden.id,
+    expectedVersion: garden.version,
+    operation: "garden_read",
+    parameters: {},
+  });
+  const result = await runtime.callModelTool(ctx, "gaia_act", {
+    ...draft,
+    requestId: randomUUID(),
+  });
+  assert.equal(result.stock, undefined);
+  assert.equal(result.balance, undefined);
+  assert.ok(result);
+  const errors = [
+    [
+      "gaia_act",
+      { ...draft, parameters: undefined, args: {}, requestId: randomUUID() },
+      /parameters/,
+    ],
+    ["gaia_action_status", {}, /requestId.*gaia_observe/],
+    ["gaia_act", { kind: "item.use" }, /action/],
+    ["gaia_act", { kind: "move" }, /action/],
+    [
+      "gaia_act",
+      { type: "astral.post", operation: "read", requestId: "sensitive-body" },
+      /action/,
+    ],
+    [
+      "gaia_act",
+      { action: "astral.post", operation: "read", requestId: "sensitive-body" },
+      /read.*requestId/,
+    ],
+    [
+      "gaia_act",
+      {
+        action: "astral.post",
+        operation: "books",
+        requestId: "sensitive-body",
+      },
+      /books.*requestId/,
+    ],
+    [
+      "gaia_act",
+      { action: "astral.post", operation: "claim", bottleId: "sensitive-body" },
+      /claim.*requestId/,
+    ],
+  ];
+  for (const [name, input, pattern] of errors) {
+    await assert.rejects(runtime.callModelTool(ctx, name, input), (e) => {
+      const f = safeToolFailure(e);
+      assert.equal(f.code, "INVALID_TOOL_ARGUMENTS");
+      assert.match(f.hint, pattern);
+      assert.doesNotMatch(JSON.stringify(f), /sensitive-body/);
+      return true;
+    });
+    assert.equal(ctx.toolCalls.at(-1).code, "INVALID_TOOL_ARGUMENTS");
+  }
+  await assert.rejects(
+    runtime.callModelTool(subject, "gaia_act", {
+      action: "astral.post",
+      operation: "read",
+    }),
+    (e) => {
+      const f = safeToolFailure(e);
+      assert.equal(f.code, "TOOL_DISABLED");
+      assert.match(f.hint, /世界回合/);
+      return true;
+    },
+  );
+  subject.subjectToolBudget = 30;
+  subject.subjectToolReservations = 30;
+  await assert.rejects(
+    runtime.callModelTool(subject, "gaia_act", {
+      action: "exhibition.invite",
+      requestId: randomUUID(),
+      target: "old",
+      expectedVersion: 1,
+      recipient: "agent-1",
+    }),
+    (e) => {
+      const f = safeToolFailure(e);
+      assert.equal(f.code, "SUBJECT_TOOL_BUDGET");
+      assert.match(f.hint, /subject_log/);
+      return true;
+    },
+  );
+  assert.match(
+    safeToolFailure(Error("GAIA_SPEECH_LIMIT")).hint,
+    /一条.*requestId/,
+  );
+  assert.ok((await runtime.callModelTool(ctx, "gaia_observe", q)).services);
+  ctx.allowedTools = ["gaia_observe", "garden_read"];
+  const limited = await runtime.callModelTool(ctx, "gaia_observe", q);
+  assert(!limited.services.some((s) => s.operations.some((o) => o.draft)));
+});
