@@ -344,3 +344,22 @@ test("dedicated DSH detects the protocol on a configured IPv6 loopback socket", 
   body = "other local service";
   assert.equal((await connections.check(target.id)).state, "disconnected");
 });
+
+test("OpenCode recall bounds concurrent processes and never needs a DSH port", async () => {
+  const { connections, roles, runtime } = fixture();
+  const [a, b] = roles;
+  runtime.config.backends.push({
+    id: "lookup",
+    type: "opencode2",
+    provider: "",
+    model: "opencode-go/demo",
+    functionalAgentOnly: true,
+  });
+  const acquire = (role, kind = "memory") =>
+    connections.acquireFunctionalBackend(role, { kind, backendId: "lookup" });
+  assert.throws(() => acquire(a, "dream-cognitive"), /BACKEND_UNSUPPORTED/);
+  const leases = [acquire(a), acquire(a), acquire(b)];
+  assert.throws(() => acquire(b), /FUNCTIONAL_AGENT_BUSY/);
+  await Promise.all(leases.map((l) => l.release()));
+  await acquire(b).release();
+});
