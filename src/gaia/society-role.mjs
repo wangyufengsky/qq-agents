@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
 import { hallGames, gameSummary, gameSection } from "./hall-games.mjs";
 import { requireActor, state } from "./society-state.mjs";
-import { societyGuide } from "./observation-page.mjs";
+import { jsonPart, societyGuide } from "./observation-page.mjs";
 import { societyView } from "./society.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
@@ -255,7 +255,7 @@ function compactExhibition(show) {
 
 // Only compare the fields actually offered. Game actions live under each game,
 // so removing a stale game removes its drafts without affecting the rest.
-/** @param {any} runtime @param {any} ctx @param {any} variant @param {{current:()=>boolean,part?:number}} [query] */
+/** @param {any} runtime @param {any} ctx @param {any} variant @param {{current:()=>boolean,part?:number,chunk?:number}} [query] */
 export function societyDelivery(runtime, ctx, variant, query) {
   const output = variant.expected;
   const orders = output.society?.commissions?.length;
@@ -408,12 +408,30 @@ export function societyDelivery(runtime, ctx, variant, query) {
     };
   };
   if (query) {
-    if (query.part) return [attempt("section"), attempt("section")];
+    const section = attempt("section");
+    const chunk = {
+      ...section,
+      overflowOnly: !query.chunk,
+      render() {
+        const page = section.render();
+        const game = page.society.games[0];
+        return game
+          ? jsonPart(
+              page,
+              { gameId: game.id, gamePart: query.part },
+              query.chunk,
+            )
+          : page;
+      },
+    };
+    if (query.chunk) return [chunk];
+    if (query.part) return [attempt("section"), attempt("section"), chunk];
     return [
       attempt(),
       attempt("nearby"),
       attempt("single"),
       attempt("section"),
+      chunk,
     ];
   }
   const local = (mode = "full", limit = 24, compact = false) => [

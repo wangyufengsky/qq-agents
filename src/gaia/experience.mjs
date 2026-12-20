@@ -1,4 +1,5 @@
 // @ts-check
+import { receiptPage } from "./long-output.mjs";
 import { societyDelivery } from "./society-role.mjs";
 import { legacyGardenReplay } from "./property-economy.mjs";
 import { offerGardenSurprises } from "./garden-observations.mjs";
@@ -374,7 +375,7 @@ export function offerSocietyHistory(
   );
 }
 
-/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {(exhibitions?:any[])=>boolean} current @param {any} [output] @param {{current:()=>boolean,part?:number}} [gameQuery] */
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {(exhibitions?:any[])=>boolean} current @param {any} [output] @param {{current:()=>boolean,part?:number,chunk?:number}} [gameQuery] */
 export function offerWorldExperience(
   runtime,
   ctx,
@@ -596,7 +597,7 @@ function experienceDedupe(memory, worldId, entry, avatarId) {
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {(exhibitions?:any[])=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
  * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:ReturnType<typeof import("./observe-compact.mjs").localAstralView>}} [scope]
- * @param {{current:()=>boolean,part?:number}} [gameQuery]
+ * @param {{current:()=>boolean,part?:number,chunk?:number}} [gameQuery]
  */
 function stageExperiences(
   runtime,
@@ -758,6 +759,20 @@ function stageExperiences(
   ];
   runtime.stageToolOutput(ctx, projection, [
     ...societyDelivery(runtime, ctx, variants[0], gameQuery),
+    // Preserve action feedback and its deduplication. No game content is
+    // acknowledged when the receipt only points to a separate read.
+    ...((tool === "gaia_act" || tool === "gaia_action_status") &&
+    expected.requestId &&
+    expected.status
+      ? [
+          {
+            overflowOnly: true,
+            current: authorized,
+            commit: () => variants[0].commit(false),
+            render: () => receiptPage(expected),
+          },
+        ]
+      : []),
     { value: { status: "withheld" } },
   ]);
   return projection;

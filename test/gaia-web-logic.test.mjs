@@ -55,3 +55,34 @@ test("each action sees the saved object and the same world clock as its view", a
     error: "GAIA_WEB_LOGIC_FAILED",
   });
 });
+
+test("a host scheduling pause does not spend a web project's computation time", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const runner = new URL("../src/gaia/web-logic-runner.mjs", import.meta.url)
+    .href;
+  // Simulate a long gap between scheduling the guest and the first check.
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+ let time=Date.now();
+ Date.now=()=>time+=500;
+ await import(${JSON.stringify(runner)});
+ `,
+    ],
+    {
+      timeout: 4000,
+      encoding: "utf8",
+      input: JSON.stringify({
+        source: 'function observe(s){return {text:"花"};}',
+        state: "{}",
+        action: null,
+        clock: 100,
+      }),
+    },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(JSON.parse(child.stdout).page.text, "花");
+});

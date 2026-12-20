@@ -1,9 +1,6 @@
 // @ts-check
 import { readFileSync } from "node:fs";
-import {
-  newQuickJSWASMModuleFromVariant,
-  shouldInterruptAfterDeadline,
-} from "quickjs-emscripten-core";
+import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 
 const { source, state, action, clock } = JSON.parse(readFileSync(0, "utf8"));
 const wasm = await newQuickJSWASMModuleFromVariant(
@@ -21,10 +18,16 @@ const invoke = `
 })`;
 try {
   const args = [state, action, clock].map((v) => JSON.stringify(v)).join(",");
+  // Charge guest execution, not time descheduled by the host. The parent
+  // independently bounds elapsed time for the entire interpreter process.
+  const start = process.threadCpuUsage();
   const result = wasm.evalCode(source + invoke + "(" + args + ")", {
     memoryLimitBytes: 8 * 1024 * 1024,
     maxStackSizeBytes: 256 * 1024,
-    shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + 80),
+    shouldInterrupt: () => {
+      const { system, user } = process.threadCpuUsage(start);
+      return system + user >= 80_000;
+    },
   });
   if (typeof result !== "string" || result.length > 128 * 1024) throw Error();
   process.stdout.write(result);

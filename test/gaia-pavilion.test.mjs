@@ -922,3 +922,29 @@ test("a voter can open a full shelf and decide using only the inline community v
   );
   assert.deepEqual(hidden, { status: "withheld" });
 });
+
+test("a large construction view can be read from its own directory without looping", async (t) => {
+  const f = shelfSetup(t);
+  for (let i = 0; i < 12; i++)
+    await f.ok(0, {
+      ...shelfDesign,
+      name: "画".repeat(37) + i,
+      purpose: "摆".repeat(78),
+    });
+  const visitor = context(f.runtime, "agent-2", "@world");
+  const read = (query) => inlineGaia(f.runtime, visitor, query);
+  const index = await read({ focus: "creation" });
+  let query = index.more.creation;
+  assert.equal(query.part, 1);
+  let serialized = "";
+  for (let n = 0; query && n < 30; n++) {
+    const response = await read(query);
+    assert.equal(response.part, n + 1);
+    serialized += response.fragment;
+    query = response.next;
+  }
+  assert.equal(query, undefined);
+  const scenes = JSON.parse(serialized).creation.scenes;
+  assert.equal(scenes.shelfPlans.drafts.length, 12);
+  assert.equal(scenes.shelfPlans.drafts[0].purpose, "摆".repeat(78));
+});
