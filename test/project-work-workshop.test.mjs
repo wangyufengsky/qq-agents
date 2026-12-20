@@ -8,6 +8,7 @@ import { chromium } from "playwright-core";
 import { validateConfig } from "../src/core/config.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import { ProjectWork } from "../src/core/project-work.mjs";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { sendFile } from "../src/tools/file-tools.mjs";
@@ -1439,13 +1440,40 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
     }),
   );
   assert.equal(withdrawn.status, "succeeded");
+  // A change to the garden can trigger a full repaint in the same refresh.
+  createSocietyItem(
+    { db: f.runtime.gaia.layoutDatabase() },
+    { id: "garden-table", itemType: "table", place: "garden", portable: false },
+  );
   // Use the same refresh as reconnecting, without delaying the suite for a poll.
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await next.waitFor({ state: "detached" });
+  assert.equal(await card.locator("dialog[open] iframe").count(), 1);
   assert.equal(await content.locator("output").textContent(), "叮！");
   await card.getByRole("button", { name: "收起" }).click();
   await card.locator("iframe").waitFor({ state: "detached" });
   assert.equal(await card.locator("iframe").count(), 0);
+  await page
+    .locator('#astral-place [data-instance="garden-table"]')
+    .waitFor({ state: "attached", timeout: 5000 });
+  await card.getByRole("button", { name: "打开" }).click();
+  await content.locator('body[data-asset="loaded"]').waitFor();
+  const gone = await f.turn((call) =>
+    call("gaia_act", {
+      action: "web.withdraw",
+      requestId: "withdraw-current",
+      target: site.target,
+      expectedVersion: site.version,
+    }),
+  );
+  assert.equal(gone.status, "succeeded");
+  createSocietyItem(
+    { db: f.runtime.gaia.layoutDatabase() },
+    { id: "second-table", itemType: "table", place: "garden", portable: false },
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await card.waitFor({ state: "detached" });
+  assert.equal(await page.locator(".astral-site-view").count(), 0);
 });
 
 test("the author can read a diary, skip an unavailable attachment and publish during one turn", async (t) => {

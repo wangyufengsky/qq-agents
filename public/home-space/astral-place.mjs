@@ -1489,6 +1489,8 @@ export function createAstralPlace({
     onAssetsReady();
   }
 
+  const refreshAfterReading = () => onAssetsReady();
+
   function update(id, requestedPage) {
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
@@ -1553,6 +1555,19 @@ export function createAstralPlace({
         navigation.neighbors.map(({ id, name }) => [id, name]),
       ]);
       if (structure !== placeView?.structure) {
+        // Redrawing the place destroys the iframe and any state held by the
+        // open page. Keep processing withdrawals while the visitor is reading.
+        const reader =
+          samePlace && placeView.sitePanel.querySelector("dialog[open]");
+        if (reader) {
+          updateSitePanel(placeView.sitePanel, place.websites ?? [], data);
+          if (reader.isConnected) {
+            reader.addEventListener("close", refreshAfterReading, {
+              once: true,
+            });
+            return placePage.querySelector("h1");
+          }
+        }
         const landmark =
           placePage.dataset.placeId === place.id &&
           placePage.contains(document.activeElement) &&
