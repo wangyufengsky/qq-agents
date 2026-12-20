@@ -57,7 +57,7 @@ function updateShelf(panel, place, openFacility) {
       spread.textContent = "还没有投稿";
       return;
     }
-    if (step) panel.dataset.selection = item.id;
+    panel.dataset.selection = item.id;
     counter.textContent = index + 1 + " / " + items.length;
     spread.replaceChildren(
       element("strong", {}, item.title),

@@ -429,6 +429,9 @@ test("visitors at the garden shelf turn their own page and a withdrawn exhibit d
   for (let i = 0; i < 100 && clock().logicalMs < clock().targetMs; i++)
     runtime.syncGaia();
   assert.equal(clock().logicalMs, clock().targetMs);
+  await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
+  await shelf.getByText("2 / 2", { exact: true }).waitFor();
+  assert.equal(await shelf.locator("strong").textContent(), "月光");
   await page.reload();
   await shelf.getByText("林间", { exact: true }).waitFor();
   if (process.env.XINGYU_SCREENSHOT_DIR) {
@@ -437,12 +440,7 @@ test("visitors at the garden shelf turn their own page and a withdrawn exhibit d
       path: process.env.XINGYU_SCREENSHOT_DIR + "/shelf-rotation.png",
     });
   }
-  // Return to the opening piece by choice. A later vote must not turn this visitor's page.
-  const next = shelf.getByRole("button", { name: "下一件" });
-  await next.click();
-  await shelf.getByText("月光", { exact: true }).waitFor();
-  await next.click();
-  await shelf.getByText("林间", { exact: true }).waitFor();
+  // This visitor has never turned the page. A vote changes the next visit only.
   const plain = await change(a, "想顺着投稿读故事");
   assert.equal((await vote(c, await vote(a, plain))).result, "adopted");
   await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
