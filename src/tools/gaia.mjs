@@ -239,6 +239,9 @@ export function gaiaTool(runtime, ctx, name, args) {
         if (data.action === "group.create")
           runtime.assertSafeOutput(ctx, data.name);
         if (data.manual) runtime.assertSafeOutput(ctx, data.manual);
+      } else if (data.action === "proposal.create" && data.reason) {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, data.reason);
       } else if (data.action === "commission.create") {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         runtime.assertSafeOutput(ctx, data.title);

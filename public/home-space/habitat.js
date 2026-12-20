@@ -5,6 +5,7 @@ const communityNames = {
   gathering: "邻里聚会",
   "care-circle": "共同照料",
   bench: "长椅",
+  "display-shelf": "公共展架",
   table: "共用桌",
   memento: "纪念物",
   pending: "待回应",
@@ -33,6 +34,8 @@ const communityNames = {
   revised: "更新",
   rose: "玫瑰",
   proposal: "提案",
+  shelf: "展架投稿",
+  submitted: "已上架",
   space: "场所",
   pavilion: "花亭",
   designed: "设计草稿",
@@ -113,6 +116,10 @@ function societyItemLabel(item, work) {
         (item.work.derivedFrom.templateId ? " 的做法）" : " 的展品）")
       : "")
   );
+}
+
+function shelfModeName(mode) {
+  return mode === "daily" ? "每日轮展" : "按投稿顺序";
 }
 
 function showCommunity(view, element, content) {
@@ -353,6 +360,12 @@ function showCommunity(view, element, content) {
   section(
     "共用物品",
     shared.map((item) => {
+      if (item.id === community.shelf?.id)
+        return (
+          community.shelf.name +
+          " · 公共展架 · " +
+          shelfModeName(community.shelf.rule.shelfMode)
+        );
       const work = works.get(item.id);
       const label = societyItemLabel(item, work);
       const detail =
@@ -366,8 +379,14 @@ function showCommunity(view, element, content) {
     "社区提案",
     community.proposals.map(
       (proposal) =>
-        "设施使用名额 " +
-        proposal.useLimit +
+        (proposal.shelfMode
+          ? "展架首展 · " +
+            shelfModeName(proposal.shelfMode) +
+            " · " +
+            proposal.proposerName +
+            "提议 · " +
+            proposal.reason
+          : "设施使用名额 " + proposal.useLimit) +
         " · " +
         communityName(proposal.status) +
         " · " +

@@ -1,5 +1,7 @@
 // @ts-check
 import { makeExhibit, displayedItem } from "./exhibitions.mjs";
+import { shelfRules } from "./society-items.mjs";
+import { DAY } from "./ecology-cultivated.mjs";
 import { shelfId } from "./shelf-construction.mjs";
 import { deny, fact, local } from "./society-state.mjs";
 
@@ -28,7 +30,7 @@ export function displayShelf(ctx, place, avatar) {
   if (place !== "garden") return;
   const row = ctx.db
     .prepare(
-      `SELECT json_extract(e.payload,'$.design') AS design,i.id FROM society_items i JOIN events e ON i.origin_seq=e.seq
+      `SELECT json_extract(e.payload,'$.design') AS design,i.id,s.version,(SELECT logical_ms FROM world) AS now FROM society_items i JOIN events e ON i.origin_seq=e.seq JOIN entities s ON s.id=i.id
  WHERE i.id=? AND i.placement='public'`,
     )
     .get(shelfId);
@@ -41,7 +43,23 @@ export function displayShelf(ctx, place, avatar) {
       { id: entry.id, ...live, ...(entry.by === avatar && { owned: true }) },
     ];
   });
-  return { id: shelfId, name, purpose, at, entries };
+  const history = shelfRules(ctx.db, shelfId);
+  const today = Math.floor(Number(row.now) / DAY) + 1;
+  const offset =
+    history.rule.shelfMode === "daily" && entries.length
+      ? Math.max(0, today - Number(history.rule.effectiveDay)) % entries.length
+      : 0;
+  return {
+    id: shelfId,
+    version: Number(row.version),
+    name,
+    purpose,
+    at,
+    ...history,
+    entries: offset
+      ? [...entries.slice(offset), ...entries.slice(0, offset)]
+      : entries,
+  };
 }
 
 /** @param {Context} ctx @param {any} args */

@@ -31,9 +31,9 @@ const sponsor = (target) => ({
 });
 const claim = { action: "materials.claim", ...pack };
 const craft = { action: "item.craft", ...pack, recipeId: "rose" };
-function setup(t) {
-  const cfg = config(3);
-  cfg.gaia.avatarRoles = cfg.agents.map((a) => a.id);
+function setup(t, count = 3) {
+  const cfg = config(count);
+  cfg.gaia.avatarRoles = cfg.agents.slice(0, 3).map((a) => a.id);
   for (const a of cfg.agents) a.tools.push(...GAIA_TOOLS);
   let now = 1000;
   const { runtime } = fixture(t, { cfg, clock: () => new Date(now) });
@@ -311,8 +311,8 @@ const offerWood = (target) => ({
   durationMs: 30000,
   target,
 });
-function shelfSetup(t) {
-  const f = setup(t);
+function shelfSetup(t, count = 3) {
+  const f = setup(t, count);
   const manifest = JSON.parse(
     readFileSync(
       new URL("../src/gaia/packs/flower-stand.json", import.meta.url),
@@ -718,4 +718,158 @@ test("two neighbors build a public shelf with a third artist and independent liv
     durationMs: 300000,
   });
   assert.equal(rule.status, "rejected");
+});
+
+test("residents rotate the first exhibit by world day and a newcomer can restore submission order", async (t) => {
+  const f = shelfSetup(t, 4);
+  const { runtime, people, ok, view, act, vote, advance } = f;
+  await ok(0, wood);
+  await ok(1, wood);
+  const building = await f.propose();
+  assert.equal((await vote(2, await vote(0, building))).result, "adopted");
+  const entries = [];
+  for (const [i, name] of ["月光", "林间", "花火"].entries())
+    entries.push(await ok(i, await exhibit(f, i, name)));
+  const shelf = async (i = 0) => (await view(i)).society.shelf;
+  const first = async () => (await shelf()).entries[0]?.title;
+  const propose = async (i, reason) => {
+    const { society } = await view(i);
+    assert.ok(
+      !society.availableActions.some(
+        (x) => x.action === "proposal.create" && x.target === society.shelf.id,
+      ),
+    );
+    const { label, needs, ...draft } = society.starters.find(
+      (x) => x.action === "proposal.create" && x.target === society.shelf.id,
+    );
+    assert.match(label, /首展/);
+    assert.deepEqual(needs, ["reason", "durationMs"]);
+    return ok(i, { ...draft, reason, durationMs: 300000 });
+  };
+  const ballot = (i, p, vote = "yes") =>
+    ok(i, {
+      action: "proposal.vote",
+      target: p.target,
+      expectedVersion: p.version,
+      vote,
+    });
+  assert.equal(await first(), "月光");
+  const prior = await shelf();
+  assert.equal(prior.rule.shelfMode, "submission");
+  const spec = scopedCatalog(runtime, people[0], {
+    names: ["gaia_observe", "gaia_act"],
+  }).tools;
+  const tool = spec.find((t) => t.name === "gaia_act");
+  assert.match(tool.description, /proposal\.create.*shelfMode.*proposal\.vote/);
+  assert.ok(JSON.stringify(tool.inputSchema).includes("shelfMode"));
+  assert.match(
+    spec.find((t) => t.name === "gaia_observe").description,
+    /首展.*previous/,
+  );
+  const generic = await act(0, {
+    action: "proposal.create",
+    target: prior.id,
+    expectedVersion: prior.version,
+    useLimit: 2,
+    durationMs: 300000,
+  });
+  assert.equal(generic.status, "rejected");
+  const reason = "让晚投稿的画也能排在最前面。";
+  const rejected = await propose(0, "先听听大家的想法。");
+  assert.equal(
+    (await ballot(2, await ballot(1, rejected, "no"), "no")).result,
+    "rejected",
+  );
+  assert.deepEqual((await shelf()).rule, prior.rule);
+  const day = 86_400_000;
+  const advanceTo = (time) => {
+    const clock = () => f.world().clockState();
+    advance(time - clock().logicalMs);
+    for (let i = 0; i < 100 && clock().logicalMs < clock().targetMs; i++)
+      advance(0);
+    assert.equal(clock().logicalMs, time);
+  };
+  // Voting spans midnight. The day of adoption starts the rotation.
+  advanceTo(day - 3000);
+  const withdrawn = await propose(0, "我再想想。");
+  assert.equal(
+    (
+      await ok(0, {
+        action: "proposal.withdraw",
+        target: withdrawn.target,
+        expectedVersion: withdrawn.version,
+      })
+    ).result,
+    "withdrawn",
+  );
+  const parallel = await propose(2, "每天换一件会有惊喜。");
+  const proposal = await propose(1, reason);
+  const row = (await view(2)).society.proposals.find(
+    (p) => p.id === proposal.target,
+  );
+  const author = runtime.agent(people[1].agentId).name;
+  assert.equal(row.reason, reason);
+  assert.equal(row.proposerName, author);
+  assert.equal(row.shelfMode, "daily");
+  assert.equal(row.eligible, 3);
+  assert.equal(row.useLimit, undefined);
+  const pending = await ballot(2, proposal);
+  assert.equal(pending.result, "open");
+  assert.equal((await shelf()).rule.shelfMode, "submission");
+  advanceTo(day + 1);
+  const adopted = await ballot(0, pending);
+  assert.equal(adopted.result, "adopted");
+  assert.equal(
+    (await ballot(2, await ballot(1, parallel))).result,
+    "conflicted",
+  );
+  assert.equal((await shelf()).rule.reason, reason);
+  assert.equal(await first(), "月光");
+  advanceTo(2 * day - 1);
+  assert.equal(await first(), "月光");
+  advanceTo(2 * day);
+  assert.equal(await first(), "林间");
+  runtime.gaia.close();
+  runtime.syncGaia();
+  advanceTo(3 * day);
+  assert.equal(await first(), "花火");
+  runtime.config.gaia.avatarRoles.push(people[3].agentId);
+  runtime.syncGaia();
+  people[3] = context(runtime, people[3].agentId);
+  assert.equal((await shelf(3)).rule.reason, reason);
+  assert.equal((await shelf(3)).rule.proposerName, author);
+  assert.equal((await shelf(3)).rule.effectiveDay, 2);
+  await ok(1, { action: "shelf.withdraw", target: entries[1].target });
+  assert.equal(await first(), "月光");
+  advanceTo(4 * day);
+  assert.equal(await first(), "花火");
+  const restore = await propose(3, "让一系列画按顺序讲故事。");
+  assert.equal(
+    (await ballot(3, await ballot(1, await ballot(0, restore)))).result,
+    "adopted",
+  );
+  const after = await shelf(3);
+  assert.equal(after.rule.shelfMode, "submission");
+  assert.equal(after.previous.reason, reason);
+  assert.equal(after.entries[0].title, "月光");
+  advanceTo(5 * day);
+  assert.equal(await first(), "月光");
+
+  const log = astralToday(
+    runtime,
+    todayQuery.parse({ place: "garden" }),
+  ).entries;
+  assert.ok(
+    log.some(
+      (e) =>
+        e.title.includes("每日轮展") &&
+        e.title.includes(reason) &&
+        e.title.includes(author) &&
+        e.title.includes("从第 2 天"),
+    ),
+  );
+  assert.ok(log.some((e) => e.title.includes("按投稿顺序")));
+  for (const i of [0, 2])
+    await ok(i, { action: "shelf.withdraw", target: entries[i].target });
+  assert.deepEqual((await shelf()).entries, []);
 });

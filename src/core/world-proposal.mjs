@@ -11,6 +11,7 @@ import {
   projectWorldProposalGeometry,
   withWorldProposalGeometry,
 } from "../home/world-proposal-geometry.mjs";
+import { capacityProposal } from "../gaia/society-protocol.mjs";
 import { gardenActionSchema } from "../home/garden-service.mjs";
 import {
   authoritativeHabitatReceipt,
@@ -143,6 +144,9 @@ const gaiaActions = actions.map((name) => {
     (entry) => entry.shape.action.safeParse(name).success,
   );
   if (!definition) throw Error("WORLD_PROPOSAL_MISSING_DEFINITION");
+  // The inbox can hand off a capacity change, but not new public prose.
+  if (name === "proposal.create")
+    return capacityProposal.omit({ requestId: true });
   return name === "item.craft"
     ? definition.omit({ requestId: true, name: true, description: true })
     : definition.omit({ requestId: true });

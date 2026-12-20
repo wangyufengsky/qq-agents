@@ -158,6 +158,12 @@ export const humanWebCommand = z.union([
   z.strictObject({ ...target, actionId: button, room }),
 ]);
 const webPath = z.string().min(1).max(1024);
+export const capacityProposal = z.strictObject({
+  ...target,
+  action: z.literal("proposal.create"),
+  useLimit,
+  durationMs,
+});
 export const societyCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...base,
@@ -444,12 +450,17 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
     action: z.literal("item.respond"),
     decision: z.enum(["accept", "decline", "cancel"]),
   }),
-  z.strictObject({
-    ...target,
-    action: z.literal("proposal.create"),
-    useLimit,
-    durationMs,
-  }),
+  capacityProposal
+    .extend({
+      useLimit: useLimit.optional(),
+      shelfMode: z.enum(["submission", "daily"]).optional(),
+      reason: z.string().trim().min(1).max(240).optional(),
+    })
+    .refine((v) =>
+      v.shelfMode
+        ? !!v.reason && v.useLimit === undefined
+        : v.useLimit !== undefined && v.reason === undefined,
+    ),
   z.strictObject({
     ...target,
     action: z.literal("proposal.vote"),

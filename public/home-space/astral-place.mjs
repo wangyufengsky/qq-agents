@@ -75,7 +75,22 @@ function updateShelf(panel, place, openFacility) {
   prev.onclick = () => turn(-1);
   next.onclick = () => turn(1);
   turn(0);
-  panel.replaceChildren(title, purpose, spread, pager);
+  const label = (rule) =>
+    rule.shelfMode === "daily" ? "每日轮展" : "按投稿顺序";
+  const explain = (r) =>
+    label(r) +
+    (r.reason
+      ? " · " +
+        r.proposerName +
+        " 提议，第 " +
+        r.effectiveDay +
+        " 天起生效 · " +
+        r.reason
+      : "");
+  const rule = element("p", {}, "首展 · " + explain(shelf.rule));
+  panel.replaceChildren(title, purpose, rule, spread, pager);
+  if (shelf.previous)
+    panel.append(element("small", {}, "上次决定 · " + explain(shelf.previous)));
 }
 
 function placeActions(place) {
