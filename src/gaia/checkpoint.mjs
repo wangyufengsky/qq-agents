@@ -4,6 +4,7 @@ import {
   generationBindingTable,
   registeredWorldId,
 } from "./host-identity.mjs";
+import { residentSpeechWasPublished } from "./resident-signals.mjs";
 import { worldEventPage } from "./event-page.mjs";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -94,11 +95,12 @@ function checkExperienceCut(db, world) {
 }
 
 /** @param {DatabaseSync} memory @param {string} worldPath @param {string} worldId */
-function checkHeardCut(memory, worldPath, worldId) {
-  const heard = memory.prepare(`SELECT agent_id, payload FROM events
-    WHERE kind='gaia.heard' AND conversation='@world'
+function checkSpeechCut(memory, worldPath, worldId) {
+  const speech =
+    memory.prepare(`SELECT agent_id,kind,direction,origin,body,payload FROM events
+    WHERE kind IN ('gaia.heard','gaia.spoke') AND conversation='@world'
       AND json_extract(payload,'$.worldId')=?`);
-  const archive = heard.iterate(worldId);
+  const archive = speech.iterate(worldId);
   let row = archive.next();
   if (row.done) return;
   const world = new DatabaseSync(
@@ -111,7 +113,22 @@ function checkHeardCut(memory, worldPath, worldId) {
       WHERE s.event_seq=? AND s.listener_agent=? AND s.listener_generation=?
         AND s.state='presented'`);
     do {
-      const { eventSeq, generation } = JSON.parse(String(row.value.payload));
+      const source = JSON.parse(String(row.value.payload));
+      if (row.value.kind === "gaia.spoke") {
+        if (
+          row.value.origin !== "gaia" ||
+          row.value.direction !== "out" ||
+          !residentSpeechWasPublished(
+            world,
+            String(row.value.agent_id),
+            source,
+            String(row.value.body),
+          )
+        )
+          throw invalid();
+        continue;
+      }
+      const { eventSeq, generation } = source;
       if (
         !Number.isSafeInteger(eventSeq) ||
         eventSeq < 1 ||
@@ -175,7 +192,7 @@ async function describe(file, kind, world) {
         )
           throw invalid();
         checkExperienceCut(db, world);
-        checkHeardCut(db, world.file, String(world.worldId));
+        checkSpeechCut(db, world.file, String(world.worldId));
         if (
           !sharedLayoutPairMatches(
             sharedLayoutMigration(db),

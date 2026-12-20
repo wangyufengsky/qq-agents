@@ -417,7 +417,7 @@ export function subjectMaterials(runtime, ctx) {
       ? {
           owed: {
             notice:
-              "你答应别人、还没交代的事，等得最久的在前。空闲时间可以去做（查资料、写东西）；做完或确定做不成，用 intent_create 交给对方所在的聊天去交代：evidence 填这条的 evidence，background 写上它的 id。交代过后在那个聊天用 person_item 关掉。不必每次都处理，也不用为凑数去找人。",
+              "你答应别人、还没交代的事，等得最久的在前。空闲时间可以去做（查资料、写东西）；做完或确定做不成，用 intent_create 交给对方所在的聊天去交代：evidence 填这条的 evidence，background 写上它的 id。在聊天或世界里向本人交代后，用 person_item 关掉。不必每次都处理，也不用为凑数去找人。",
             items: owed
               .slice(0, OWED)
               .map((x) => owedBrief(m, x, boundary.allowed)),

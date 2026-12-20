@@ -191,7 +191,9 @@ export function personItemBrief(memory, conversation, x) {
     id: x.id,
     personId: x.personId,
     kind: x.kind,
-    body: x.body,
+    ...(x.status === "open"
+      ? { body: x.body }
+      : { status: x.status, outcome: x.outcome }),
     ...memory.corrections.annotation("item", x.id, x.revision),
     revision: x.revision,
     since: new Date(x.createdAt).toISOString(),
@@ -199,8 +201,41 @@ export function personItemBrief(memory, conversation, x) {
   };
 }
 
+/** @param {any} x @param {any} seen */
+export function pendingPromiseResult(x, seen) {
+  return (
+    x.kind === "promise" && x.status !== "open" && seen > 0 && seen < x.revision
+  );
+}
+
+// Keep a closed promise only while a session still knows an older revision.
+// The identity store's retention limit applies even to long-lived sessions.
+/** @param {any} memory @param {Record<string,number>} [previous] */
+export function retainedPersonItems(memory, previous = {}) {
+  /** @type {Record<string,number>} */
+  const shown = {};
+  const results = [];
+  for (const item of memory.identity.personItemsById(Object.keys(previous))) {
+    const id = item.id,
+      revision = previous[id];
+    if (pendingPromiseResult(item, revision)) results.push(item);
+    else if (item.status !== "open") continue;
+    shown[id] = revision;
+  }
+  return { shown, results };
+}
+
+/** @param {Record<string,number>} shown @param {any[]} items */
+export function recordPersonItems(shown, items) {
+  for (const x of items) {
+    if (x.status && x.status !== "open") delete shown[x.id];
+    else shown[x.id] = x.revision;
+  }
+  return shown;
+}
+
 /**
- * The open items between the agent and the people in this turn, each once per
+ * The open items and newly settled promises for people in this turn, once per
  * model session and again after it changes, like the cards.
  * @param {any} memory Bound agent memory.
  * @param {string} conversation
@@ -208,22 +243,18 @@ export function personItemBrief(memory, conversation, x) {
  * @param {{fresh: boolean, accountId: string, personIds?: string[], allowed?: (item: any) => boolean, reserved?: number}} options
  */
 export function personItemsForTurn(memory, conversation, items, options) {
-  const open = new Map(
-    memory.identity.openPersonItems().map((/** @type {any} */ x) => [x.id, x]),
+  const { shown, results } = retainedPersonItems(
+    memory,
+    options.fresh ? {} : memory.state(conversation).personItemsShown,
   );
-  // Closed or deleted items need no place in the session state.
-  const shown = Object.fromEntries(
-    Object.entries(
-      options.fresh ? {} : memory.state(conversation).personItemsShown || {},
-    ).filter(([id]) => open.has(id)),
-  );
+  const available = [...results, ...memory.identity.openPersonItems()];
   const listed = [],
     /** @type {Record<string, number>} */ more = {};
   const personIds =
     options.personIds ??
     peopleInTurn(memory, conversation, items, options.accountId);
   for (const personId of personIds) {
-    const unseen = [...open.values()]
+    const unseen = available
       .filter(
         (x) =>
           x.personId === personId &&
@@ -241,12 +272,11 @@ export function personItemsForTurn(memory, conversation, items, options) {
     );
     for (const x of unseen.slice(0, Math.max(0, room))) {
       listed.push(personItemBrief(memory, conversation, x));
-      shown[x.id] = x.revision;
     }
     if (unseen.length > Math.max(0, room))
       more[personId] = unseen.length - Math.max(0, room);
   }
-  return { items: listed, shown, more };
+  return { items: listed, shown: recordPersonItems(shown, listed), more };
 }
 
 /** An item the agent just wrote is already known to this session. @param {any} memory @param {string} conversation @param {any} item */
@@ -254,9 +284,6 @@ export function markPersonItemShown(memory, conversation, item) {
   const state = memory.state(conversation);
   memory.setState(conversation, {
     ...state,
-    personItemsShown: {
-      ...state.personItemsShown,
-      [item.id]: item.revision,
-    },
+    personItemsShown: recordPersonItems({ ...state.personItemsShown }, [item]),
   });
 }

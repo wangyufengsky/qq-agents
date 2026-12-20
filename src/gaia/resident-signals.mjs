@@ -1,5 +1,6 @@
 // @ts-check
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { callWalkingResident } from "./astral-navigation.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Database */
@@ -396,7 +397,7 @@ function speaker(id, generation) {
     : { administrator: true };
 }
 
-/** @param {Database} db @param {string} agentId @param {{worldId:string,generation:string,eventSeq:number,placeId:string,visitEpoch:number}} occurrence @param {string} body */
+/** @param {Database} db @param {string} agentId @param {{worldId:string,generation:string,eventSeq:number,placeId:string,visitEpoch:number,speaker?:Speaker,wallMs?:number}} occurrence @param {string} body */
 export function residentSpeechWasPresented(db, agentId, occurrence, body) {
   const { worldId, generation, eventSeq, placeId, visitEpoch } = occurrence;
   if (
@@ -407,17 +408,82 @@ export function residentSpeechWasPresented(db, agentId, occurrence, body) {
     !Number.isSafeInteger(visitEpoch)
   )
     return false;
-  return Boolean(
-    db
-      .prepare(
-        `SELECT 1 FROM resident_signals s
+  const row = db
+    .prepare(
+      `SELECT m.sender_id AS id,m.sender_generation AS generation,m.wall_ms AS wallMs FROM resident_signals s
     JOIN resident_speech m USING(event_seq)
     JOIN events e ON e.seq=s.event_seq
     WHERE s.event_seq=? AND s.listener_agent=? AND s.listener_generation=?
       AND e.place_id=? AND s.listener_epoch=? AND s.state='presented' AND m.text=?
       AND EXISTS (SELECT 1 FROM world WHERE id=?)`,
-      )
-      .get(eventSeq, agentId, generation, placeId, visitEpoch, body, worldId),
+    )
+    .get(eventSeq, agentId, generation, placeId, visitEpoch, body, worldId);
+  // Older archives may lack attribution. Never trust a conflicting speaker or time.
+  return (
+    !!row &&
+    (occurrence.wallMs === undefined || occurrence.wallMs === row.wallMs) &&
+    (occurrence.speaker === undefined ||
+      isDeepStrictEqual(
+        occurrence.speaker,
+        speaker(String(row.id), String(row.generation)),
+      ))
+  );
+}
+
+// A listener's later delivery state cannot change who was there at publication.
+/** @param {Database} db @param {string} agentId @param {{generation:string,eventSeq:number,worldId:string}} ref */
+export function residentPublication(
+  db,
+  agentId,
+  { generation, eventSeq, worldId },
+) {
+  if (
+    !Number.isSafeInteger(eventSeq) ||
+    typeof generation !== "string" ||
+    typeof worldId !== "string"
+  )
+    return;
+  const row = db
+    .prepare(
+      `SELECT m.wall_ms AS wallMs,m.text,e.place_id AS placeId,
+        json_extract(e.payload,'$.speakerVisitEpoch') AS visitEpoch,
+        json_extract(e.payload,'$.frameworkSpeechTurnId') AS turnId
+      FROM resident_speech m JOIN events e ON e.seq=m.event_seq
+      WHERE m.event_seq=? AND m.sender_id=? AND m.sender_generation=?
+        AND e.type='resident.spoke' AND EXISTS (SELECT 1 FROM world WHERE id=?)`,
+    )
+    .get(eventSeq, agentId, generation, worldId);
+  if (!row) return;
+  const listeners = db
+    .prepare(
+      `SELECT listener_agent AS agentId,listener_generation AS generation
+      FROM resident_signals WHERE event_seq=? ORDER BY listener_agent`,
+    )
+    .all(eventSeq)
+    .map(({ agentId, generation }) => ({ agentId, generation }));
+  const { text, turnId, wallMs, placeId, visitEpoch } = row;
+  return {
+    text,
+    turnId,
+    source: {
+      worldId,
+      generation,
+      eventSeq,
+      wallMs,
+      placeId,
+      visitEpoch,
+      listeners,
+    },
+  };
+}
+
+/** @param {Database} db @param {string} agentId @param {any} source @param {string} body */
+export function residentSpeechWasPublished(db, agentId, source, body) {
+  const published = residentPublication(db, agentId, source);
+  return (
+    !!published &&
+    published.text === body &&
+    isDeepStrictEqual(published.source, source)
   );
 }
 

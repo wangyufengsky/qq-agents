@@ -78,13 +78,17 @@ export function groupRecall(runtime, ctx, history, focus, accountId) {
         .filter((id) => !isOptional(id))
         .map((id) => {
           const item = memory.identity.personItem(id);
-          return item?.status === "open" && result.allowsPersonItem(item)
+          return item &&
+            (item.status === "open" || item.kind === "promise") &&
+            result.allowsPersonItem(item)
             ? {
                 id,
                 personId: item.personId,
                 kind: item.kind,
                 revision: item.revision,
-                body: item.body,
+                ...(item.status === "open"
+                  ? { body: item.body }
+                  : { status: item.status, outcome: item.outcome }),
                 sourceIds: item.evidence,
               }
             : { id, needsReview: true };

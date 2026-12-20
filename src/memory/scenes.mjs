@@ -26,7 +26,7 @@ export function provenance(row) {
       connectionId: row.connection_id,
       name,
       nameObservedAt: name ? row.observed_at : null,
-      ...(row.kind === "gaia.heard" &&
+      ...((row.kind === "gaia.heard" || row.kind === "gaia.spoke") &&
         row.conversation === "@world" &&
         row.origin === "gaia" && {
           worldId: p.worldId,

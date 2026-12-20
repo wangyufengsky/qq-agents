@@ -161,6 +161,25 @@ export class ContextLifecycle {
   commitOpening(ctx) {
     if (!ctx.stagedOpening || ctx.openingCommitted) return;
     this.commitSeen(ctx, ctx.stagedOpening);
+    // A prepared prompt can still be rejected. Keep the previous revision
+    // available until the backend accepts the one-time result.
+    if (ctx.chatPersonItems) {
+      const memory = this.runtime.memory.bind(ctx.agentId);
+      const state = memory.state(ctx.conversation);
+      const { items, shown } = ctx.chatPersonItems;
+      if (state.lastTurnId === ctx.turnId)
+        memory.store.transaction(() => {
+          memory.setState(ctx.conversation, {
+            ...state,
+            personItemsShown: shown,
+          });
+          if (items.length)
+            memory.identity.put("model_turns", {
+              ...memory.identity.get("model_turns", ctx.turnId),
+              personItems: items.map(({ id, revision }) => ({ id, revision })),
+            });
+        });
+    }
     ctx.openingReviewInput = new Map(ctx.presentedInput);
     ctx.openingCommitted = true;
   }
@@ -820,6 +839,7 @@ export class ContextLifecycle {
             reserved: relationship.optional.length,
           }),
         });
+    ctx.chatPersonItems = between;
     const displayedPersonItemIds = between?.items.map(({ id }) => id);
     const relationshipMaterial = groupRecallMaterial(
       relationship,
@@ -990,7 +1010,7 @@ export class ContextLifecycle {
         : "",
       elsewhereLine(elsewhere),
       between?.items.length
-        ? `你和这些人之间还没了结的事（你自己用 person_item 记下的）：boundary 是对方的相处边界，照着调整；promise 是你答应对方的事，做到了就回来交代，做不成就坦白，交代后用 person_item 关掉；shared 是一起经历过的事，合适时自然接回来，不必硬提。fromPrivate 的记在别的私聊里，只用来调整你自己的做法，不要在这里提起内容。${JSON.stringify({ items: between.items, ...(Object.keys(between.more).length ? { more: between.more } : {}) })}`
+        ? `${between.items.some((x) => x.status) ? "你和这些人的相处记录有更新。done 已办完，dropped 已取消，不再待办。" : "你和这些人之间还没了结的事（你自己用 person_item 记下的）："}boundary 是对方的相处边界，照着调整；promise 是你答应对方的事，做到了就回来交代，做不成就坦白，交代后用 person_item 关掉；shared 是一起经历过的事，合适时自然接回来，不必硬提。fromPrivate 表示来自其他私聊，结合场合决定怎样表达。${JSON.stringify({ items: between.items, ...(Object.keys(between.more).length ? { more: between.more } : {}) })}`
         : "",
     ];
     const prompt = (
@@ -1085,7 +1105,6 @@ export class ContextLifecycle {
         : ctx.initialSession && /^(group|private):/.test(ctx.conversation)
           ? { elsewhereShown: {}, elsewhereWordsThroughSeq: undefined }
           : {}),
-      ...(between ? { personItemsShown: between.shown } : {}),
       ...(schedule ? { scheduleShown: schedule.shown } : {}),
       moodShown: mood.shown,
       lifecycle: {
@@ -1150,14 +1169,6 @@ export class ContextLifecycle {
               moreRequired: relationshipMaterial.moreRequired || 0,
               unresolvedQuote: Boolean(relationshipMaterial.quoteNeedsReview),
             },
-          }
-        : {}),
-      ...(between?.items.length
-        ? {
-            personItems: between.items.map(({ id, revision }) => ({
-              id,
-              revision,
-            })),
           }
         : {}),
     });

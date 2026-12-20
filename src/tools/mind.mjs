@@ -26,6 +26,8 @@ import { isDesktopToolContext } from "./desktop-policy.mjs";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { recallBoundary } from "../core/recall-boundary.mjs";
+import { heardArchive } from "../core/world-scope.mjs";
+import { worldPeers } from "../core/world-people.mjs";
 import {
   contextProtection,
   restrictedSources,
@@ -114,7 +116,7 @@ export const mindDefinitions = {
     z.object({ offset: z.number().int().min(0).default(0) }).strict(),
   ],
   person_note: [
-    "写下或更新你对某个人的人物卡：call 是你怎么称呼对方，body 是你们的关系和你对他的印象（对这个人的情绪，比如还在生他的气，也写在这里），用你自己的视角写，是看法不是事实。evidence 至少一条记录 ID，依据对方明确说过的话或你亲眼见到的事；对方自称、开玩笑的叫法或反问“你叫我什么”不等于希望你这么叫。卡片在所有群和私聊共用，不要写只适合某个场合说的私事。已有卡片时 expectedRevision 填当前版本号，新卡省略。对方之后在聊天里说话时，会自动附上这张卡。",
+    "写下或更新你对某个人的人物卡：call 是你怎么称呼对方，body 是你们的关系和你对他的印象（对这个人的情绪，比如还在生他的气，也写在这里），用你自己的视角写，是看法不是事实。evidence 至少一条本人记录 ID，可用 gaia_say 返回的 recordId 或本轮 heard 中的 heard:<eventSeq>，短标记会存为本人已听到的记录 ID，依据对方明确说过的话或你亲眼见到的事；对方自称、开玩笑的叫法或反问“你叫我什么”不等于希望你这么叫。卡片在群、私聊和世界会话共用，不要写只适合某个场合说的私事。已有卡片时 expectedRevision 填当前版本号，新卡省略。在聊天或世界遇到对方时可以想起这张卡。",
     z
       .object({
         personId: text.regex(/^\d{5,12}$/),
@@ -126,7 +128,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   person_notes: [
-    "读取人物卡。给 personIds 读指定的人（含证据与旧版本，以及 people 里写了这个人的最近三篇日记的标题）；省略时按最近更新分页列出全部。",
+    "读取来源仍可用的人物卡和修订。给 personIds 读指定的人（含证据与旧版本，以及 people 里写了这个人的最近三篇日记的标题）；省略时按最近更新分页列出全部。",
     z
       .object({
         personIds: z
@@ -139,7 +141,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   person_item: [
-    "记下或更新你和某个人之间的一件事，放在人物卡旁边。kind 三选一：promise 是你答应对方、还没做完的事（“我回头查查”“下次接着讲”），只记真打算做的，客套话不用记；shared 是你们一起经历过、以后可能接回来的事（一起讨论过的结局、给角色起的梗、约好下次继续的故事）；boundary 是对方明确表示的相处边界或发生过的误会（不喜欢的称呼或玩笑、误会后来有没有解释清楚），记下后真的照着调整，不要道歉一次又重犯。body 用你自己的话写这件事（最多 300 字），evidence 至少一条记录 ID。新记录省略 id；更新或关掉时带 id 和当前 expectedRevision。promise 做到了、回来交代过就 status=done；做不成，坦白告诉对方后 status=dropped；边界或经历不再适用也用 dropped。关掉要写 outcome（结果怎样、怎么交代的），evidence 里必须有一条在这件事记下之后的聊天消息：你回来交代的那句话（qq_send 结果里的 recordId），或者对方说不用了的那句话。只在空闲时间想过不算交代。这些记录在所有群聊和私聊共用；在私聊里记下的事，到了别的聊天只用来调整你自己的做法，不要提起内容。",
+    "记下或更新你和某个人之间的一件事。personId 用对方绑定的 QQ 号，群、私聊和世界会话共用。kind 为 promise（真打算兑现的约定）、shared（一起经历过的事）或 boundary（对方表达的相处分寸）。body 用自己的话写，最多 300 字。evidence 至少一条本人记录 ID，可用 qq_send 或 gaia_say 回执的 recordId，也可用本轮 heard 里的 heard:<eventSeq>，保存时转为真实记录 ID。新记录省略 id，改期用原 id、当前 expectedRevision、新 body 和依据，保持 open。交代清楚后用原 id 和当前版本记 done，取消或不再适用记 dropped。写 outcome 和约定或改期之后的对话依据，可用对方说的话或自己向对方交代的话。世界里听到的看发言人，自己说的只要对方在发表时的听众中即可，多人同样适用，无需点名、callResident 或等对方回应。你判断有没有讲清楚、了结哪一条。想过或见面本身不算交代。记得私聊出处，结合场合决定如何表达。",
     z
       .object({
         id: text.optional(),
@@ -154,7 +156,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   person_items: [
-    "读取你和某些人之间记下的事（答应的事、共同经历、相处边界）：给 personIds 读这些人的全部记录，没了结的在前，附最近关掉的；省略时按最久未了结的在前分页列出所有人的 open 记录，可用 kind 只看一类。",
+    "读取你和某些人之间记下的事（答应的事、共同经历、相处边界）：给 personIds 读这些人来源仍可用的记录和修订，没了结的在前，附最近关掉的五条；省略时按最久未了结的在前分页列出所有人的 open 记录，可用 kind 只看一类。",
     z
       .object({
         personIds: z
@@ -549,6 +551,30 @@ export const SUBJECT_TOOLS = [
   "qzone_read",
   "qzone_post",
 ];
+// A short reference exists only for the input this particular turn accepted.
+// Persist the personal record ID so subsequent turns need no presentation token.
+function personEvidence(runtime, ctx, memory, args) {
+  const turn = ctx.worldTurn;
+  const evidence = args.evidence.map((id) => {
+    if (!id.startsWith("heard:")) return id;
+    const item =
+      turn?.presented && turn.heard.find((x) => "heard:" + x.eventSeq === id);
+    const row = item && heardArchive(memory, turn.presence, item.eventSeq);
+    if (!row || row.body !== item.text)
+      throw Error("EVIDENCE_NOT_OWNED_OR_MISSING");
+    return row.id;
+  });
+  recallBoundary(runtime, ctx).assert({ evidence });
+  return { ...args, evidence };
+}
+
+// A new revision can be usable even if a source cited by an older one expired.
+function visibleHistory(record, allowed) {
+  return record.history?.length
+    ? { ...record, history: record.history.filter(allowed) }
+    : record;
+}
+
 function executeMindTool(runtime, ctx, name, args) {
   const a = runtime.agent(ctx.agentId),
     m = runtime.memory.bind(a.id),
@@ -637,10 +663,13 @@ function executeMindTool(runtime, ctx, name, args) {
     };
   }
   if (name === "person_note") {
-    const saved = identity.savePersonCard(args, {
-      writtenIn: ctx.conversation,
-      now,
-    });
+    const saved = identity.savePersonCard(
+      personEvidence(runtime, ctx, m, args),
+      {
+        writtenIn: ctx.conversation,
+        now,
+      },
+    );
     const card = withInteraction(
       m,
       identity.personCard(saved.personId),
@@ -648,21 +677,24 @@ function executeMindTool(runtime, ctx, name, args) {
       runtime.connection(a.connectionId).accountId,
     );
     markPersonCardShown(m, ctx.conversation, card);
-    return card;
+    return visibleHistory(card, recallBoundary(runtime, ctx).allowed);
   }
   if (name === "person_notes") {
+    const boundary = recallBoundary(runtime, ctx);
     const viewCard = (card) => ({
       ...withInteraction(
         m,
-        card,
+        visibleHistory(card, boundary.allowed),
         now,
         runtime.connection(a.connectionId).accountId,
       ),
       ...m.corrections.annotation("person", card.id, card.revision),
     });
     if (args.personIds) {
-      const cards = args.personIds.map((id) => identity.personCard(id)),
-        boundary = recallBoundary(runtime, ctx);
+      const cards = args.personIds.map((id) => {
+        const card = identity.personCard(id);
+        return card && boundary.allowed(card) ? card : null;
+      });
       return {
         items: cards.filter(Boolean).map((card) => {
           // Titles only, behind the same boundary as any diary read; the
@@ -681,7 +713,7 @@ function executeMindTool(runtime, ctx, name, args) {
         missing: args.personIds.filter((_, i) => !cards[i]),
       };
     }
-    const rows = identity.personCards();
+    const rows = identity.personCards().filter(boundary.allowed);
     return {
       items: rows.slice(args.offset, args.offset + 20).map(viewCard),
       total: rows.length,
@@ -689,21 +721,30 @@ function executeMindTool(runtime, ctx, name, args) {
     };
   }
   if (name === "person_item") {
-    const item = identity.savePersonItem(args, {
-      writtenIn: ctx.conversation,
-      now,
-    });
+    const item = identity.savePersonItem(
+      personEvidence(runtime, ctx, m, args),
+      {
+        worldPeer: () =>
+          worldPeers(runtime, ctx.agentId).find(
+            (peer) => peer.personId === args.personId,
+          ),
+        writtenIn: ctx.conversation,
+        now,
+      },
+    );
     markPersonItemShown(m, ctx.conversation, item);
-    return item;
+    return visibleHistory(item, recallBoundary(runtime, ctx).allowed);
   }
   if (name === "person_items") {
+    const { allowed } = recallBoundary(runtime, ctx);
     if (args.personIds)
       return {
         people: args.personIds.map((personId) => {
           const rows = identity
             .personItems(personId)
+            .filter(allowed)
             .map((x) => ({
-              ...x,
+              ...visibleHistory(x, allowed),
               ...m.corrections.annotation("item", x.id, x.revision),
             }))
             .filter((x) => !args.kind || x.kind === args.kind);
@@ -714,10 +755,13 @@ function executeMindTool(runtime, ctx, name, args) {
           };
         }),
       };
-    const rows = identity.openPersonItems(args.kind).map((x) => ({
-      ...x,
-      ...m.corrections.annotation("item", x.id, x.revision),
-    }));
+    const rows = identity
+      .openPersonItems(args.kind)
+      .filter(allowed)
+      .map((x) => ({
+        ...visibleHistory(x, allowed),
+        ...m.corrections.annotation("item", x.id, x.revision),
+      }));
     return {
       items: rows.slice(args.offset, args.offset + 20),
       total: rows.length,
