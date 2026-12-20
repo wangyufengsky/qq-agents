@@ -11,6 +11,7 @@ import {
   currentGardenCareFact,
   currentSocietyFact,
   gardenCareFact,
+  shelfPartner,
   societyFact,
 } from "../memory/world-experience.mjs";
 import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
@@ -710,6 +711,7 @@ function stageExperiences(
                 continue;
               }
             }
+            const partner = shelfPartner(runtime, ctx.agentId, worldId, source);
             memory.append({
               dedupe: experienceDedupe(
                 memory,
@@ -731,6 +733,7 @@ function stageExperiences(
                 tool,
                 ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
                 ...entry.payload,
+                ...(partner && { coActors: [partner] }),
                 ...((entry.payload.societyFact || entry.payload.objectSource) &&
                 typeof observedAvatarId === "string"
                   ? { observedAvatarId }

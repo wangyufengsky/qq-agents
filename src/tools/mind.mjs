@@ -141,7 +141,7 @@ export const mindDefinitions = {
       .strict(),
   ],
   person_item: [
-    "记下或更新你和某个人之间的一件事。personId 用对方绑定的 QQ 号，群、私聊和世界会话共用。kind 为 promise（真打算兑现的约定）、shared（一起经历过的事）或 boundary（对方表达的相处分寸）。body 用自己的话写，最多 300 字。evidence 至少一条本人记录 ID，可用 qq_send 或 gaia_say 回执的 recordId，也可用本轮 heard 里的 heard:<eventSeq>，保存时转为真实记录 ID。新记录省略 id，改期用原 id、当前 expectedRevision、新 body 和依据，保持 open。交代清楚后用原 id 和当前版本记 done，取消或不再适用记 dropped。写 outcome 和约定或改期之后的对话依据，可用对方说的话或自己向对方交代的话。世界里听到的看发言人，自己说的只要对方在发表时的听众中即可，多人同样适用，无需点名、callResident 或等对方回应。你判断有没有讲清楚、了结哪一条。想过或见面本身不算交代。记得私聊出处，结合场合决定如何表达。",
+    "记下或更新你和某个人之间的一件事。personId 用对方绑定的 QQ 号，群、私聊和世界会话共用。kind 为 promise（真打算兑现的约定）、shared（一起经历过的事）或 boundary（对方表达的相处分寸）。想长久记下共同经历时，shared 可引用别处近况的 continuation.id，只记录你自己的看法。body 用自己的话写，最多 300 字。evidence 至少一条本人记录 ID，可用 qq_send 或 gaia_say 回执的 recordId，也可用本轮 heard 里的 heard:<eventSeq>，保存时转为真实记录 ID。新记录省略 id，改期用原 id、当前 expectedRevision、新 body 和依据，保持 open。交代清楚后用原 id 和当前版本记 done，取消或不再适用记 dropped。写 outcome 和约定或改期之后的对话依据，可用对方说的话或自己向对方交代的话。世界里听到的看发言人，自己说的只要对方在发表时的听众中即可，多人同样适用，无需点名、callResident 或等对方回应。你判断有没有讲清楚、了结哪一条。想过或见面本身不算交代。记得私聊出处，结合场合决定如何表达。",
     z
       .object({
         id: text.optional(),

@@ -265,7 +265,7 @@ export const definitions = {
       .strict(),
   ],
   memory_read: [
-    "聊天屏蔽词显示为 ****。按ID分页展开本人有权读取的记录，可读日记历史版本。@world 的听闻保留事件、发言者、地点和实际交付时间。",
+    "聊天屏蔽词显示为 ****。按ID分页展开本人有权读取的记录，可读日记历史版本。可按别处近况或 recent 中的 continuation.id 回看。@world 的听闻保留原发言时间、地点与发言者。@gaia 展架建成记录中的 coActors 仅指出和你一起出木料的同伴。",
     z
       .object({
         id: str,

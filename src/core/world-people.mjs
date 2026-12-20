@@ -1,5 +1,6 @@
 // @ts-check
 import { identityAnchors } from "./prompts.mjs";
+import { newerContact, recentChats } from "./elsewhere-sources.mjs";
 import {
   personCardsForTurn,
   personItemBrief,
@@ -16,11 +17,16 @@ const itemLimit = 3;
 /** @typedef {{agentId:string, personId:string, generation:string}} Peer */
 
 // A remembered name or an old avatar cannot establish a present binding.
-/** @param {any} runtime @param {string} owner @returns {Peer[]} */
-export function worldPeers(runtime, owner) {
+/** @param {any} runtime @param {string} owner @param {string[]} [personIds] @returns {Peer[]} */
+export function worldPeers(runtime, owner, personIds) {
   const { peers } = identityAnchors(runtime.config, runtime.agent(owner));
   return peers.flatMap((/** @type {any} */ { agentId, accountId }) => {
-    if (!accountId || !runtime.worldResidents?.enabled(agentId)) return [];
+    if (
+      !accountId ||
+      (personIds && !personIds.includes(accountId)) ||
+      !runtime.worldResidents?.enabled(agentId)
+    )
+      return [];
     try {
       const current = runtime.worldResidents.presence(agentId);
       if (current && current.generation === runtime.home.generation(agentId))
@@ -128,6 +134,7 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
       ),
       hasContent: !!card || !!selected.length,
       seenKey: shown[personId],
+      evidence: selected.flatMap((x) => x.evidence),
       person: {
         agentId,
         personId,
@@ -155,14 +162,42 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
   const cardKeys = {};
   for (const { person, seenKey } of chosen)
     if (person.card) cardKeys[person.personId] = seenKey;
-  return { people: chosen.map((c) => c.person), encounters, cardKeys };
+  // Only the peers actually selected for this input can receive a QQ clue.
+  const config = runtime.agent(ctx.agentId).behavior.elsewhere;
+  const elsewhereShown = { ...state.elsewhereShown };
+  const evidence = new Set(chosen.flatMap((c) => c.evidence));
+  const people = chosen.map(({ person }) => {
+    const { personId } = person;
+    if (!config?.enabled) return person;
+    const last = recentChats(memory, personId, WORLD, {
+      now,
+      since: now - config.windowMs,
+      accountId,
+      allowed,
+    }).at(-1);
+    if (!last || !newerContact(memory, elsewhereShown[personId], last))
+      return person;
+    elsewhereShown[personId] = last.id;
+    if (evidence.has(last.id)) return person;
+    const privateChat = last.conversation.startsWith("private:");
+    return {
+      ...person,
+      recent: {
+        where: privateChat ? "private" : last.conversation,
+        lastAt: new Date(last.at).toISOString(),
+        ...(privateChat && { fromPrivate: true }),
+        continuation: { tool: "memory_read", id: last.id },
+      },
+    };
+  });
+  return { people, encounters, cardKeys, elsewhereShown };
 }
 
 /** @param {any} memory @param {any} ctx */
 export function commitWorldPeople(memory, ctx) {
   const staged = ctx.worldTurn.relationships;
   if (!staged) return;
-  const { people, encounters, cardKeys } =
+  const { people, encounters, cardKeys, elsewhereShown } =
     /** @type {ReturnType<typeof worldPeopleForTurn>} */ (staged);
   const state = memory.state(WORLD);
   if (state.lastTurnId !== ctx.turnId) return;
@@ -177,6 +212,17 @@ export function commitWorldPeople(memory, ctx) {
         ]
       : [],
   );
+  const elsewhere = people.flatMap((p) =>
+    p.recent
+      ? [
+          {
+            personId: p.personId,
+            where: p.recent.where,
+            id: p.recent.continuation.id,
+          },
+        ]
+      : [],
+  );
   const displayed = people.flatMap((p) => p.items ?? []);
   const items = displayed.map(({ id, revision }) => ({ id, revision }));
   const { shown } = retainedPersonItems(
@@ -187,17 +233,19 @@ export function commitWorldPeople(memory, ctx) {
     memory.setState(WORLD, {
       ...state,
       worldEncounters: encounters,
+      elsewhereShown,
       personCardsShown: {
         ...(!ctx.initialSession && state.personCardsShown),
         ...cardKeys,
       },
       personItemsShown: recordPersonItems(shown, displayed),
     });
-    if (cards.length || items.length)
+    if (cards.length || items.length || elsewhere.length)
       memory.identity.put("model_turns", {
         ...memory.identity.get("model_turns", ctx.turnId),
         ...(cards.length && { personCards: cards }),
         ...(items.length && { personItems: items }),
+        ...(elsewhere.length && { elsewhere }),
       });
   });
 }
