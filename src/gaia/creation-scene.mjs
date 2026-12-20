@@ -6,6 +6,16 @@ import {
   tasteTea,
   proposeTradition,
 } from "./pavilion-tea.mjs";
+import {
+  buildShelf,
+  designShelf,
+  shelfSpace,
+  isShelfProposal,
+  shelfMaterial,
+  shelfPlans,
+  sponsorShelf,
+  secondDonor,
+} from "./shelf-construction.mjs";
 import { HomeStore } from "../home/store.mjs";
 import { publicBlueprintKey } from "./astral-topology-store.mjs";
 import {
@@ -97,7 +107,10 @@ function spaceProposalAvailable(ctx, pack, spaceId) {
 /** @param {Context} ctx @param {Extract<Command,{action:"construct.propose"}>} args @param {ReturnType<typeof sponsorPavilion>} [design] */
 function propose(ctx, args, design) {
   const pack = packFor(ctx.world, args.packId, args.version);
-  const space = pack?.manifest.spaces?.find(({ id }) => id === args.spaceId);
+  const space =
+    design?.templateRevision === 3
+      ? shelfSpace
+      : pack?.manifest.spaces?.find(({ id }) => id === args.spaceId);
   if (!space || !pack) return deny();
   local(ctx, space.entry);
   const { db, actor, now } = ctx;
@@ -144,17 +157,7 @@ function propose(ctx, args, design) {
 /** @param {Context} ctx @param {Proposal} row */
 function build(ctx, row) {
   const pack = packFor(ctx.world, row.pack_id, row.pack_version);
-  const space = pack?.manifest.spaces?.find(({ id }) => id === row.space_key);
-  if (
-    !pack ||
-    !space ||
-    pack.digest !== row.pack_digest ||
-    space.entry !== row.place_id
-  )
-    return undefined;
-  const id = placeKey(pack, space.id);
-  if (ctx.db.prepare("SELECT 1 FROM places WHERE id=?").get(id))
-    return undefined;
+  if (!pack || pack.digest !== row.pack_digest) return;
   const voters = ctx.db
     .prepare(
       "SELECT avatar FROM creation_space_electors WHERE proposal=? AND vote IS NOT NULL",
@@ -162,6 +165,13 @@ function build(ctx, row) {
     .all(row.id)
     .map(({ avatar }) => String(avatar));
   const design = sponsoredDesign(ctx.db, row.root_seq);
+  if (design?.templateRevision === 3 && isShelfProposal(row))
+    return buildShelf(ctx, row, voters, design);
+  const space = pack.manifest.spaces?.find(({ id }) => id === row.space_key);
+  if (!space || space.entry !== row.place_id) return;
+  const id = placeKey(pack, space.id);
+  if (ctx.db.prepare("SELECT 1 FROM places WHERE id=?").get(id))
+    return undefined;
   const board = design && preparePavilion(ctx.db, id, design, row.proposer);
   if (design && !board) return;
   const label = design?.name ?? space.label;
@@ -244,9 +254,12 @@ function decide(ctx, args) {
   let result = "withdrawn";
   /** @type {{id:string,eventSeq:number}|undefined} */
   let built;
+  const shelf = isShelfProposal(row);
+  const other = shelf && secondDonor(db, row.root_seq);
   if (args.action === "construct.withdraw") {
-    if (row.proposer !== actor.avatar) return deny();
+    if (row.proposer !== actor.avatar && other !== actor.avatar) return deny();
   } else {
+    if (shelf && !other) deny("GAIA_SOCIETY_CONFLICT");
     if (
       !db
         .prepare(
@@ -347,8 +360,25 @@ export function expireCreationProposal(ctx, id) {
 function execute(ctx, args) {
   switch (args.action) {
     case "construct.design":
+      if (args.templateRevision === 3) return designShelf(ctx, args);
       return designPavilion(ctx, args, pavilionPlace);
     case "construct.sponsor":
+      if (args.wood) {
+        const { draft, receipt } = sponsorShelf(ctx, args.target);
+        if (receipt) return receipt;
+        return propose(
+          ctx,
+          {
+            action: "construct.propose",
+            requestId: args.requestId,
+            durationMs: args.durationMs,
+            packId: shelfMaterial.id,
+            version: shelfMaterial.version,
+            spaceId: shelfSpace.id,
+          },
+          draft,
+        );
+      }
       return propose(
         ctx,
         {
@@ -498,26 +528,35 @@ export function creationScenesView(world, agentId) {
   `,
         )
         .all(actor.avatar, actor.place, ctx.now)
-    ).map((p) => ({
-      id: p.id,
-      label: p.label,
-      packId: p.pack_id,
-      version: p.version,
-      packVersion: p.pack_version,
-      spaceId: p.space_key,
-      status: p.status,
-      dueMs: p.due_ms,
-      rootSeq: p.root_seq,
-      ...(p.design && { design: JSON.parse(p.design) }),
-      own: p.proposer === actor.avatar,
-      canVote:
-        !ctx.paused &&
-        p.status === "open" &&
-        p.due_ms > ctx.now &&
-        Boolean(p.eligible) &&
-        p.ownVote === null,
-      ownVote: p.ownVote,
-    }));
+    ).map((p) => {
+      const shelf = isShelfProposal(p);
+      const other = shelf && secondDonor(ctx.db, p.root_seq);
+      return {
+        ...(shelf && {
+          woodNeeded: other ? 0 : 1,
+          contributed: p.proposer === actor.avatar || other === actor.avatar,
+        }),
+        id: p.id,
+        label: p.label,
+        packId: p.pack_id,
+        version: p.version,
+        packVersion: p.pack_version,
+        spaceId: p.space_key,
+        status: p.status,
+        dueMs: p.due_ms,
+        rootSeq: p.root_seq,
+        ...(p.design && { design: JSON.parse(p.design) }),
+        own: p.proposer === actor.avatar,
+        canVote:
+          !ctx.paused &&
+          p.status === "open" &&
+          p.due_ms > ctx.now &&
+          (!shelf || !!other) &&
+          Boolean(p.eligible) &&
+          p.ownVote === null,
+        ownVote: p.ownVote,
+      };
+    });
   const active = activePacks(world);
   const spaces = active.flatMap((pack) =>
     (pack.manifest.spaces ?? [])
@@ -545,6 +584,7 @@ export function creationScenesView(world, agentId) {
   const live = proposals.filter(
     (p) => p.status === "open" && p.dueMs > ctx.now,
   );
+  const shelf = shelfPlans({ ...ctx, actor }, live);
   const availableActions = ctx.paused
     ? []
     : [
@@ -556,6 +596,7 @@ export function creationScenesView(world, agentId) {
           durationMs: 300_000,
         })),
         ...actions,
+        ...(shelf?.actions ?? []),
         ...(tea?.actions ?? []),
         ...(pavilion?.open !== false && !activityPlaceOccupied(ctx, actor.place)
           ? activities.flatMap(({ packId, version, id, durationMs }) => {
@@ -584,7 +625,7 @@ export function creationScenesView(world, agentId) {
                 vote,
               }))
             : []),
-          ...(proposal.own
+          ...(proposal.own || proposal.contributed
             ? [
                 {
                   action: "construct.withdraw",
@@ -602,6 +643,7 @@ export function creationScenesView(world, agentId) {
     availableActions,
     ...(tea && { tea }),
     ...(plans && { pavilionPlans: plans }),
+    ...(shelf && { shelfPlans: shelf.plans }),
     ...(pavilion && { pavilion }),
   };
 }

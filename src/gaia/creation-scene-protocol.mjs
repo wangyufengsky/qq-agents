@@ -26,18 +26,21 @@ export const creationSceneCommandSchema = z.discriminatedUnion("action", [
       .min(1)
       .max(80)
       .regex(/^[^\p{Cc}\p{Cf}]+$/u),
-    templateRevision: z.number().int().min(1).max(2),
+    templateRevision: z.number().int().min(1).max(3),
     parent: key.optional(),
     at: astralTilePoint.optional(),
     dryRun: z.boolean().optional(),
   }),
-  z.strictObject({
-    ...operation,
-    action: z.literal("construct.sponsor"),
-    target: key,
-    clippings: z.literal(1),
-    durationMs: z.number().int().min(1000).max(3_600_000),
-  }),
+  z
+    .strictObject({
+      ...operation,
+      action: z.literal("construct.sponsor"),
+      target: key,
+      clippings: z.literal(1).optional(),
+      wood: z.literal(1).optional(),
+      durationMs: z.number().int().min(1000).max(3_600_000),
+    })
+    .refine((v) => !!v.clippings !== !!v.wood),
   z.strictObject({
     ...operation,
     ...proposalRef,

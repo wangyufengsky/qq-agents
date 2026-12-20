@@ -107,6 +107,7 @@ const facilityCatalog = {
     at: [3.51, 0.56],
     gardenView: "craft",
   },
+  "display-shelf": { label: "公共展架", ref: "writing-easel" },
   workbench: { ref: "workbench" },
   table: { label: "公共桌", ref: "pattern-table" },
   bench: { label: "长椅", ref: "wood-bench" },

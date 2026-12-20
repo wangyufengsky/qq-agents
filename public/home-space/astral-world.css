@@ -2352,6 +2352,41 @@ body:has(#astral-home:not([hidden])) {
   }
 }
 
+.astral-shelf {
+  overflow-wrap: anywhere;
+}
+.astral-shelf h3 {
+  margin: 0 0 0.4rem;
+}
+.astral-shelf article {
+  --astral-muted: #644f3a;
+  display: grid;
+  gap: 0.35rem;
+  padding: 1rem;
+  margin: 0.8rem 0;
+  background: linear-gradient(130deg, #fff6e6, #f7ecd9);
+  border-radius: 0.45rem;
+  border-bottom: 4px solid #a6784f;
+  color: #392a22;
+}
+.astral-shelf article strong {
+  font: 600 1.25rem/1.4 var(--astral-serif);
+}
+.astral-shelf article button {
+  min-height: var(--touch-target);
+  margin-top: 0.35rem;
+  background: #f4e1bd;
+  border: 1px solid #916743;
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+#astral-home .astral-shelf article button:focus-visible {
+  outline-color: #674427;
+}
+.astral-shelf .astral-actions {
+  align-items: center;
+  justify-content: space-between;
+}
 .astral-pieces button {
   display: block;
   width: 100%;

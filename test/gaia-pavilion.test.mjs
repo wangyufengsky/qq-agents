@@ -1,9 +1,14 @@
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
+import { requireActor } from "../src/gaia/society-state.mjs";
+import { scopedCatalog } from "../src/tools/catalog.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { installWorldPack, retireWorldPack } from "../src/gaia/world-packs.mjs";
+import { astralToday, todayQuery } from "../src/gaia/astral-today.mjs";
 import { astralBlueprintAt } from "../src/gaia/astral-npcs.mjs";
+import { validateAstralBlueprint } from "../public/home-space/astral-blueprint.mjs";
 import { HomeStore } from "../src/home/store.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { config, context, fixture } from "./helpers.mjs";
@@ -289,4 +294,428 @@ test("custom siting cannot publish a blueprint and retiring the exact pack preve
   assert.equal((await f.vote(1, await f.vote(0, p))).result, "conflicted");
   assert.equal((await f.stock()).quantity, 1);
   assert.equal((await f.stock()).reserved, 0);
+});
+
+const woodPack = { packId: "flower-stand", version: 1 };
+const wood = { action: "materials.claim", ...woodPack };
+const shelfDesign = {
+  action: "construct.design",
+  name: "春日展架",
+  purpose: "挂大家画的花",
+  templateRevision: 3,
+  at: [5, 4],
+};
+const offerWood = (target) => ({
+  action: "construct.sponsor",
+  wood: 1,
+  durationMs: 30000,
+  target,
+});
+function shelfSetup(t) {
+  const f = setup(t);
+  const manifest = JSON.parse(
+    readFileSync(
+      new URL("../src/gaia/packs/flower-stand.json", import.meta.url),
+    ),
+  );
+  installWorldPack(f.world(), manifest);
+  const lumber = async (i) =>
+    (await f.view(i)).creation.materials.find((m) => m.id === "wood");
+  const propose = async () => {
+    const draft = await f.ok(1, shelfDesign);
+    const first = await f.ok(0, offerWood(draft.target));
+    return f.ok(1, offerWood(first.target));
+  };
+  return { ...f, lumber, propose };
+}
+test("neighbors preview a shelf, reserve separately and spend only after a majority", async (t) => {
+  const f = shelfSetup(t),
+    { runtime, act, view, ok, vote, lumber } = f;
+  const preview = await ok(1, { ...shelfDesign, dryRun: true });
+  assert.deepEqual(preview.impact.at, shelfDesign.at);
+  assert.equal(preview.impact.cost.count, 2);
+  assert.equal((await view(0)).creation.scenes.shelfPlans.drafts.length, 0);
+  assert.equal(
+    (await act(1, { ...shelfDesign, at: [12, 8] })).status,
+    "rejected",
+  );
+  const plans = (
+    await runtime.callModelTool(f.people[0], "gaia_observe", {
+      detail: "l1",
+      focus: "creation",
+    })
+  ).creation.scenes.shelfPlans;
+  assert.equal(plans.templateRevision, 3);
+  assert.ok(plans.positions.some(([x, y]) => x === 5 && y === 4));
+  const firstDraft = await ok(1, shelfDesign);
+  const partner = f.people[1];
+  partner.privateRead.add("operations:fixture");
+  await assert.rejects(
+    act(1, { ...shelfDesign, purpose: "只作受限材料测试" }),
+    { message: "HOME_SOURCE_DENIED" },
+  );
+  assert.equal(
+    (await act(0, offerWood(firstDraft.target))).reason,
+    "GAIA_PACK_MATERIALS",
+  );
+  await ok(0, wood);
+  await ok(1, wood);
+  const sponsor = (v, target) =>
+    v.creation.scenes.availableActions.find(
+      (a) => a.action === "construct.sponsor" && a.target === target,
+    );
+  const first = await ok(0, sponsor(await view(0), firstDraft.target));
+  assert.equal((await lumber(0)).reserved, 1);
+  const waiting = (await view(1)).creation.scenes.proposals[0];
+  assert.equal(waiting.canVote, false);
+  assert.equal((await act(0, offerWood(first.target))).status, "rejected");
+  assert.equal(
+    (
+      await act(2, {
+        action: "construct.vote",
+        target: first.target,
+        expectedVersion: 1,
+        vote: "yes",
+      })
+    ).status,
+    "rejected",
+  );
+  const second = await ok(1, sponsor(await view(1), first.target));
+  assert.ok(partner.privateRead.has("operations:fixture"));
+  assert.equal(first.target, second.target);
+  const oldCraft = {
+    action: "item.craft",
+    ...woodPack,
+    recipeId: "flower-stand",
+  };
+  assert.equal((await act(1, oldCraft)).reason, "GAIA_PACK_MATERIALS");
+  const frame = await ok(0, {
+    action: "template.create",
+    name: "画框",
+    description: "用一根木料",
+    materials: [
+      { packId: woodPack.packId, packVersion: 1, material: "wood", count: 1 },
+    ],
+  });
+  assert.equal(
+    (
+      await act(0, {
+        action: "template.craft",
+        target: frame.target,
+        expectedVersion: 1,
+      })
+    ).reason,
+    "GAIA_PACK_MATERIALS",
+  );
+  runtime.gaia.close();
+  runtime.syncGaia();
+  const yes = await vote(1, second);
+  const requestId = randomUUID();
+  const won = await vote(2, yes, "yes", requestId);
+  assert.equal(won.result, "adopted");
+  assert.equal((await vote(2, yes, "yes", requestId)).eventSeq, won.eventSeq);
+  for (const i of [0, 1]) {
+    assert.equal((await lumber(i)).quantity, 0);
+    assert.equal((await lumber(i)).reserved, 0);
+  }
+  const built = f
+    .world()
+    .db.prepare(
+      "SELECT i.id, e.place_id AS place, i.placement, i.portable FROM society_items i JOIN entities e ON e.id=i.id WHERE item_type='display-shelf'",
+    )
+    .all();
+  assert.deepEqual(
+    built.map((x) => ({ ...x })),
+    [
+      {
+        id: "society:shelf:garden",
+        place: "garden",
+        placement: "public",
+        portable: 0,
+      },
+    ],
+  );
+  assert.equal((await view(0)).creation.scenes.shelfPlans, undefined);
+  assert.equal(
+    astralToday(runtime, todayQuery.parse({})).entries.filter(
+      (e) => e.title === "春日展架 · 公共展架建成",
+    ).length,
+    1,
+  );
+  assert.equal(
+    (
+      await act(1, {
+        action: "item.claim",
+        target: built[0].id,
+        expectedVersion: 1,
+      })
+    ).status,
+    "rejected",
+  );
+  assert.equal((await act(0, shelfDesign)).status, "rejected");
+});
+test("neither wood donation is spent when the sponsors withdraw, time passes, or the site changes", async (t) => {
+  const f = shelfSetup(t),
+    { propose, lumber, ok, vote, view } = f;
+  await ok(0, wood);
+  await ok(1, wood);
+  const verify = async () => {
+    for (const i of [0, 1]) {
+      assert.equal((await lumber(i)).quantity, 1);
+      assert.equal((await lumber(i)).reserved, 0);
+    }
+    assert.ok((await view(0)).creation.scenes.shelfPlans);
+  };
+  const p = await propose();
+  await ok(1, {
+    action: "construct.withdraw",
+    target: p.target,
+    expectedVersion: p.version,
+  });
+  await verify();
+  await propose();
+  f.advance(31000);
+  await verify();
+  assert.equal(
+    (await vote(2, await vote(1, await propose(), "no"), "no")).result,
+    "rejected",
+  );
+  await verify();
+  const active = await vote(1, await propose());
+  new HomeStore(f.world().db).commit(
+    "astral-public:garden",
+    { layout: null, expectedRevision: 0, requestId: randomUUID() },
+    null,
+    (x) => x,
+    0,
+  );
+  assert.equal((await vote(2, active)).result, "conflicted");
+  await verify();
+});
+
+test("a failed installation rolls back both debits and the decisive vote; a retired pack releases both holds", async (t) => {
+  for (const retire of [false, true]) {
+    const f = shelfSetup(t);
+    const { db } = f.world();
+    await f.ok(0, wood);
+    await f.ok(1, wood);
+    const p = await f.vote(0, await f.propose());
+    const requestId = randomUUID();
+    if (retire) {
+      retireWorldPack(f.world(), woodPack.packId, woodPack.version);
+    } else {
+      db.exec(
+        "CREATE TEMP TRIGGER shelf_fail BEFORE INSERT ON society_items WHEN NEW.item_type='display-shelf' BEGIN SELECT RAISE(ABORT,'display unavailable'); END",
+      );
+      await assert.rejects(
+        f.vote(2, p, "yes", requestId),
+        /display unavailable/,
+      );
+      for (const i of [0, 1]) {
+        assert.equal((await f.lumber(i)).quantity, 1);
+        assert.equal((await f.lumber(i)).reserved, 1);
+      }
+      db.exec("DROP TRIGGER shelf_fail");
+    }
+    assert.equal(
+      (await f.vote(2, p, "yes", requestId)).result,
+      retire ? "conflicted" : "adopted",
+    );
+    for (const i of [0, 1]) {
+      assert.equal((await f.lumber(i)).quantity, retire ? 1 : 0);
+      assert.equal((await f.lumber(i)).reserved, 0);
+    }
+  }
+});
+
+test("a resident can rework a public draft around existing objects and a planting spot", async (t) => {
+  const f = shelfSetup(t);
+  const early = await f.ok(0, shelfDesign);
+  await f.ok(0, wood);
+  const pending = await f.ok(0, offerWood(early.target));
+  const store = new HomeStore(f.world().db);
+  const layout = {
+    version: 1,
+    base: "field-island",
+    palette: {},
+    definitions: [],
+    objects: [{ id: "spring-tree", ref: "tree", name: "新树", at: [5, 4] }],
+    anchors: [{ slot: "plot.1", at: [0, 5] }],
+  };
+  store.commit(
+    "astral-public:garden",
+    { layout, expectedRevision: 0, requestId: randomUUID() },
+    null,
+    validateAstralBlueprint,
+    0,
+  );
+  const plans = (await f.view(1)).creation.scenes.shelfPlans;
+  assert.deepEqual(plans.positions, [[4, 5]]);
+  assert.deepEqual(plans.drafts, []);
+  await f.ok(1, wood);
+  const changed = (await f.view(1)).creation.scenes;
+  assert.equal(changed.shelfPlans.changedProposal, pending.target);
+  assert.ok(
+    !changed.availableActions.some(
+      (a) => a.action === "construct.sponsor" && a.target === pending.target,
+    ),
+  );
+  assert.equal(
+    (await f.act(1, offerWood(pending.target))).reason,
+    "GAIA_SOCIETY_CONFLICT",
+  );
+  const takeBack = (await f.view(0)).creation.scenes.availableActions.find(
+    (a) => a.action === "construct.withdraw" && a.target === pending.target,
+  );
+  await f.ok(0, takeBack);
+  assert.equal((await f.lumber(0)).reserved, 0);
+  assert.equal(
+    (await f.act(1, offerWood(early.target))).reason,
+    "GAIA_SOCIETY_CONFLICT",
+  );
+  assert.equal((await f.act(1, shelfDesign)).reason, "GAIA_SOCIETY_CONFLICT");
+  const amended = await f.ok(1, {
+    ...shelfDesign,
+    at: plans.positions[0],
+    parent: early.target,
+  });
+  assert.equal(
+    (await f.view(0)).creation.scenes.shelfPlans.drafts[0].parent,
+    early.target,
+  );
+  const updated = await f.ok(1, offerWood(amended.target));
+  assert.equal((await f.lumber(1)).reserved, 1);
+  await f.ok(1, {
+    action: "construct.withdraw",
+    target: updated.target,
+    expectedVersion: updated.version,
+  });
+  assert.equal((await f.lumber(1)).reserved, 0);
+  assert.deepEqual(
+    store.read("astral-public:garden", null).layout.objects,
+    layout.objects,
+  );
+});
+
+async function exhibit(f, i, name) {
+  const template = await f.ok(i, {
+    action: "template.create",
+    name,
+    description: "花园里的" + name,
+  });
+  const item = await f.ok(i, {
+    action: "template.craft",
+    target: template.target,
+    expectedVersion: 1,
+  });
+  const placed = await f.ok(i, {
+    action: "item.place",
+    target: item.target,
+    expectedVersion: item.version,
+    placement: "public",
+  });
+  return {
+    action: "shelf.submit",
+    source: { kind: "item", id: item.target, version: placed.version },
+  };
+}
+test("two neighbors build a public shelf with a third artist and independent live entries", async (t) => {
+  const f = shelfSetup(t),
+    { runtime, people, act, view, ok, vote } = f;
+  const model = scopedCatalog(runtime, people[0], {
+    names: ["gaia_observe", "gaia_act"],
+  }).tools;
+  const command = model.find((x) => x.name === "gaia_act");
+  for (const key of ["shelf.submit", "shelf.withdraw", "wood"]) {
+    assert.ok(command.description.includes(key));
+    assert.ok(JSON.stringify(command.inputSchema).includes(key));
+  }
+  assert.match(
+    model.find((x) => x.name === "gaia_observe").description,
+    /shelfPlans/,
+  );
+  await ok(0, wood);
+  await ok(1, wood);
+  const accepted = await vote(2, await vote(0, await f.propose()));
+  assert.equal(accepted.result, "adopted");
+  const shelf = async () => (await view(0)).society.shelf;
+  assert.equal((await shelf()).name, shelfDesign.name);
+  assert.equal((await shelf()).entries.length, 0);
+  const moon = await exhibit(f, 2, "月光");
+  const forest = await exhibit(f, 1, "林间");
+  assert.equal((await act(0, moon)).status, "rejected");
+  const posted = await ok(2, moon);
+  assert.equal((await act(2, moon)).status, "rejected");
+  const neighbor = await ok(1, forest);
+  assert.deepEqual(
+    (await shelf()).entries.map((e) => e.title),
+    ["月光", "林间"],
+  );
+  assert.equal(
+    (await act(2, { action: "shelf.withdraw", target: neighbor.target }))
+      .status,
+    "rejected",
+  );
+  const pending = await runtime.callTool(
+    people[0],
+    "gaia_observe",
+    { focus: "society", detail: "l1" },
+    { deferInput: true },
+  );
+  const stored = await ok(2, {
+    action: "item.place",
+    target: moon.source.id,
+    expectedVersion: moon.source.version,
+    placement: "stored",
+  });
+  assert.deepEqual(await runtime.directToolOutput(people[0], pending), {
+    status: "withheld",
+  });
+  assert.equal((await shelf()).entries[0].title, "林间");
+  await ok(2, {
+    action: "item.place",
+    target: moon.source.id,
+    expectedVersion: stored.version,
+    placement: "public",
+  });
+  assert.deepEqual(
+    (await shelf()).entries.map((e) => e.title),
+    ["林间"],
+  );
+  await ok(1, { action: "shelf.withdraw", target: neighbor.target });
+  assert.equal((await shelf()).entries.length, 0);
+  assert.notEqual(posted.target, neighbor.target);
+  const { db } = f.world();
+  const owner = requireActor(db, people[1].agentId);
+  const keepsake = createSocietyItem({ db }, { itemType: "memento", owner });
+  const placed = await ok(1, {
+    action: "item.place",
+    target: keepsake,
+    placement: "public",
+    expectedVersion: 1,
+  });
+  await ok(1, {
+    action: "shelf.submit",
+    source: { kind: "item", id: keepsake, version: placed.version },
+  });
+  const claimed = await ok(0, {
+    action: "item.claim",
+    target: keepsake,
+    expectedVersion: placed.version,
+  });
+  assert.equal((await shelf()).entries.length, 0);
+  const release = await ok(0, {
+    action: "item.release",
+    target: keepsake,
+    expectedVersion: claimed.version,
+  });
+  assert.equal((await shelf()).entries[0].source.version, release.version);
+  const rule = await act(0, {
+    action: "proposal.create",
+    target: (await shelf()).id,
+    expectedVersion: 1,
+    useLimit: 2,
+    durationMs: 300000,
+  });
+  assert.equal(rule.status, "rejected");
 });

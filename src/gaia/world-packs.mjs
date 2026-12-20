@@ -90,7 +90,15 @@ export const reserved = `CASE WHEN material='garden-clipping' THEN EXISTS(
   SELECT 1 FROM creation_space_proposals p JOIN events e ON e.seq=p.root_seq
   WHERE p.proposer=pack_materials.avatar AND p.pack_id=pack_materials.pack_id
   AND p.pack_version=pack_materials.pack_version AND p.status='open'
-  AND json_extract(e.payload,'$.design.id') IS NOT NULL) ELSE 0 END`;
+  AND json_extract(e.payload,'$.design.id') IS NOT NULL)
+  WHEN material='wood' AND pack_id='flower-stand' AND pack_version=1 THEN EXISTS(
+    SELECT 1 FROM creation_space_proposals p
+    JOIN events root ON root.seq=p.root_seq
+    WHERE p.space_key='display-shelf' AND json_extract(root.payload,'$.design.templateRevision')=3 AND p.pack_id=pack_materials.pack_id AND p.pack_version=pack_materials.pack_version
+    AND p.status='open' AND (p.proposer=pack_materials.avatar OR EXISTS(
+      SELECT 1 FROM society_event_audiences a JOIN events e USING(seq)
+      WHERE a.root_seq=p.root_seq AND e.type='creation.shelf.sponsored' AND json_extract(e.payload,'$.by')=pack_materials.avatar
+    ))) ELSE 0 END`;
 
 /** @param {Context} ctx @param {Pack} pack @param {string} key */
 function stock(ctx, pack, key) {

@@ -59,6 +59,7 @@ const publicTypes = new Map([
   ["society.exhibition.opened", "展览开放"],
   ["society.exhibition.ended", "展览结束"],
   ["creation.space.built", "公共空间建成"],
+  ["creation.shelf.built", "公共展架建成"],
   ["creation.pavilion.managed", "花亭经营变更"],
   ["creation.tea.shared", "两位居民共享花亭点心"],
   ["creation.tea.tradition", "居民提议延续花亭茶会"],
@@ -135,7 +136,7 @@ function community(db, q, shows) {
       WHERE a2.target=a.target AND e2.type IN ('society.item.placed','creation.item.planted')
       ORDER BY a2.seq DESC LIMIT 1
     ) THEN json_extract(work.state,'$.work.name') END AS name,
-    s.label
+    CASE WHEN e.type='creation.shelf.built' THEN json_extract(e.payload,'$.design.name') ELSE s.label END AS label
  FROM society_event_audiences a JOIN events e USING(seq)
  JOIN places p ON p.id=a.public_place AND p.access='public'
  LEFT JOIN society_items i ON i.id=a.target LEFT JOIN entities work ON work.id=i.id

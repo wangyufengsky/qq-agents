@@ -1,4 +1,5 @@
 // @ts-check
+import { displayShelf, shelfAction } from "./display-shelf.mjs";
 import {
   commissionAction,
   commissionDrafts,
@@ -47,6 +48,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("shelf.")) return shelfAction(ctx, args);
   if (args.action.startsWith("group.")) return groupAction(ctx, args);
   if (args.action.startsWith("commission.")) return commissionAction(ctx, args);
   if (args.action.startsWith("game.")) return hallAction(ctx, args);
@@ -347,7 +349,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {groups:ReturnType<typeof groupsFor>,commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {shelf?:ReturnType<typeof displayShelf>,groups:ReturnType<typeof groupsFor>,commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -362,6 +364,7 @@ function drafts(
     commissions: orders,
     exhibitions: shows,
     groups,
+    shelf,
     templates,
   },
   eligible,
@@ -521,11 +524,28 @@ function drafts(
     if (entry.canAccept) add("activity.respond", entry, { decision: "accept" });
     add("activity.respond", entry, { decision: "decline" });
   }
+  for (const e of shelf?.entries ?? []) {
+    if (e.owned) out.push({ action: "shelf.withdraw", target: e.id });
+  }
   for (const entry of items) {
+    if (entry.kind === "display-shelf") continue;
     const here =
       entry.placement === "public" &&
       entry.placeId === ctx.actor.place &&
       ctx.actor.publicPlace;
+    if (
+      shelf &&
+      here &&
+      entry.owned &&
+      !entry.occupied &&
+      !entry.reserved &&
+      !entry.loaned &&
+      !shelf.entries.some((e) => e.source.id === entry.id)
+    )
+      itemActions.push({
+        action: "shelf.submit",
+        source: { kind: "item", id: entry.id, version: entry.version },
+      });
     if (here && entry.usable) add("item.use", entry);
     if (here && entry.using) add("item.release", entry);
     if (here && !entry.using && entry.occupied < entry.useLimit)
@@ -607,7 +627,9 @@ export function societyView(
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const canAct = !current.paused && !readOnly;
+    const shelf = displayShelf({ ...ctx, exhibit }, actor.place, actor.avatar);
     const result = {
+      ...(shelf && { shelf }),
       commissions: commissions({ ...ctx, exhibit }),
       games: hallGames(current.db, actor.place, actor.avatar, !canAct),
       templates: templatesFor(current.db, actor.avatar),
