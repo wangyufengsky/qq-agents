@@ -465,7 +465,16 @@ test("neither wood donation is spent when the sponsors withdraw, time passes, or
       assert.equal((await lumber(i)).quantity, 1);
       assert.equal((await lumber(i)).reserved, 0);
     }
-    assert.ok((await view(0)).creation.scenes.shelfPlans);
+    const garden = await view(0);
+    assert.ok(garden.creation.scenes.shelfPlans);
+    const cue = garden.shelfConstruction;
+    assert.equal(cue.remainingMs, undefined);
+    assert.ok(cue.design.draft.dryRun);
+    assert.ok(
+      !cue.availableActions.some((a) =>
+        ["construct.withdraw", "construct.vote"].includes(a.action),
+      ),
+    );
   };
   const p = await propose();
   await ok(1, {
@@ -556,6 +565,21 @@ test("a resident can rework a public draft around existing objects and a plantin
   await f.ok(1, wood);
   const changed = (await f.view(1)).creation.scenes;
   assert.equal(changed.shelfPlans.changedProposal, pending.target);
+  const local = async (i) =>
+    (await inlineGaia(f.runtime, f.people[i], { detail: "l0" })).seen
+      .shelfConstruction;
+  const stale = await local(1);
+  assert.equal(stale.changed, true);
+  assert.ok(
+    !stale.availableActions.some(
+      (d) => d.action === "materials.claim" || d.action === "construct.sponsor",
+    ),
+  );
+  assert.ok(
+    (await local(0)).availableActions.some(
+      (d) => d.action === "construct.withdraw",
+    ),
+  );
   assert.ok(
     !changed.availableActions.some(
       (a) => a.action === "construct.sponsor" && a.target === pending.target,
@@ -934,7 +958,8 @@ test("a large construction view can be read from its own directory without loopi
   const visitor = context(f.runtime, "agent-2", "@world");
   const read = (query) => inlineGaia(f.runtime, visitor, query);
   const index = await read({ focus: "creation" });
-  let query = index.more.creation;
+  assert.deepEqual(index.shelfConstruction.observe, index.more.creation);
+  let query = index.shelfConstruction.observe;
   assert.equal(query.part, 1);
   let serialized = "";
   for (let n = 0; query && n < 30; n++) {
@@ -947,4 +972,79 @@ test("a large construction view can be read from its own directory without loopi
   const scenes = JSON.parse(serialized).creation.scenes;
   assert.equal(scenes.shelfPlans.drafts.length, 12);
   assert.equal(scenes.shelfPlans.drafts[0].purpose, "摆".repeat(78));
+});
+
+test("a garden brief takes three residents from a shelf preview to a shared vote", async (t) => {
+  const { runtime, people, advance } = shelfSetup(t);
+  const guest = runtime.agent(people[1].agentId);
+  guest.subject.enabled = true;
+  guest.subject.offlineReview = true;
+  for (const [i, p] of people.entries())
+    people[i] = context(runtime, p.agentId, i === 1 ? "@subject" : "@world");
+  const read = (i, query = { detail: "l0" }) =>
+    inlineGaia(runtime, people[i], query);
+  const brief = async (i) => (await read(i)).seen.shelfConstruction;
+  const send = async (i, draft) => {
+    assert.ok(draft);
+    const outcome = await inlineGaia(
+      runtime,
+      people[i],
+      { ...draft, requestId: randomUUID() },
+      "gaia_act",
+    );
+    assert.equal(outcome.status, "succeeded", JSON.stringify(outcome));
+    return outcome;
+  };
+  const pick = (view, action, vote) =>
+    view.availableActions.find((d) => d.action === action && d.vote === vote);
+  const initial = await brief(0);
+  assert.equal(initial.availableActions.length, 0);
+  assert.deepEqual(initial.observe, { focus: "creation" });
+  assert.equal((await read(0, {})).shelfConstruction.design.draft.dryRun, true);
+  const preview = {
+    ...initial.design.draft,
+    name: "一起看",
+    purpose: "轮流展示居民的画",
+  };
+  assert.deepEqual((await send(0, preview)).impact.at, preview.at);
+  assert.equal((await brief(1)).id, undefined);
+  const { dryRun, ...plan } = preview;
+  const design = await send(0, plan);
+  const draft = await brief(1);
+  assert.equal(draft.id, design.target);
+  assert.equal(draft.purpose, preview.purpose);
+  const viewer = context(runtime, people[1].agentId, "@world");
+  viewer.allowedTools = ["gaia_observe"];
+  const restricted = (await inlineGaia(runtime, viewer, { detail: "l0" })).seen
+    .shelfConstruction;
+  assert.equal(restricted.design, undefined);
+  assert.equal(restricted.availableActions, undefined);
+  await send(0, pick(await brief(0), "materials.claim"));
+  const first = await send(0, pick(await brief(0), "construct.sponsor"));
+  const waiting = await brief(1);
+  assert.equal(waiting.woodNeeded, 1);
+  assert.equal(waiting.purpose, preview.purpose);
+  assert.deepEqual(waiting.at, preview.at);
+  assert.equal(waiting.id, first.target);
+  assert.equal(waiting.remainingMs, 300000);
+  assert.equal(pick(await brief(0), "construct.sponsor"), undefined);
+  assert.equal(pick(waiting, "construct.vote", "yes"), undefined);
+  assert.equal(pick(await brief(0), "construct.withdraw").target, first.target);
+  advance(1000);
+  await send(1, pick(waiting, "materials.claim"));
+  await send(1, pick(await brief(1), "construct.sponsor"));
+  const ballot = await brief(2);
+  assert.equal(ballot.woodNeeded, 0);
+  assert.equal(ballot.dueMs, waiting.dueMs);
+  assert.ok(ballot.remainingMs < waiting.remainingMs);
+  assert.equal(
+    pick(ballot, "construct.vote", "no").expectedVersion,
+    ballot.version,
+  );
+  await send(0, pick(await brief(0), "construct.vote", "yes"));
+  assert.equal(
+    (await send(2, pick(await brief(2), "construct.vote", "yes"))).result,
+    "adopted",
+  );
+  assert.equal(await brief(1), undefined);
 });

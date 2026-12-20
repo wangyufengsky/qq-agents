@@ -164,8 +164,11 @@ export function societyGuide(value) {
     services: { detail: "l1", focus: "services" },
     history: { history: {} },
   });
+  const shelfConstruction =
+    value.shelfConstruction ?? value.seen?.shelfConstruction;
   const guide = {
     ...location(value),
+    ...(shelfConstruction && { shelfConstruction }),
     as_of: value.as_of,
     startHere: value.startHere,
     observe: value.observe,
@@ -178,6 +181,11 @@ export function societyGuide(value) {
       const focus = key === "npcs" ? "npc" : key;
       more[focus] = { focus, part: 1 };
     }
+    if (shelfConstruction && more.creation?.part)
+      guide.shelfConstruction = {
+        ...shelfConstruction,
+        observe: more.creation,
+      };
     // Long passages from nearby works may crowd an invitation out of a brief.
     if (value.my?.groupDecisions?.length) {
       const { groupInvites, groupDecisions } = value.my;
