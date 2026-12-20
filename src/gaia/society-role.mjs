@@ -156,6 +156,15 @@ export function societySnapshotStillVisible(current, prior) {
     )
   )
     return false;
+  if (
+    prior.society.websites.some(
+      (site) =>
+        !current.society.websites.some(
+          (now) => now.id === site.id && now.version === site.version,
+        ),
+    )
+  )
+    return false;
   // A source may disappear without changing the exhibition's own version.
   for (const priorShow of prior.society.exhibitions) {
     const now = current.society.exhibitions.find(

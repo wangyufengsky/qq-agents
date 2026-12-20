@@ -1,4 +1,5 @@
 // @ts-check
+import { selectedWebAssets } from "../core/project-work-preview.mjs";
 import { gameOffset } from "./hall-games.mjs";
 import { publishedGatheringPhoto } from "../home/astral-gazette.mjs";
 import { existsSync, mkdirSync, statSync } from "node:fs";
@@ -428,6 +429,8 @@ export class GaiaHost {
       (id) => this.boundWorld(id) === world,
     );
     return societyAct(world, agentId, input, {
+      readAssets: (selection) =>
+        selectedWebAssets(this.runtime, ctx, selection),
       eligibleAgentIds,
       exhibit: {
         runtime: this.runtime,

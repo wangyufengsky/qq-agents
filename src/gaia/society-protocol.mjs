@@ -147,7 +147,28 @@ const exhibitSource = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("photo"), id: z.uuid() }),
 ]);
 export const humanItemCommand = z.strictObject({ ...target, placeId: key });
+const webPath = z.string().min(1).max(1024);
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    ...base,
+    ...identity,
+    action: z.literal("web.preview"),
+    projectId: z.uuid(),
+    workId: z.uuid(),
+    placeId: key,
+    entry: webPath,
+    files: z.array(webPath).max(30).optional(),
+  }),
+  z
+    .strictObject({
+      ...base,
+      action: z.literal("web.publish"),
+      previewId: key,
+      target: key.optional(),
+      expectedVersion: target.expectedVersion.optional(),
+    })
+    .refine((v) => !!v.target === !!v.expectedVersion),
+  existing("web.withdraw"),
   z.strictObject({
     ...base,
     action: z.literal("shelf.submit"),

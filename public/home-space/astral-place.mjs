@@ -1,4 +1,5 @@
 import { seriesButton, pastSeries } from "./astral-series-panel.mjs";
+import { updateSitePanel } from "./astral-site-panel.mjs";
 import { updateGamePanel } from "./astral-game-panel.mjs";
 import {
   astralHref,
@@ -698,6 +699,7 @@ export function createAstralPlace({
         String(button.value === place.privateDoorMode),
       );
     updateShelf(placeView.shelfPanel, place, openFacility);
+    updateSitePanel(placeView.sitePanel, place.websites ?? [], data);
     updateGamePanel(placeView.gamePanel, place.games ?? [], data);
     const pieces = place.placedItems ?? [];
     const pieceKey = JSON.stringify(pieces);
@@ -1163,7 +1165,7 @@ export function createAstralPlace({
     return design;
   }
 
-  function renderPlace(place, navigation, hall, previousDiy) {
+  function renderPlace(place, navigation, hall, previousDiy, previousSites) {
     placePage.dataset.placeId = place?.id || "";
     const header = element("header");
     const back = element(
@@ -1323,7 +1325,10 @@ export function createAstralPlace({
       tabindex: "-1",
       "aria-label": "公共展架",
     });
-    aside.append(exhibitionPanel, shelfPanel, piecePanel, gamePanel);
+    const sitePanel =
+      previousSites ?? element("section", { class: "astral-sites" });
+    if (!previousSites) sitePanel.append(element("h3", {}, "居民网页"));
+    aside.append(exhibitionPanel, shelfPanel, piecePanel, sitePanel, gamePanel);
     const diy =
       place.canDesign && place.kind === "island" && place.blueprint?.grid
         ? (previousDiy ??
@@ -1368,6 +1373,7 @@ export function createAstralPlace({
       exhibitionPanel,
       piecePanel,
       shelfPanel,
+      sitePanel,
       gamePanel,
       diy,
       worldId: data.current.world.worldId,
@@ -1551,6 +1557,8 @@ export function createAstralPlace({
     onAssetsReady();
   }
 
+  const refreshAfterReading = () => onAssetsReady();
+
   function update(id, requestedPage) {
     const current = data.current;
     const enteringPlace = !placeView || placePage.dataset.placeId !== id;
@@ -1595,6 +1603,7 @@ export function createAstralPlace({
         exhibitionSeries,
         placedItems,
         shelf,
+        websites,
         games,
         litWindows,
         logicalMs,
@@ -1615,6 +1624,19 @@ export function createAstralPlace({
         navigation.neighbors.map(({ id, name }) => [id, name]),
       ]);
       if (structure !== placeView?.structure) {
+        // Redrawing the place destroys the iframe and any state held by the
+        // open page. Keep processing withdrawals while the visitor is reading.
+        const reader =
+          samePlace && placeView.sitePanel.querySelector("dialog[open]");
+        if (reader) {
+          updateSitePanel(placeView.sitePanel, place.websites ?? [], data);
+          if (reader.isConnected) {
+            reader.addEventListener("close", refreshAfterReading, {
+              once: true,
+            });
+            return placePage.querySelector("h1");
+          }
+        }
         const landmark =
           placePage.dataset.placeId === place.id &&
           placePage.contains(document.activeElement) &&
@@ -1629,7 +1651,13 @@ export function createAstralPlace({
           : undefined;
         // New furniture or late crop art can rebuild the view during the same visit.
         const selection = samePlace && placeView.shelfPanel.dataset.selection;
-        heading = renderPlace(place, navigation, hall, previousDiy);
+        // Keep the original button and its pending request through a repaint.
+        const sites = samePlace ? placeView.sitePanel : undefined;
+        const focusedSite = sites?.contains(document.activeElement)
+          ? document.activeElement
+          : undefined;
+        heading = renderPlace(place, navigation, hall, previousDiy, sites);
+        focusedSite?.focus({ preventScroll: true });
         if (selection) placeView.shelfPanel.dataset.selection = selection;
         if (diyOpen && placeView.diy) placeView.diy.root.open = true;
         focusedDiy?.focus({ preventScroll: true });

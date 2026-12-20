@@ -196,6 +196,10 @@ export function gaiaTool(runtime, ctx, name, args) {
             return value;
           });
         }
+      } else if (data.action === "web.preview") {
+        runtime.home.rooms.assertNoProtectedSource(ctx);
+        runtime.assertSafeOutput(ctx, data.name);
+        runtime.assertSafeOutput(ctx, data.description);
       } else if (
         data.action === "template.create" ||
         data.action === "template.update" ||

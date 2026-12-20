@@ -1,0 +1,140 @@
+// @ts-check
+import { creatorName } from "./exhibitions.mjs";
+import { deny, expected, fact, outputId } from "./society-state.mjs";
+
+export const websiteSchema = `
+CREATE TABLE IF NOT EXISTS web_versions(
+ id TEXT NOT NULL, version INTEGER NOT NULL, author TEXT NOT NULL REFERENCES avatars(entity_id),
+ author_name TEXT NOT NULL, place_id TEXT NOT NULL REFERENCES places,
+ name TEXT NOT NULL, description TEXT NOT NULL, entry TEXT NOT NULL, active INTEGER NOT NULL,
+ PRIMARY KEY(id,version)
+);
+CREATE TABLE IF NOT EXISTS web_files(
+ id TEXT NOT NULL, version INTEGER NOT NULL, path TEXT NOT NULL, data BLOB NOT NULL,
+ PRIMARY KEY(id,version,path), FOREIGN KEY (id,version) REFERENCES web_versions
+);
+`;
+
+/** @typedef {{path:string, data:Buffer}} Asset */
+/** @typedef {(selection:any)=>Asset[]} ReadAssets */
+/** @typedef {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access, readAssets?:ReadAssets}} Context */
+/** @typedef {{id:string, version:number, authorName:string, name:string, description:string, placeId:string, owned?:boolean}} Site */
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} placeId @param {string} [avatar] @returns {Site[]} */
+export function websites(db, placeId, avatar) {
+  const rows = db
+    .prepare(
+      `SELECT id, version, name, description, author_name AS authorName, place_id AS placeId, author= ? AS owned
+    FROM web_versions WHERE active=1 AND (place_id=? OR author=?) ORDER BY rowid`,
+    )
+    .all(avatar ?? null, placeId, avatar ?? null);
+  return rows.map(
+    ({ owned, ...site }) =>
+      /** @type {Site} */ ({ ...site, ...(owned && { owned: true }) }),
+  );
+}
+
+/** @param {Context} ctx @param {any} selection */
+function selected(ctx, selection) {
+  if (
+    !ctx.readAssets ||
+    !ctx.db
+      .prepare("SELECT 1 FROM places WHERE id=? AND access='public'")
+      .get(selection.placeId)
+  )
+    deny();
+  const assets = ctx.readAssets(selection);
+  if (!assets.length) deny();
+  return assets;
+}
+
+/** @param {Context} ctx @param {any} args */
+export function webAction(ctx, args) {
+  const {
+    db,
+    actor: { avatar },
+  } = ctx;
+  if (args.action === "web.preview") {
+    const {
+      projectId,
+      workId,
+      entry,
+      files = [],
+      placeId,
+      name,
+      description,
+    } = args;
+    const selection = {
+      projectId,
+      workId,
+      entry,
+      files: [entry, ...files],
+      placeId,
+      name,
+      description,
+    };
+    const assets = selected(ctx, selection);
+    // Only the author can read this receipt. Never put a project or file handle in the public view.
+    return {
+      ...selection,
+      bytes: assets.reduce((n, a) => n + a.data.length, 0),
+    };
+  }
+  const current =
+    args.target &&
+    db
+      .prepare(
+        "SELECT version, place_id AS placeId FROM web_versions WHERE id=? AND author=? AND active=1",
+      )
+      .get(args.target, avatar);
+  if (args.target) {
+    if (!current) deny();
+    expected(current, args.expectedVersion);
+    db.prepare("UPDATE web_versions SET active=0 WHERE id=? AND active=1").run(
+      args.target,
+    );
+  }
+  const target = args.target ?? outputId("site");
+  const version = (current?.version ?? 0) + 1;
+  const members = [avatar];
+  if (args.action === "web.withdraw") {
+    return {
+      target,
+      version,
+      eventSeq: fact(ctx, "society.web.withdrawn", {
+        target,
+        members,
+        publicPlace: current.placeId,
+      }),
+    };
+  }
+  const receipt = db
+    .prepare(
+      "SELECT result FROM avatar_receipts WHERE avatar_id=? AND request_id=?",
+    )
+    .get(avatar, args.previewId);
+  if (!receipt) deny();
+  const preview = JSON.parse(receipt.result);
+  if (preview.action !== "web.preview" || preview.status !== "succeeded")
+    deny();
+  const { entry, placeId, name, description } = preview;
+  const assets = selected(ctx, preview);
+  const authorName = creatorName(ctx, avatar);
+  if (!authorName) deny();
+  db.prepare(
+    "INSERT INTO web_versions(id,version,author,author_name,place_id,name,description,entry,active) VALUES(?,?,?,?,?,?,?,?,1)",
+  ).run(target, version, avatar, authorName, placeId, name, description, entry);
+  const insert = db.prepare(
+    "INSERT INTO web_files(id,version,path,data) VALUES(?,?,?,?)",
+  );
+  for (const file of assets) insert.run(target, version, file.path, file.data);
+  return {
+    target,
+    version,
+    eventSeq: fact(ctx, "society.web.published", {
+      target,
+      members,
+      publicPlace: placeId,
+    }),
+  };
+}

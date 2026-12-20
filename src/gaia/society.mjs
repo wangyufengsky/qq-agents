@@ -5,6 +5,7 @@ import {
   commissionDrafts,
   commissions,
 } from "./commissions.mjs";
+import { webAction, websites } from "./websites.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
 import { groupsFor, groupAction, withGroupRevision } from "./groups.mjs";
@@ -48,6 +49,7 @@ function read(db, query) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action.startsWith("web.")) return webAction(ctx, args);
   if (args.action.startsWith("shelf.")) return shelfAction(ctx, args);
   if (args.action.startsWith("group.")) return groupAction(ctx, args);
   if (args.action.startsWith("commission.")) return commissionAction(ctx, args);
@@ -105,12 +107,12 @@ export function societyActionStatus(world, agentId, requestId) {
   });
 }
 
-/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void,exhibit?:import("./exhibitions.mjs").Access}} [options] */
+/** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void,readAssets?:import("./websites.mjs").ReadAssets,exhibit?:import("./exhibitions.mjs").Access}} [options] */
 export function societyAct(
   world,
   agentId,
   input,
-  { eligibleAgentIds, authorize, exhibit } = {},
+  { eligibleAgentIds, authorize, exhibit, readAssets } = {},
 ) {
   const parsed = societyCommandSchema.safeParse(input);
   if (!parsed.success) throw Error("GAIA_ACTION_INVALID");
@@ -148,6 +150,7 @@ export function societyAct(
       actor: requireActor(db, agentId),
       eligible,
       requestId: args.requestId,
+      readAssets,
       exhibit,
     };
     ensureFacilities(ctx);
@@ -632,6 +635,7 @@ export function societyView(
       ...(shelf && { shelf }),
       commissions: commissions({ ...ctx, exhibit }),
       games: hallGames(current.db, actor.place, actor.avatar, !canAct),
+      websites: websites(current.db, actor.place, actor.avatar),
       templates: templatesFor(current.db, actor.avatar),
       exhibitions: exhibitions({ ...ctx, exhibit }),
       groups: groupsFor({ ...ctx, exhibit }),
