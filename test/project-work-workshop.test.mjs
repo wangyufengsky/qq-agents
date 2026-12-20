@@ -1654,6 +1654,26 @@ function playWeb(f, identity) {
   };
 }
 
+async function loseWebReply(page, panel, button) {
+  let lost;
+  await page.route(
+    "**/api/gaia/astral-web-play",
+    async (route) => {
+      const reply = await route.fetch();
+      lost = {
+        id: route.request().postDataJSON().requestId,
+        result: await reply.json(),
+      };
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await button.click();
+  await panel.getByText(/还没收到结果/).waitFor();
+  assert.ok(lost.id);
+  return lost;
+}
+
 test("published logic drives the same page for a visitor and a resident with independent bookmarks", async (t) => {
   const f = await webAuthor(t, guideFiles);
   const [site, plain] = await f.turn(async (call, tools) => {
@@ -1805,25 +1825,14 @@ test("an Astral web reader accepts host controls and the author's button, then c
   const panel = card.locator(".astral-web-controls");
   const frame = card.frameLocator("iframe");
   await frame.getByText("海石竹").waitFor();
-  let lost;
-  await page.route(
-    "**/api/gaia/astral-web-play",
-    async (route) => {
-      const reply = await route.fetch();
-      lost = {
-        id: route.request().postDataJSON().requestId,
-        result: await reply.json(),
-      };
-      await route.abort();
-    },
-    { times: 1 },
+  const lost = await loseWebReply(
+    page,
+    panel,
+    panel.getByRole("button", { name: "下一页" }),
   );
-  await panel.getByRole("button", { name: "下一页" }).click();
-  await panel.getByText(/还没收到结果/).waitFor();
   assert.equal(lost.result.page.text, "野蔷薇");
   const retry = page.waitForRequest("**/api/gaia/astral-web-play");
   await frame.getByRole("button", { name: "翻一页" }).click();
-  assert.ok(lost.id);
   assert.equal((await retry).postDataJSON().requestId, lost.id);
   await panel.getByText("野蔷薇").waitFor();
   await frame.getByText("野蔷薇").waitFor();
@@ -2266,8 +2275,12 @@ test("the owner and a neighbor tend the same save, while a personal pot remains 
   await panel.getByText("水量 0", { exact: true }).waitFor();
   const greenhouse = card.frameLocator("iframe");
   await greenhouse.getByText("水量 0", { exact: true }).waitFor();
-  await greenhouse.getByRole("button", { name: "浇水" }).click();
-  await panel.getByText("水量 1", { exact: true }).waitFor();
+  const lost = await loseWebReply(
+    page,
+    panel,
+    greenhouse.getByRole("button", { name: "浇水" }),
+  );
+  assert.equal(lost.result.page.text, "水量 1");
   const a = roomPlay(f, "agent-1", "南窗");
   const { prepareWebStep, commitWebStep } =
     await import("../src/gaia/web-play.mjs");
@@ -2286,6 +2299,15 @@ test("the owner and a neighbor tend the same save, while a personal pot remains 
   await panel.getByRole("button", { name: "刷新进度" }).click();
   await panel.getByText("水量 2", { exact: true }).waitFor();
   await greenhouse.getByText("水量 2", { exact: true }).waitFor();
+  await panel.getByText(/浇水.*还没收到结果/).waitFor();
+  const retry = page.waitForRequest("**/api/gaia/astral-web-play");
+  const waterButton = panel.getByRole("button", { name: "浇水" });
+  await waterButton.click();
+  assert.equal((await retry).postDataJSON().requestId, lost.id);
+  await panel.getByText(/上次操作已确认/).waitFor();
+  assert.equal((await a.read(garden)).website.page.text, "水量 2");
+  assert.equal(await panel.locator("p").textContent(), "水量 2");
+  await greenhouse.getByText("水量 2", { exact: true }).waitFor();
   assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   if (process.env.XINGYU_SCREENSHOT_DIR) {
     await greenhouse
@@ -2302,6 +2324,8 @@ test("the owner and a neighbor tend the same save, while a personal pot remains 
       path: process.env.XINGYU_SCREENSHOT_DIR + "/web-greenhouse.png",
     });
   }
+  await waterButton.click();
+  await panel.getByText("水量 3", { exact: true }).waitFor();
   await close.click();
   await select.selectOption("");
   await open.click();

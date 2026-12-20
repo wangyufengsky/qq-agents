@@ -19,10 +19,21 @@ function controls(dialog, frame, data, token, target, expectedVersion, room) {
   dialog.append(box);
   let page;
   let busy = false;
-  let pending;
+  const pending = new Map();
   let port;
   const active = () =>
     dialog.open && dialog.isConnected && data.authorizedToken() === token;
+  async function play(command) {
+    const response = await fetch("/api/gaia/astral-web-play", {
+      method: "POST",
+      headers: { "x-admin-token": token, "content-type": "application/json" },
+      body: JSON.stringify({ target, expectedVersion, room, ...command }),
+    });
+    if (response.status === 401 || response.status === 403) data.hideAccess();
+    const value = await response.json();
+    if (!response.ok && value.error !== "PAUSED") throw Error();
+    return value;
+  }
   async function run(actionId) {
     if (
       !active() ||
@@ -30,28 +41,25 @@ function controls(dialog, frame, data, token, target, expectedVersion, room) {
       (actionId !== undefined && !page?.actions.some((a) => a.id === actionId))
     )
       return;
-    // A lost response leaves the action unconfirmed. Both sets of controls retry the same receipt.
-    if (actionId !== undefined && pending?.actionId !== actionId)
-      pending = { actionId, requestId: crypto.randomUUID() };
+    // A shared read cannot acknowledge a write. Keep each unconfirmed action
+    // available to both the host controls and the author's page.
+    const retry = pending.has(actionId);
+    if (actionId !== undefined && !retry)
+      pending.set(actionId, { actionId, requestId: crypto.randomUUID() });
+    let confirmed = false;
     busy = true;
     status.textContent = "";
     try {
-      const response = await fetch("/api/gaia/astral-web-play", {
-        method: "POST",
-        headers: { "x-admin-token": token, "content-type": "application/json" },
-        body: JSON.stringify({
-          target,
-          expectedVersion,
-          room,
-          ...(actionId !== undefined && pending),
-        }),
-      });
-      if (response.status === 401 || response.status === 403) data.hideAccess();
-      const value = await response.json();
-      const paused = value.error === "PAUSED";
-      if (!response.ok && !paused) throw Error();
-      pending = undefined;
+      let value = await play(pending.get(actionId));
       if (!active()) return;
+      if (value.requestId) pending.delete(actionId);
+      confirmed = retry && value.status === "succeeded";
+      // Another action or visitor may have changed the save since the receipt.
+      if (confirmed) {
+        value = await play();
+        if (!active()) return;
+      }
+      const paused = value.error === "PAUSED";
       if (room && value.reason === "GAIA_VERSION_CONFLICT") {
         status.textContent = "有人刚刚更新了共同存档，刷新进度再看看。";
         return;
@@ -62,6 +70,13 @@ function controls(dialog, frame, data, token, target, expectedVersion, room) {
       if (!next) throw Error();
       page = next;
       text.textContent = page.text;
+      const waiting = page.actions.filter((a) => pending.has(a.id));
+      if (waiting.length)
+        status.textContent =
+          waiting.map((a) => "「" + a.label + "」").join("、") +
+          "还没收到结果，再点同一按钮可确认。";
+      else if (confirmed && !status.textContent)
+        status.textContent = "上次操作已确认。";
       const focused = buttons.querySelector(":focus")?.value;
       buttons.replaceChildren(
         ...page.actions.map(({ id, label }) => {
@@ -81,8 +96,9 @@ function controls(dialog, frame, data, token, target, expectedVersion, room) {
       port?.postMessage(page);
     } catch {
       if (!page) text.textContent = "";
-      status.textContent =
-        pending && actionId !== undefined
+      status.textContent = confirmed
+        ? "上次操作已确认，暂时没读到最新进度。"
+        : pending.has(actionId)
           ? "还没收到结果，再点同一个按钮可确认这次操作。"
           : "暂时没法继续，请重新打开，或先看看别的作品。";
     } finally {
