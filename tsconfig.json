@@ -121,6 +121,7 @@
     "src/core/person-cards.mjs",
     "src/core/world-people.mjs",
     "src/core/elsewhere.mjs",
+    "src/core/elsewhere-sources.mjs",
     "src/memory/chat-word-mask.mjs",
     "src/core/mood.mjs",
     "src/core/floor.mjs",

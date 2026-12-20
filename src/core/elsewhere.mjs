@@ -1,11 +1,16 @@
 // @ts-check
 import { chatText } from "../memory/chat-word-mask.mjs";
-import { interactionEvents, sentLedger } from "./closeness.mjs";
+import { sentLedger } from "./closeness.mjs";
+import { worldPeers } from "./world-people.mjs";
+import {
+  newerContact,
+  recentChats,
+  worldContact,
+} from "./elsewhere-sources.mjs";
 import { peopleInTurn, quotedSender } from "./person-cards.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
 import {
   DESKTOP_CONVERSATION,
-  desktopInputCommitted,
   isGroupConversation,
 } from "../home/desktop-archive.mjs";
 
@@ -15,7 +20,15 @@ export function elsewhereLine(elsewhere) {
     words = elsewhere?.words,
     own = words && (words.items.length || words.otherPrivate);
   if (!withThem && !own) return "";
-  return `别处近况（程序统计的索引，不是完整原文；要用时按 continuation 回查。items 是本轮这些人和你在别处的直接来往，fromPrivate 是对方私聊里的事，不要在群里提起内容，除非对方先提。yourWords 是你自己最近在别的群或桌面说过的话：to 只按明确的 @ 和引用判断，unclear 表示没有明确对象，不要替自己猜；truncated 的摘录只是开头，涉及答应、承诺或结论时先回查上下文再认账；otherPrivate 只告诉你在别人私聊里也说过话，内容不在这里。其他会话的经历由你结合场合判断怎么用）：${JSON.stringify(
+  const worldHints = [
+    elsewhere.items.some((x) => x.where === "@world")
+      ? "gaia.heard 表示你当时听到对方说话，听众可能有多人。"
+      : "",
+    elsewhere.items.some((x) => x.where === "@gaia")
+      ? "展架的时间是你得知建成的时间。"
+      : "",
+  ].join("");
+  return `别处近况（程序统计的索引，不是完整原文；要用时按 continuation 回查。items 是你和本轮这些人在别处的来往。${worldHints}fromPrivate 是对方私聊里的事，不要在群里提起内容，除非对方先提。yourWords 是你自己最近在别的群或桌面说过的话：to 只按明确的 @ 和引用判断，unclear 表示没有明确对象，不要替自己猜；truncated 的摘录只是开头，涉及答应、承诺或结论时先回查上下文再认账；otherPrivate 只告诉你在别人私聊里也说过话，内容不在这里。其他会话的经历由你结合场合判断怎么用）：${JSON.stringify(
     {
       ...(withThem
         ? {
@@ -164,12 +177,19 @@ function ownWords(
 
 // This read-only projection never advances source chat watermarks.
 /** @param {any} runtime @param {any} ctx @param {any[]} historyItems
- * @param {{fresh: boolean, now?: number, accountId: string, groupsOnly?: boolean, personIds?: string[]}} options */
+ * @param {{fresh: boolean, now?: number, accountId: string, groupsOnly?: boolean, personIds?: string[], evidence?: string[]}} options */
 export function elsewhereForTurn(
   runtime,
   ctx,
   historyItems,
-  { fresh, now = Date.now(), accountId, groupsOnly = false, personIds },
+  {
+    fresh,
+    now = Date.now(),
+    accountId,
+    groupsOnly = false,
+    personIds,
+    evidence = [],
+  },
 ) {
   const config = runtime.agent(ctx.agentId).behavior.elsewhere;
   if (
@@ -187,33 +207,41 @@ export function elsewhereForTurn(
     publicOnly: ctx.freshSubject === true,
   });
   const candidates = [];
-  for (const personId of personIds ??
-    peopleInTurn(memory, ctx.conversation, historyItems, accountId)) {
-    const events = interactionEvents(memory, personId, now, accountId, {
-      since: now - config.windowMs,
-      allowed: (row) =>
-        row.conversation !== ctx.conversation &&
-        (!groupsOnly || isGroupConversation(row.conversation)) &&
-        boundary.allowed(row) &&
-        (row.direction !== "in" ||
-          (row.conversation === DESKTOP_CONVERSATION
-            ? desktopInputCommitted(memory, row)
-            : row.seq <= (memory.state(row.conversation).readThroughSeq || 0))),
+  const ids =
+    personIds ??
+    peopleInTurn(memory, ctx.conversation, historyItems, accountId);
+  const peers =
+    !groupsOnly &&
+    /^(group|private):/.test(ctx.conversation) &&
+    runtime.worldResidents?.enabled(ctx.agentId)
+      ? worldPeers(runtime, ctx.agentId, ids)
+      : [];
+  const options = {
+    now,
+    since: now - config.windowMs,
+    allowed: boundary.allowed,
+  };
+  for (const personId of ids) {
+    const peer = peers.find((p) => p.personId === personId);
+    if (peer) {
+      const latest = worldContact(runtime, ctx, memory, peer, {
+        ...options,
+        evidence,
+      });
+      if (latest && newerContact(memory, shown[personId], latest))
+        candidates.push({
+          ...latest.item,
+          seq: latest.seq,
+          covered: latest.covered,
+        });
+    }
+    const events = recentChats(memory, personId, ctx.conversation, {
+      ...options,
+      accountId,
+      groupsOnly,
     });
     const latest = events.at(-1);
-    if (!latest) continue;
-    const previous =
-      shown[personId] &&
-      memory.db
-        .prepare("SELECT occurred_at,seq FROM events WHERE agent_id=? AND id=?")
-        .get(ctx.agentId, shown[personId]);
-    if (
-      previous &&
-      (Date.parse(previous.occurred_at) > latest.at ||
-        (Date.parse(previous.occurred_at) === latest.at &&
-          previous.seq >= latest.seq))
-    )
-      continue;
+    if (!latest || !newerContact(memory, shown[personId], latest)) continue;
     const chats = new Map();
     for (const event of events) {
       const list = chats.get(event.conversation) || [];
@@ -234,8 +262,8 @@ export function elsewhereForTurn(
           ? { fromPrivate: true }
           : {}),
         continuation: { tool: "memory_read", id: last.id },
-        latestId: latest.id,
         seq: last.seq,
+        covered: evidence.includes(last.id),
       });
     }
   }
@@ -244,15 +272,25 @@ export function elsewhereForTurn(
   const items = [];
   /** @type {Record<string, number>} */
   const more = {};
-  for (const { latestId, seq, ...item } of candidates) {
+  for (const { seq, covered, ...item } of candidates) {
+    const first = !counts.has(item.personId);
     const count = counts.get(item.personId) || 0;
+    // Compare both sources before moving the cursor. A fact already shown
+    // in a long-term item must not use up a slot or hide another encounter.
+    if (covered) {
+      if (first) {
+        shown[item.personId] = item.continuation.id;
+        counts.set(item.personId, 0);
+      }
+      continue;
+    }
     if (items.length >= 6 || count >= 2) {
       more[item.personId] = (more[item.personId] || 0) + 1;
       continue;
     }
     counts.set(item.personId, count + 1);
     items.push(item);
-    if (item.continuation.id === latestId) shown[item.personId] = latestId;
+    if (first) shown[item.personId] = item.continuation.id;
   }
   const words = ownWords(runtime, ctx, memory, boundary, {
     fresh,

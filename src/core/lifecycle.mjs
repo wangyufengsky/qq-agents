@@ -167,16 +167,34 @@ export class ContextLifecycle {
       const memory = this.runtime.memory.bind(ctx.agentId);
       const state = memory.state(ctx.conversation);
       const { items, shown } = ctx.chatPersonItems;
+      const elsewhere = ctx.chatElsewhere;
       if (state.lastTurnId === ctx.turnId)
         memory.store.transaction(() => {
           memory.setState(ctx.conversation, {
             ...state,
             personItemsShown: shown,
+            ...(elsewhere && { elsewhereShown: elsewhere.shown }),
           });
-          if (items.length)
+          if (items.length || elsewhere?.items.length)
             memory.identity.put("model_turns", {
               ...memory.identity.get("model_turns", ctx.turnId),
-              personItems: items.map(({ id, revision }) => ({ id, revision })),
+              ...(items.length && {
+                personItems: items.map(({ id, revision }) => ({
+                  id,
+                  revision,
+                })),
+              }),
+              ...(elsewhere?.items.length
+                ? {
+                    elsewhere: elsewhere.items.map(
+                      ({ personId, where, continuation }) => ({
+                        personId,
+                        where,
+                        id: continuation.id,
+                      }),
+                    ),
+                  }
+                : {}),
             });
         });
     }
@@ -820,13 +838,6 @@ export class ContextLifecycle {
             accountId,
             allowed: personAllowed,
           });
-    const elsewhere = elsewhereForTurn(r, ctx, history.items, {
-      fresh: ctx.initialSession,
-      now: r.now(),
-      accountId,
-      groupsOnly: Boolean(relationship),
-      personIds: relationship?.personIds,
-    });
     const between = !chatOpening
       ? null
       : personItemsForTurn(m, ctx.conversation, history.items, {
@@ -839,7 +850,16 @@ export class ContextLifecycle {
             reserved: relationship.optional.length,
           }),
         });
+    const elsewhere = elsewhereForTurn(r, ctx, history.items, {
+      fresh: ctx.initialSession,
+      now: r.now(),
+      accountId,
+      groupsOnly: Boolean(relationship),
+      personIds: relationship?.personIds,
+      evidence: between?.evidence,
+    });
     ctx.chatPersonItems = between;
+    ctx.chatElsewhere = chatOpening ? elsewhere : null;
     const displayedPersonItemIds = between?.items.map(({ id }) => id);
     const relationshipMaterial = groupRecallMaterial(
       relationship,
@@ -1099,7 +1119,7 @@ export class ContextLifecycle {
       ...(people ? { personCardsShown: people.shown } : {}),
       ...(elsewhere
         ? {
-            elsewhereShown: elsewhere.shown,
+            ...(!chatOpening && { elsewhereShown: elsewhere.shown }),
             elsewhereWordsThroughSeq: elsewhere.words.through,
           }
         : ctx.initialSession && /^(group|private):/.test(ctx.conversation)
@@ -1147,17 +1167,6 @@ export class ContextLifecycle {
         ? {
             elsewhereWords: elsewhere.words.items.map(
               ({ where, continuation }) => ({ where, id: continuation.id }),
-            ),
-          }
-        : {}),
-      ...(elsewhere?.items.length
-        ? {
-            elsewhere: elsewhere.items.map(
-              ({ personId, where, continuation }) => ({
-                personId,
-                where,
-                id: continuation.id,
-              }),
             ),
           }
         : {}),

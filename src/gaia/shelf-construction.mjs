@@ -166,7 +166,12 @@ export function buildShelf(ctx, row, voters, design) {
   if (!garden || typeof other !== "string" || !stillFits(garden, design))
     return;
   const donors = [row.proposer, other];
-  if (!donors.every((a) => resident(ctx, a) && hasWood(db, a))) return;
+  const contributors = [];
+  for (const avatar of donors) {
+    const actor = resident(ctx, avatar);
+    if (!actor || !hasWood(db, avatar)) return;
+    contributors.push({ agentId: actor.id, generation: actor.generation });
+  }
   const debit = db.prepare(
     "UPDATE pack_materials SET quantity=quantity-1 WHERE avatar=? AND pack_id='flower-stand' AND pack_version=1 AND material='wood' AND quantity>=1",
   );
@@ -177,7 +182,8 @@ export function buildShelf(ctx, row, voters, design) {
     root: row.root_seq,
     publicPlace: "garden",
     members: [...donors, ...voters, design.author],
-    payload: { design },
+    // Membership also covers voters and the designer. Only debits prove a contribution.
+    payload: { design, donors: contributors },
   });
   createSocietyItem(ctx, {
     id: shelfId,

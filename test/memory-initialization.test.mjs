@@ -37,6 +37,7 @@ for (const inMemory of [false, true]) {
       for (const name of [
         "events",
         "events_fts",
+        "events_gaia_observed",
         "self_versions",
         "event_timeline",
         "message_aliases",
@@ -70,6 +71,8 @@ test("reopening preserves events and runtime while rebuilding derived due rows",
       .run("fixture", "group:20000", JSON.stringify({ replyCheckAt: 1000 }));
     assert.equal(first.due.current("fixture", "group:20000").next_due_at, 1000);
     first.db.prepare("UPDATE conversation_due SET next_due_at=2000").run();
+    // Simulate an existing archive predating the receipt-time lookup.
+    first.db.exec("DROP INDEX events_gaia_observed");
     for (const status of ["pending", "unknown", "sent"]) {
       first.db
         .prepare("INSERT INTO deliveries VALUES(?,?,?,?,?,?,?,?)")
@@ -89,6 +92,7 @@ test("reopening preserves events and runtime while rebuilding derived due rows",
   }
   const second = new MemoryStore(file);
   try {
+    assert.ok(schemaNames(second.db).includes("events_gaia_observed"));
     assert.equal(second.db.prepare("SELECT id,body FROM events").get().id, id);
     assert.equal(
       second.db
