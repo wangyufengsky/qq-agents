@@ -6,6 +6,56 @@ import { ProjectWorkDailyLimitReached } from "../memory/project-work.mjs";
 import { functionalResultHints } from "./functional-result.mjs";
 
 const draftFailures = new WeakMap();
+const gaiaHints = new WeakMap();
+
+// Only static corrections cross the bridge. Do not retain or echo attempted arguments.
+/** @param {any} error @param {string} name @param {any} args @param {boolean} worldTurn */
+export function noteGaiaFailure(error, name, args, worldTurn) {
+  if (name === "gaia_act" && error instanceof HomeSourceDenied) {
+    gaiaHints.set(
+      error,
+      "当前持有受保护来源（protected sources），这次写入没有执行。不要换号重复尝试。普通聊天、日记和梦本身不会引起这种限制。仍可继续观察、按现有做法制作或做其他已获准的事。",
+    );
+    return;
+  }
+  if (error?.message === "TOOL_DISABLED") {
+    if (!worldTurn && name === "gaia_act" && args?.action === "astral.post")
+      gaiaHints.set(
+        error,
+        "邮局只在世界回合办理。身在灯塔邮局时可以查看 seen.post。",
+      );
+    if (worldTurn && name === "garden_read")
+      gaiaHints.set(
+        error,
+        "世界回合在花园用 gaia_observe 查询 focus=services。找到 garden_read 的 draft 时补 requestId，交给 gaia_act。",
+      );
+    return;
+  }
+  if (error?.name !== "ZodError") return;
+  if (name === "gaia_action_status" && !args?.requestId)
+    gaiaHints.set(
+      error,
+      "按原 requestId 查询自己的一笔行动。想看当前情况用 gaia_observe，无需编号。",
+    );
+  if (name !== "gaia_act") return;
+  if (!args?.action)
+    gaiaHints.set(
+      error,
+      "把动作名写在 action 字段。kind 或 type 不能替代 action。",
+    );
+  else if (args.action === "use-service")
+    gaiaHints.set(
+      error,
+      "从 services 取 id 作 target、version 作 expectedVersion、operations[].tool 作 operation。参数用 parameters，空参数也填 {}，另带 requestId。",
+    );
+  else if (args.action === "astral.post")
+    gaiaHints.set(
+      error,
+      worldTurn
+        ? '查漂流瓶用 {"action":"astral.post","operation":"read"}。read 和 books 不带 requestId，send 和 claim 需要 requestId。'
+        : "邮务仅限世界回合。",
+    );
+}
 
 /** @param {object} error @param {object|undefined} draft @param {object[]} [draftRefs] */
 export function attachDraftFailure(error, draft, draftRefs) {
@@ -17,6 +67,7 @@ export function attachDraftFailure(error, draft, draftRefs) {
 /** @param {any} error */
 export function safeToolFailure(error) {
   const failure = safeFailure(error);
+  if (gaiaHints.has(error)) return { ...failure, hint: gaiaHints.get(error) };
   const details = draftFailures.get(error);
   if (!details) return failure;
   const { draft, draftRefs } = details;
@@ -212,6 +263,10 @@ function safeFailure(error) {
   }
   /** @type {Record<string, string>} */
   const hints = {
+    SUBJECT_TOOL_BUDGET:
+      "本轮普通调用额度已用完，这次没有执行。可用 subject_log 收尾，之后再决定是否继续。",
+    GAIA_SPEECH_LIMIT:
+      "每个世界回合最多一条新发言。核对已发言时用 gaia_action_status 查询原 requestId，或用原号和相同内容重查。",
     PROJECT_WORK_DENIED:
       "请检查当前会话与项目归属。若传入 sourceEventId，必须引用本轮有效的 QQ 真实来信或世界现场发言。",
     PROJECT_WORK_DAILY_LIMIT_REACHED:

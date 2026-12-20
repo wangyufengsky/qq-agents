@@ -327,11 +327,43 @@ export class GaiaHost {
         !options.gameId && offset + games.length < all.length
           ? { nextAfter: games.at(-1).id }
           : undefined;
+      const canAct = canActInWorld(this.runtime, ctx);
+      const active = canAct && !world.clockState().paused;
       const selected = {
         ...view,
+        services: view.services.map((service) => ({
+          ...service,
+          operations: service.operations.map((op) =>
+            active && op.tool === "garden_read"
+              ? {
+                  ...op,
+                  draft: {
+                    action: "use-service",
+                    target: service.id,
+                    expectedVersion: service.version,
+                    operation: op.tool,
+                    parameters: {},
+                  },
+                }
+              : op,
+          ),
+        })),
+        astral: view.astral.postOffice
+          ? {
+              ...view.astral,
+              post: !ctx.worldTurn
+                ? { hint: "邮务仅在世界回合到灯塔邮局办理。" }
+                : active && !world.residentTraveling(agentId)
+                  ? {
+                      draft: { action: "astral.post", operation: "read" },
+                      hint: "直接用 gaia_act 读取，不带 requestId。",
+                    }
+                  : { hint: "现在只能观察邮局。" },
+            }
+          : view.astral,
         society: { ...view.society, games, ...(gamePage && { gamePage }) },
       };
-      if (!canActInWorld(this.runtime, ctx)) {
+      if (!canAct) {
         selected.availableActions = [];
         selected.creation.availableActions = [];
         selected.creation.scenes.availableActions = [];

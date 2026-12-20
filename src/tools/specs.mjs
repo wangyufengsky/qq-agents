@@ -1,5 +1,6 @@
 // @ts-check
 import { dreamReadDefinitions } from "./dream.mjs";
+import { astralPostHelp } from "./gaia-definitions.mjs";
 import { z } from "zod";
 import { functionalResultSchemaConditions } from "./functional-result.mjs";
 import { definitions, desktopRoleMailSourceId } from "./definitions.mjs";
@@ -32,6 +33,13 @@ export { TOOL_NAMES } from "./names.mjs";
 
 const legacyBodyDescription =
   "根据管理员新的桌边指令控制你自己的桌宠浮窗。move 的 door 是去小门旁，seat 是坐回座位，仅限同屏。state 读取位置，pose 调整朝向，stop 停止，status 用原 requestId 查询本轮结果。每个新操作使用不同 requestId，等待 completed 后才确认完成。手动接管后等管理员的新指令，取消或未确认时不换 ID 重试。";
+// World garden authority belongs to the local service. Keep the underlying
+// grant for its nested check without advertising a direct management call.
+/** @param {string} name @param {boolean} worldTurn */
+export function visibleTool(name, worldTurn) {
+  return !worldTurn || (name !== "garden_act" && name !== "garden_read");
+}
+
 export function toolSpecs(
   enabled = TOOL_NAMES,
   {
@@ -39,6 +47,7 @@ export function toolSpecs(
     dream = false,
     desktopUnified = false,
     worldMail = false,
+    worldTurn = false,
     privateMail = false,
     desktopBodyV2 = true,
     desktopBodyCrossDisplay = false,
@@ -48,7 +57,7 @@ export function toolSpecs(
   } = {},
 ) {
   return enabled
-    .filter((n) => Object.hasOwn(definitions, n))
+    .filter((n) => Object.hasOwn(definitions, n) && visibleTool(n, worldTurn))
     .map((name) => {
       const special =
         dream &&
@@ -78,12 +87,14 @@ export function toolSpecs(
       const body = name === DESKTOP_BODY_CONTROL;
       const legacyBody = body && !desktopBodyV2;
       const bodyDescription =
-        body && desktopBodyCrossDisplay && typeof description === "string"
-          ? description.replace(
-              "移动仅限同屏",
-              "可沿相邻工作区跨屏移动，间隙或过窄边界不可达",
-            )
-          : description;
+        name === "gaia_act" && worldTurn
+          ? description + astralPostHelp
+          : body && desktopBodyCrossDisplay && typeof description === "string"
+            ? description.replace(
+                "移动仅限同屏",
+                "可沿相邻工作区跨屏移动，间隙或过窄边界不可达",
+              )
+            : description;
       const actionSchema =
         body && desktopWindowApproach
           ? z.union([
@@ -149,9 +160,16 @@ export function toolSpecs(
       inputSchema.type = "object";
       if (name === "gaia_act" && inputSchema.oneOf) {
         // Keep action discovery flat when one action selects its shape by operation.
-        inputSchema.oneOf = inputSchema.oneOf.flatMap(
-          (option) => option.oneOf ?? [option],
-        );
+        inputSchema.oneOf = inputSchema.oneOf
+          .flatMap((option) => option.oneOf ?? [option])
+          .filter((option) => {
+            const action = option.properties?.action;
+            return (
+              worldTurn ||
+              typeof action !== "object" ||
+              action.const !== "astral.post"
+            );
+          });
       }
       if (name === FUNCTIONAL_AGENT_RESULT)
         Object.assign(
