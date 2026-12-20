@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { adminUsePiece } from "../src/gaia/astral-world.mjs";
+import { seedGenesisPlant } from "./fixtures/gaia-genesis-plant.mjs";
 import { createServer } from "../src/server.mjs";
 import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
@@ -251,4 +253,26 @@ test("a human turns the displayed page on Astral and a resident reads it", async
     }),
   });
   assert.notEqual((await stale.json()).status, "succeeded");
+});
+
+test("a visitor's retry keeps completed world deadlines and turns the page once", async (t) => {
+  const { runtime, act, place } = setup(t);
+  const piece = await place(a, await act(a, "template.create", flowers));
+  const world = runtime.gaia.publicWorld();
+  seedGenesisPlant(world);
+  world.batchSize = 1;
+  const now = world.clock();
+  world.clock = () => now + 5000;
+  const input = { ...ref(piece), placeId: "garden", requestId: randomUUID() };
+  assert.throws(() => adminUsePiece(runtime, input), /GAIA_BACKLOG_PENDING/);
+  const plant = () =>
+    JSON.parse(
+      world.db.prepare("SELECT state FROM entities WHERE id='plant'").get()
+        .state,
+    );
+  assert.equal(plant().stage, "sprout");
+  const clicked = adminUsePiece(runtime, input);
+  assert.equal(plant().stage, "flower");
+  assert.equal(clicked.page, 2);
+  assert.deepEqual(adminUsePiece(runtime, input), clicked);
 });

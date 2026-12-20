@@ -1257,7 +1257,7 @@ export function adminUsePiece(runtime, input) {
   const digest = createHash("sha256")
     .update(JSON.stringify(args))
     .digest("hex");
-  return withImmediateTransaction(db, () => {
+  const receipt = withImmediateTransaction(db, () => {
     const previous = db
       .prepare(
         "SELECT digest,result FROM astral_admin_receipts WHERE request_id=?",
@@ -1267,7 +1267,7 @@ export function adminUsePiece(runtime, input) {
       if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
       return JSON.parse(previous.result);
     }
-    if (!world.settleActionTime()) throw Error("GAIA_BACKLOG_PENDING");
+    if (!world.settleActionTime()) return null;
     const ctx = { ...state(world), requestId: args.requestId };
     if (
       ctx.paused ||
@@ -1290,4 +1290,6 @@ export function adminUsePiece(runtime, input) {
     );
     return result;
   });
+  if (!receipt) throw Error("GAIA_BACKLOG_PENDING");
+  return receipt;
 }
