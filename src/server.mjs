@@ -2172,6 +2172,10 @@ export function createServer({
           projection ? { ...world, homeProjection: projection } : world,
         );
       }
+      if (url.pathname === "/api/gaia/astral-web") {
+        if (req.method !== "POST") return deny("METHOD", 405);
+        return send(projectPreview.publicTicket(await readBody(4096)));
+      }
       if (url.pathname === "/api/gaia/astral-game") {
         if (req.method !== "POST") return deny("METHOD", 405);
         return send(adminHallGame(runtime, await readBody(4096)));

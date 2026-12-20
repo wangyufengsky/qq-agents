@@ -43,6 +43,51 @@ const headers = {
   "x-content-type-options": "nosniff",
 };
 
+function registeredArtifacts(service, origin, projectId, workId) {
+  const { agentId } = origin;
+  service.project(origin, projectId);
+  const run = service.store.get(agentId, workId);
+  if (run?.projectId !== projectId || run.deliveryState !== "registered")
+    throw Error("FILE_NOT_FOUND");
+  return service
+    .result(run)
+    .artifacts.filter(({ relativePath }) => safePath(relativePath));
+}
+
+export function selectedWebAssets(runtime, ctx, selection) {
+  if (!ctx || !ctx.allowedTools?.includes("project_work")) return [];
+  const agent = runtime.agent(ctx.agentId);
+  if (
+    !runtime.toolsForContext(agent, ctx).includes("project_work") ||
+    !agent.files.enabled
+  )
+    return [];
+  const service = runtime.projectWork;
+  const origin =
+    ctx.conversation === "@subject"
+      ? service.subjectOrigin(ctx)
+      : service.worldOrigin(ctx);
+  const { projectId, workId, entry, files } = selection;
+  if (!html(entry) || new Set(files).size !== files.length) return [];
+  const registered = registeredArtifacts(service, origin, projectId, workId);
+  const assets = [];
+  for (const path of files) {
+    const file = registered.find((f) => f.relativePath === path);
+    const type = contentTypes[extname(path).toLowerCase()];
+    if (!file || !type) return [];
+    const { buffer: data } = runtime.files.read(
+      agent.id,
+      file.fileId,
+      agent.files.maxBytes,
+    );
+    runtime.assertSafeOutput(ctx, path);
+    if (type.includes("charset") || type === "image/svg+xml")
+      runtime.assertSafeOutput(ctx, data.toString("utf8"));
+    assets.push({ path, data });
+  }
+  return assets;
+}
+
 export class ProjectWorkPreview {
   constructor(runtime) {
     this.runtime = runtime;
@@ -50,16 +95,13 @@ export class ProjectWorkPreview {
   }
 
   pack({ agentId, projectId, workId }) {
-    const r = this.runtime;
-    const service = r.projectWork;
-    const origin = service.consoleOrigin(agentId);
-    service.project(origin, projectId);
-    const run = service.store.get(agentId, workId);
-    if (run?.projectId !== projectId || run.deliveryState !== "registered")
-      throw Error("FILE_NOT_FOUND");
-    return service
-      .result(run)
-      .artifacts.filter(({ relativePath }) => safePath(relativePath));
+    const service = this.runtime.projectWork;
+    return registeredArtifacts(
+      service,
+      service.consoleOrigin(agentId),
+      projectId,
+      workId,
+    );
   }
 
   markdown(scope, relativePath) {
@@ -75,22 +117,40 @@ export class ProjectWorkPreview {
     }
   }
 
+  issue(scope) {
+    const now = this.runtime.now();
+    for (const [key, ticket] of this.tickets)
+      if (ticket.expiresAt <= now) this.tickets.delete(key);
+    if (this.tickets.size >= 64)
+      this.tickets.delete(this.tickets.keys().next().value);
+    const key = randomBytes(24).toString("hex");
+    this.tickets.set(key, { ...scope, expiresAt: now + previewTtl });
+    return key;
+  }
+
+  publicTicket({ target, version }) {
+    const db = this.runtime.gaia.layoutDatabase();
+    if (typeof target !== "string" || !Number.isSafeInteger(version))
+      throw Error("INVALID_REQUEST");
+    const site = db
+      .prepare(
+        "SELECT entry,world.id AS worldId FROM web_versions w,world WHERE w.id=? AND w.version=? AND w.active=1",
+      )
+      .get(target, version);
+    if (!site) throw Error("FILE_NOT_FOUND");
+    const key = this.issue({ siteId: target, version, worldId: site.worldId });
+    return {
+      url: projectPreviewPrefix + key + "/asset/" + encodePath(site.entry),
+    };
+  }
+
   ticket(scope) {
-    const r = this.runtime;
     const files = this.pack(scope).filter(({ relativePath }) =>
       previewable(relativePath),
     );
-    const now = r.now();
-    for (const [key, ticket] of this.tickets)
-      if (ticket.expiresAt <= now) this.tickets.delete(key);
-    if (!files.length) return { files: [] };
-    let key;
-    if (files.some(({ relativePath }) => !/\.md$/i.test(relativePath))) {
-      if (this.tickets.size >= 64)
-        this.tickets.delete(this.tickets.keys().next().value);
-      key = randomBytes(24).toString("hex");
-      this.tickets.set(key, { ...scope, expiresAt: now + previewTtl });
-    }
+    const key = files.some(({ relativePath }) => !/\.md$/i.test(relativePath))
+      ? this.issue(scope)
+      : undefined;
     return {
       files: files.map(({ relativePath, fileId }) => ({
         relativePath,
@@ -140,9 +200,22 @@ export class ProjectWorkPreview {
     } catch {
       throw Error("FILE_NOT_FOUND");
     }
-    const asset = this.pack(scope).find(
-      (file) => file.relativePath === relativePath,
-    );
+    let asset;
+    if (scope.siteId) {
+      if (kind !== "asset") throw Error("FILE_NOT_FOUND");
+      // Every resource must still belong to this exact active snapshot, even for a previously issued URL.
+      asset = this.runtime.gaia
+        .layoutDatabase()
+        .prepare(
+          `SELECT f.data FROM web_files f JOIN web_versions v USING(id,version)
+        WHERE v.id=? AND v.version=? AND v.active=1 AND f.path=? AND (SELECT id FROM world)=?`,
+        )
+        .get(scope.siteId, scope.version, relativePath, scope.worldId);
+    } else {
+      asset = this.pack(scope).find(
+        (file) => file.relativePath === relativePath,
+      );
+    }
     if (!asset) throw Error("FILE_NOT_FOUND");
     const base = projectPreviewPrefix + key + "/asset/";
     const allowed = url.origin + base;
@@ -161,7 +234,9 @@ export class ProjectWorkPreview {
     }
     const type = contentTypes[extname(relativePath).toLowerCase()];
     if (kind !== "asset" || !type) throw Error("FILE_NOT_FOUND");
-    const buffer = this.bytes(scope.agentId, asset.fileId);
+    const buffer = scope.siteId
+      ? asset.data
+      : this.bytes(scope.agentId, asset.fileId);
     res.writeHead(200, {
       ...headers,
       "content-type": type,

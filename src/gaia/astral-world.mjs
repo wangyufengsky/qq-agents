@@ -4,6 +4,7 @@ import { publicExhibitions } from "./exhibitions.mjs";
 import { flowerShow } from "./stand-loans.mjs";
 import { astralInnPlaque, astralOutsideFerry } from "./astral-visitors.mjs";
 import { ADMIN_ROOM, PORCH, placeChatSummary } from "./resident-signals.mjs";
+import { websites } from "./websites.mjs";
 import { createHash } from "node:crypto";
 import { containsCredential } from "../core/secrets.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
@@ -650,6 +651,7 @@ export function astralWorld(
           kind,
           name,
           games: hallGames(db, id),
+          websites: websites(db, id),
           exhibitionSeries: publicShows.some(
             (s) => s.placeId === id && s.phase === "ended" && s.series,
           ),

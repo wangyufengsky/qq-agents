@@ -1,4 +1,4 @@
-/* global document, getComputedStyle */
+/* global document, getComputedStyle, window */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,6 +8,7 @@ import { chromium } from "playwright-core";
 import { validateConfig } from "../src/core/config.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import { ProjectWork } from "../src/core/project-work.mjs";
+import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { sendFile } from "../src/tools/file-tools.mjs";
 import { withImmediateTransaction } from "../src/core/sqlite-transaction.mjs";
@@ -25,11 +26,12 @@ import {
 const agentId = "agent-0";
 const draft = {
   "web/index.html":
-    '<meta charset=utf-8><link rel=stylesheet href="./assets/style.css"><h1>时钟</h1><img src="./clock.svg"><script type=module src="./assets/main.js"></script>',
+    '<meta charset=utf-8><link rel=stylesheet href="./assets/style.css"><h1>时钟</h1><img src="./clock.svg"><button>敲钟</button><output></output><script type=module src="./assets/main.js"></script>',
   "web/assets/style.css": "h1{color:rgb(45, 65, 85)}",
   "web/assets/main.js": `
     const result = document.body.dataset;
     result.clockReady = "yes";
+    document.querySelector("button").onclick=()=>document.querySelector("output").textContent="叮！";
     try { result.shell = parent.localStorage.getItem("workshop-fixture"); }
     catch { result.shell = "isolated"; }
     try { result.cookie = document.cookie; }
@@ -1144,4 +1146,303 @@ test("world work shares quota, with exemptions only for current on-site administ
   assert(
     f.service.inbox(privateContext).some(({ id }) => id === submitted.workId),
   );
+});
+
+async function webAuthor(t) {
+  const cfg = config(2);
+  cfg.gaia = {
+    ...cfg.gaia,
+    avatarRoles: [agentId, "agent-1"],
+    lifeEnabled: true,
+  };
+  for (const agent of cfg.agents) {
+    agent.subject.enabled = true;
+    agent.subject.offlineReview = true;
+    agent.home.enabled = true;
+    agent.tools.push(...GAIA_TOOLS);
+  }
+  let now = 1800000000000;
+  let step;
+  const f = setup(t, {
+    cfg,
+    clock: () => new Date(now),
+    model: async ({ conversation, callTool, tools }) => {
+      if (conversation === "@subject" && step) await step(callTool, tools);
+    },
+  });
+  f.runtime.initializeRuntime();
+  const w = await web(t, f);
+  const turn = async (callback) => {
+    let error;
+    let result;
+    step = async (call, tools) => {
+      try {
+        result = await callback(call, tools);
+      } catch (e) {
+        error = e;
+      }
+    };
+    await f.runtime.wake(agentId, "@subject", [{ reason: "fixture" }]);
+    await settle(f.runtime);
+    step = undefined;
+    if (error) throw error;
+    assert.notEqual(result, undefined);
+    return result;
+  };
+  const selection = {
+    projectId: f.project.id,
+    workId: w.scope.workId,
+    entry: "web/index.html",
+    files: ["web/assets/style.css", "web/assets/main.js", "web/clock.svg"],
+    name: "小镇时钟",
+    description: "看看街角的时间。",
+    placeId: "garden",
+  };
+  const publish = async (call, tag, details = {}, target = {}) => {
+    const preview = await call("gaia_act", {
+      action: "web.preview",
+      requestId: "check-" + tag,
+      ...selection,
+      ...details,
+    });
+    assert.equal(preview.status, "succeeded", JSON.stringify(preview));
+    assert.deepEqual(preview.files, [selection.entry, ...selection.files]);
+    const result = await call("gaia_act", {
+      action: "web.publish",
+      requestId: "show-" + tag,
+      previewId: preview.requestId,
+      ...target,
+    });
+    assert.equal(result.status, "succeeded", JSON.stringify(result));
+    return result;
+  };
+  const open = async (receipt) =>
+    fetch(w.base + "/api/gaia/astral-web", {
+      method: "POST",
+      headers: w.headers,
+      body: JSON.stringify({
+        target: receipt.target,
+        version: receipt.version,
+      }),
+    });
+  return {
+    ...f,
+    ...w,
+    turn,
+    selection,
+    publish,
+    open,
+    advance: (ms) => (now += ms),
+  };
+}
+
+test("a published site is an explicit project snapshot with a replaceable, revocable entrance", async (t) => {
+  const f = await webAuthor(t);
+  const original = (await (await f.preview()).json()).files.find(
+    (p) => p.relativePath === f.selection.entry,
+  ).url;
+  const [first, neighbor] = await f.turn(async (call, tools) => {
+    const spec = tools.find((t) => t.name === "gaia_act");
+    for (const name of ["web.preview", "web.publish", "web.withdraw"]) {
+      assert.ok(spec.description.includes(name), name);
+      assert.ok(JSON.stringify(spec.inputSchema).includes(name), name);
+    }
+    assert.match(
+      tools.find((t) => t.name === "project_work").description,
+      /web\.preview/,
+    );
+    assert.match(
+      tools.find((t) => t.name === "gaia_observe").description,
+      /society\.websites/,
+    );
+    const site = await f.publish(call, "first");
+    const replay = await call("gaia_act", {
+      action: "web.publish",
+      requestId: "show-first",
+      previewId: "check-first",
+    });
+    assert.equal(replay.eventSeq, site.eventSeq);
+    const missing = await call("gaia_act", {
+      action: "web.preview",
+      ...f.selection,
+      files: ["private.txt"],
+      requestId: "missing",
+    });
+    assert.equal(missing.status, "rejected");
+    return [site, await f.publish(call, "other", { name: "另一座钟" })];
+  });
+  const visit = () =>
+    f.runtime.callModelTool(
+      f.runtime.makeContext("agent-1", "@world"),
+      "gaia_observe",
+      { detail: "l1", focus: "society" },
+    );
+  const nearby = await f.runtime.callModelTool(
+    f.runtime.makeContext("agent-1", "@world"),
+    "gaia_observe",
+    { detail: "l0" },
+  );
+  assert.deepEqual(nearby.seen.websites[0], {
+    id: first.target,
+    name: "小镇时钟",
+  });
+  const view = (await visit()).society.websites;
+  assert.equal(view.length, 2);
+  assert.equal(view.find((s) => s.id === first.target).name, "小镇时钟");
+  assert.doesNotMatch(
+    JSON.stringify(view),
+    /说明|\.html|projectId|fileId|ticket/,
+  );
+  const other = f.runtime.makeContext("agent-1", "@world");
+  const ref = { target: first.target, expectedVersion: first.version };
+  assert.equal(
+    (
+      await f.runtime.callModelTool(other, "gaia_act", {
+        action: "web.withdraw",
+        requestId: "foreign",
+        ...ref,
+      })
+    ).status,
+    "rejected",
+  );
+  f.advance(21 * 60_000);
+  assert.notEqual((await fetch(f.base + original)).status, 200);
+  f.runtime.gaia.close();
+  const opened = await (await f.open(first)).json();
+  const url = new URL(opened.url, f.base);
+  const page = await fetch(url);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /时钟/);
+  assert.equal((await fetch(new URL("clock.svg", url))).status, 200);
+  assert.notEqual((await fetch(new URL("../说明.md", url))).status, 200);
+  const reader = f.runtime.makeContext("agent-1", "@world");
+  const pending = await f.runtime.callTool(
+    reader,
+    "gaia_observe",
+    { detail: "l1", focus: "society" },
+    { deferInput: true },
+  );
+  const replacement = await f.turn((call) =>
+    f.publish(call, "again", { name: "暮色时钟" }, ref),
+  );
+  assert.equal(replacement.version, 2);
+  assert.deepEqual(await f.runtime.directToolOutput(reader, pending), {
+    status: "withheld",
+  });
+  assert.notEqual((await fetch(url)).status, 200);
+  const latest = await (await f.open(replacement)).json();
+  const withdrawn = await f.turn((call) =>
+    call("gaia_act", {
+      action: "web.withdraw",
+      requestId: "close",
+      target: first.target,
+      expectedVersion: 2,
+    }),
+  );
+  assert.equal(withdrawn.status, "succeeded");
+  assert.notEqual((await fetch(f.base + latest.url)).status, 200);
+  assert.deepEqual(
+    (await visit()).society.websites.map((s) => s.id),
+    [neighbor.target],
+  );
+  assert.equal((await f.open(neighbor)).status, 200);
+});
+
+test("a visitor opens the selected HTML, CSS, script and image in an isolated Astral frame", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    return t.skip("local Chromium unavailable");
+  }
+  const f = await webAuthor(t);
+  const site = await f.turn((call) => f.publish(call, "garden"));
+  const response = await fetch(f.base + "/api/gaia/astral-world", {
+    headers: f.headers,
+  });
+  assert.equal(response.status, 200);
+  const garden = (await response.json()).places.find((p) => p.id === "garden");
+  assert.equal(garden.websites[0].id, site.target);
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(12000);
+  await page.addInitScript((credential) => {
+    if (window === window.top)
+      sessionStorage.setItem("qq-unified-token", credential);
+  }, f.headers["x-admin-token"]);
+  await page.goto(f.base + "/home-space/#place/garden");
+  const card = page.locator(".astral-site").filter({ hasText: "小镇时钟" });
+  await card.getByRole("button", { name: "打开" }).click();
+  const content = card.frameLocator("iframe");
+  const work = content.locator("body");
+  await content.locator('body[data-asset="loaded"]').waitFor();
+  assert.equal(await work.getAttribute("data-shell"), "isolated");
+  assert.equal(await work.getAttribute("data-cookie"), "isolated");
+  assert.equal(await work.getAttribute("data-management"), "blocked");
+  assert.equal(
+    await content
+      .locator("h1")
+      .evaluate((node) => getComputedStyle(node).color),
+    "rgb(45, 65, 85)",
+  );
+  assert.ok(
+    await content.locator("img").evaluate((node) => node.naturalWidth > 0),
+  );
+  assert.ok(
+    await card.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+  );
+  if (process.env.XINGYU_SCREENSHOT_DIR)
+    await page.screenshot({
+      path: path.join(process.env.XINGYU_SCREENSHOT_DIR, "public-site.png"),
+    });
+  await content.getByRole("button", { name: "敲钟" }).click();
+  assert.equal(await content.locator("output").textContent(), "叮！");
+  await card.getByRole("button", { name: "收起" }).click();
+  await card.locator("iframe").waitFor({ state: "detached" });
+  assert.equal(await card.locator("iframe").count(), 0);
+});
+
+test("the author can read a diary, skip an unavailable attachment and publish during one turn", async (t) => {
+  const f = await webAuthor(t);
+  const note = f.memory.diaryWrite(
+    { title: "时钟", body: "我想把新时钟放在花园里。" },
+    "ai-diary",
+    { conversation: "@subject" },
+  );
+  const run = f.service.store.get(agentId, f.scope.workId);
+  const privateId = run.artifacts.find(
+    (a) => a.relativePath === "说明.md",
+  ).fileId;
+  const meta = f.runtime.files.metadata.bind(f.runtime.files);
+  const result = await f.turn(async (call) => {
+    const read = await call("memory_read", { id: note.id });
+    assert.match(read.chunk, /新时钟/);
+    const checked = await call("gaia_act", {
+      action: "web.preview",
+      requestId: "with-note",
+      ...f.selection,
+      files: ["说明.md"],
+    });
+    assert.equal(checked.status, "succeeded");
+    t.mock.method(f.runtime.files, "metadata", (id, fileId) => {
+      const value = meta(id, fileId);
+      return fileId === privateId
+        ? { ...value, protectionUnknown: true }
+        : value;
+    });
+    const blocked = await call("gaia_act", {
+      action: "web.publish",
+      requestId: "protected-note",
+      previewId: checked.requestId,
+    });
+    assert.equal(blocked.status, "rejected");
+    return f.publish(call, "clock");
+  });
+  assert.equal((await f.open(result)).status, 200);
+  const [site] = f.runtime.gaia
+    .layoutDatabase()
+    .prepare("SELECT count(*) n FROM web_versions")
+    .all();
+  assert.equal(site.n, 1);
 });

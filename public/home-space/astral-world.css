@@ -2412,3 +2412,44 @@ body:has(#astral-home:not([hidden])) {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.astral-site {
+  margin-top: 1rem;
+  overflow-wrap: anywhere;
+}
+.astral-site > small {
+  display: block;
+  margin-top: 0.25rem;
+}
+.astral-site p {
+  margin: 0.5rem 0 0.75rem;
+}
+.astral-site-view header {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.astral-site button {
+  min-height: var(--touch-target);
+  border: 1px solid var(--astral-line);
+  border-radius: 999px;
+  padding: 6px 16px;
+  background: transparent;
+  cursor: pointer;
+}
+#astral-home .astral-site > button,
+#astral-home .astral-site button:hover {
+  background: var(--astral-accent);
+  color: #291f3a;
+}
+.astral-site-view button {
+  flex-shrink: 0;
+}
+.astral-site-view iframe {
+  display: block;
+  width: 100%;
+  height: min(70svh, 700px);
+  background: white;
+  border: 0;
+}
