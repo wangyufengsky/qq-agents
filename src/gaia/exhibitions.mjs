@@ -948,6 +948,14 @@ export function exhibitions(ctx) {
                 !show.openedSeq &&
                 show.endedAt === undefined,
               canCancelInvite: me === show.owner && !!show.invite,
+              ...(me === show.owner &&
+                show.invite &&
+                show.pending?.by !== show.invite &&
+                !show.openedSeq &&
+                show.endedAt === undefined && {
+                  invitationHint:
+                    "正在等一位搭档答复。联展最多两人，等待期间仍可投稿。",
+                }),
               canContinue:
                 group?.tip.id === show.id && !!rights(ctx, group, me).continue,
               canTransfer:

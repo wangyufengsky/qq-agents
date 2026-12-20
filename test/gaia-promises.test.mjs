@@ -109,8 +109,10 @@ test("one plain sentence closes just the chosen promise with both garden listene
       if (name !== "gaia_say") {
         assert.match(description, /heard:/);
         assert.ok(inputSchema.properties.evidence);
-      } else
+      } else {
+        assert.match(description, /每个世界回合最多发表一条新发言/);
         assert.deepEqual(inputSchema.required.sort(), ["requestId", "text"]);
+      }
       if (name !== "person_note") assert.match(description, /听众/);
       assert.equal(inputSchema.additionalProperties, false);
     }

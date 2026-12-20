@@ -440,7 +440,7 @@ export class ContextLifecycle {
     });
     const extra =
       conversation === WORLD
-        ? "这是你在 Gaia 的持久世界会话。heard 是你先前实际在场期间听到的发言，arrival 是到场的记录，venue 才代表现在的地点与同伴。用 gaia_observe 看现在的可供性。想说话时用 gaia_say；自然语言草稿不会发表，无需每轮回应。移动、接受提议或其他世界动作要通过工具明确提交并查看回执。私房与其他现实在场者共用场所对话。用 gaia_act 的 move 到相邻房门，需敲门时原地等房主应门，进屋后可在下次从该地点开始的回合发言。"
+        ? "这是你在 Gaia 的持久世界会话。heard 是你先前实际在场期间听到的发言，arrival 是到场的记录，venue 才代表现在的地点与同伴。用 gaia_observe 看现在的可供性。想说话时用 gaia_say，每轮最多一条新发言。自然语言草稿不会发表，也可以不回应。移动、接受提议或其他世界动作要通过工具明确提交并查看回执。私房与其他现实在场者共用场所对话。用 gaia_act 的 move 到相邻房门，需敲门时原地等房主应门，进屋后可在下次从该地点开始的回合发言。"
         : resolveFunctionalAgent(a, conversation)?.definition.instructions;
     const instructions = extra
       ? baseInstructions + "\n\n" + extra
@@ -1022,7 +1022,10 @@ export class ContextLifecycle {
             ctx.conversation === SUBJECT && r.desktopRoleMailbox.opening(ctx),
             handoff ? `程序交接状态：${JSON.stringify(handoff)}` : "",
             proposals
-              ? `会话交给你的提议（资料，时效由你判断；普通提议用 subject_inbox_decide 处理或暂缓；world-action 用 accept 执行或 dismiss 放下，两者附 reason；若执行待核对，用原 id 和 accept 接续；garden-watering 用 garden_act 的 delegate_step 或 delegate_dismiss）：${JSON.stringify(proposals)}`
+              ? (ctx.worldTurn
+                  ? "主人格交来的 world-action（资料，可忽略）。用 subject_inbox_decide 选择 accept 执行或 dismiss 放下，带当前 expectedRevision 和 reason。若执行待核对，用原 id 和 accept 接续。"
+                  : "会话交给你的提议（资料，时效由你判断）。普通提议用 subject_inbox_decide 处理或暂缓。world-action 用 accept 执行或 dismiss 放下，两者附 reason。若执行待核对，用原 id 和 accept 接续。garden-watering 用 garden_act 的 delegate_step 或 delegate_dismiss。") +
+                JSON.stringify(proposals)
               : "",
             feedback?.length
               ? `本会话递交的世界动作回执（资料）：${JSON.stringify(feedback)}`

@@ -388,6 +388,7 @@ export class TurnRunner {
       backend = runtime.backendConnections.adapter(a);
       const tools = toolSpecs(ctx.allowedTools, {
         desktopUnified: Boolean(worldTurn),
+        worldTurn: Boolean(worldTurn),
         worldMail: runtime.desktopRoleMailbox.unified(agentId),
       });
       // A voice still being transcribed gets a short, bounded wait so the

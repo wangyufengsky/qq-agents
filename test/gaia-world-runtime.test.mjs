@@ -25,6 +25,7 @@ function move(world, agentId, target, requestId) {
 test("real world turns retain venue-labelled hearing, reject late speech, and fence replacement identity", async (t) => {
   const [a, b, c] = ["agent-0", "agent-1", "agent-2"];
   const cfg = config(3);
+  cfg.agents[0].tools.push("gaia_action_status");
   cfg.gaia = {
     ...cfg.gaia,
     avatarRoles: [a, b, c],
@@ -54,10 +55,31 @@ test("real world turns retain venue-labelled hearing, reject late speech, and fe
       const view = await callTool("gaia_observe", {});
       if (agent.id === a && phase === "first") {
         assert.equal(view.place.id, "garden");
-        spoken = await callTool("gaia_say", {
+        const speech = {
           requestId: "first-flower",
           text: "The first flower opened",
+        };
+        spoken = await callTool("gaia_say", speech);
+        const { safeToolFailure } = await import("../src/tools/errors.mjs");
+        await assert.rejects(
+          callTool("gaia_say", {
+            requestId: "second-flower",
+            text: "Another flower",
+          }),
+          (error) => {
+            const failure = safeToolFailure(error);
+            assert.equal(failure.code, "GAIA_SPEECH_LIMIT");
+            assert.match(failure.hint, /一条.*requestId/);
+            return true;
+          },
+        );
+        const check = await callTool("gaia_action_status", {
+          requestId: speech.requestId,
         });
+        const replay = await callTool("gaia_say", speech);
+        assert.equal(check.eventSeq, spoken.eventSeq);
+        assert.equal(replay.eventSeq, spoken.eventSeq);
+        turnActions.push("receipt-checked");
       }
       if (agent.id === b && phase === "hearing") {
         assert.equal(view.place.id, "hall");
@@ -106,7 +128,7 @@ test("real world turns retain venue-labelled hearing, reject late speech, and fe
     ),
   );
   assert.doesNotMatch(inputs.get(c).prompt, /first flower opened/);
-  assert.deepEqual(turnActions, ["stale-rejected"]);
+  assert.deepEqual(turnActions, ["receipt-checked", "stale-rejected"]);
   assert.throws(
     () => world.actionStatus(b, "too-late"),
     /GAIA_ACTION_NOT_FOUND/,
@@ -326,6 +348,11 @@ test("the subject proposes and the resident explicitly decides through the world
     run: async ({ callTool, conversation, prompt }) => {
       assert.equal(conversation, WORLD);
       assert.match(prompt, /head-to-hall/);
+      assert.match(
+        prompt,
+        /world-action.*subject_inbox_decide.*expectedRevision/,
+      );
+      assert.doesNotMatch(prompt, /garden-watering 用 garden_act/);
       receipt = await callTool("subject_inbox_decide", {
         id: proposal.id,
         action: "accept",

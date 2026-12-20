@@ -44,7 +44,7 @@ import { DeliveryService } from "./delivery.mjs";
 import { recoverDraftArchives } from "./draft-delivery.mjs";
 import { QQDraftStore } from "../memory/qq-drafts.mjs";
 import { inputScope } from "../memory/input-state.mjs";
-import { safeToolFailure } from "../tools/errors.mjs";
+import { safeToolFailure, noteGaiaFailure } from "../tools/errors.mjs";
 import { TurnRunner } from "./turn-runner.mjs";
 import { observeFamiliarity } from "./memory-recall.mjs";
 import { SemanticRecall } from "./semantic-recall.mjs";
@@ -1593,6 +1593,7 @@ export class Runtime {
     } catch (error) {
       if (ctx.inputEpoch !== epoch)
         throw Error("INPUT_EPOCH_CHANGED", { cause: error });
+      noteGaiaFailure(error, name, args, !!ctx.worldTurn);
       if (!deferInput) await this.directToolOutput(ctx, error);
       if (tracedSend)
         ctx.messageTimingToolOutcome = timedDeliveryFailure(error);
@@ -1600,9 +1601,12 @@ export class Runtime {
         calls.push({
           name,
           ok: false,
-          code: /^[A-Z][A-Z0-9_]{2,80}$/.test(error?.message || "")
-            ? error.message
-            : "TOOL_FAILED",
+          code:
+            error?.name === "ZodError" && Array.isArray(error.issues)
+              ? "INVALID_TOOL_ARGUMENTS"
+              : /^[A-Z][A-Z0-9_]{2,80}$/.test(error?.message || "")
+                ? error.message
+                : "TOOL_FAILED",
           ...(error instanceof HomeSourceDenied && { reason: error.reason }),
           ms: Date.now() - startedAt,
         });
