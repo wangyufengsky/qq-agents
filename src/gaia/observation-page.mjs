@@ -170,7 +170,15 @@ export function societyGuide(value) {
     startHere: value.startHere,
     more,
   };
-  if (!s) return guide;
+  if (!s) {
+    // Repeating the same oversized focus would lead straight back to this menu.
+    for (const key of ["creation", "services", "map", "npcs"]) {
+      if (value[key] === undefined) continue;
+      const focus = key === "npcs" ? "npc" : key;
+      more[focus] = { focus, part: 1 };
+    }
+    return guide;
+  }
   for (const section of societySections) {
     if (s[section]?.length || (section === "shelf" && s.shelf))
       more[section] = {

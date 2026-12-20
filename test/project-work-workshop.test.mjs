@@ -1,4 +1,5 @@
 /* global document, getComputedStyle, window */
+import { inlineGaia } from "./fixtures/gaia-wire.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -2330,4 +2331,150 @@ test("the owner and a neighbor tend the same save, while a personal pot remains 
   await select.selectOption("");
   await open.click();
   await panel.getByText("水量 0", { exact: true }).waitFor();
+});
+
+test("a long web page keeps the receipt, controls and a single save on retries", async (t) => {
+  const f = await webAuthor(t, {
+    ...guideFiles,
+    "web/logic.js": `
+    function observe(s){return {text:s.n?"海".repeat(2999)+"🌸":"首页",actions:["next"]}}
+    function act(s){return {n:(s.n??0)+1}}
+  `,
+  });
+  const { runtime } = f;
+  const site = await f.turn((call) => f.publish(call, "long", guideSite));
+  const { ctx } = playWeb(f, "agent-1");
+  const read = (args) => inlineGaia(runtime, ctx, args);
+  const act = (cmd) => inlineGaia(runtime, ctx, cmd, "gaia_act");
+  const status = (requestId) =>
+    inlineGaia(runtime, ctx, { requestId }, "gaia_action_status");
+  const q = { websiteId: site.target };
+  const initial = await read(q);
+  assert.equal(initial.website.page.text, "首页");
+  const requestId = "next-original",
+    cmd = { ...initial.availableActions[0], requestId };
+  const original = await act(cmd);
+  assert.equal(original.status, "succeeded");
+  assert.equal(original.target, site.target);
+  assert.equal(original.version, site.version);
+  assert.equal(original.requestId, requestId);
+  assert.deepEqual(original.observe, q);
+  assert.deepEqual(await status(requestId), original);
+  assert.deepEqual(await act(cmd), original);
+  let text = "",
+    query = original.observe,
+    button;
+  for (let i = 0; query && i < 12; i++) {
+    const result = await read(query);
+    if (!i) assert.ok(result.next);
+    text += result.website.page.text;
+    button ??= result.availableActions[0];
+    query = result.next;
+  }
+  assert.equal(query, undefined);
+  assert.equal(text, "海".repeat(2999) + "🌸");
+  assert.equal(button.actionId, "next");
+  let part = original.readPage,
+    encoded = "";
+  for (let i = 0; part && i < 15; i++) {
+    const page = await inlineGaia(runtime, ctx, part, "gaia_action_status");
+    encoded += page.fragment;
+    part = page.next;
+  }
+  assert.equal(JSON.parse(encoded).text, text);
+  assert.equal(JSON.parse(encoded).actions[0].id, "next");
+  const save = () =>
+    runtime.gaia
+      .worldFor("agent-1")
+      .db.prepare("select revision from web_saves")
+      .all()
+      .map((s) => s.revision);
+  assert.deepEqual(save(), [1]);
+  const records = runtime.memory
+    .bind("agent-1")
+    .db.prepare(
+      "SELECT body FROM events WHERE kind='gaia.experience' AND agent_id=? AND json_extract(payload,'$.requestId')=?",
+    )
+    .all("agent-1", requestId);
+  assert.equal(records.length, 1);
+  assert.ok(!records[0].body.includes("海"));
+  assert.equal(
+    (await act({ ...button, requestId: "actually-advance" })).status,
+    "succeeded",
+  );
+  assert.deepEqual(save(), [2]);
+  const next = (await read(q)).next;
+  const hidden = await inlineGaia(
+    runtime,
+    ctx,
+    next,
+    "gaia_observe",
+    async () => {
+      const result = await playWeb(f, agentId).call("gaia_act", {
+        action: "web.withdraw",
+        target: site.target,
+        expectedVersion: site.version,
+        requestId: "withdraw",
+      });
+      assert.equal(result.status, "succeeded");
+    },
+  );
+  assert.deepEqual(hidden, { status: "withheld" });
+  const after = await status(requestId);
+  assert.equal(after.status, "succeeded");
+  assert.equal(after.withdrawn, true);
+  assert.equal(after.page, undefined);
+  assert.equal(after.observe, undefined);
+  await assert.rejects(
+    inlineGaia(runtime, ctx, original.readPage, "gaia_action_status"),
+    /GAIA_TARGET_UNAVAILABLE/,
+  );
+});
+
+test("a long preview file selection is recoverable before publication", async (t) => {
+  const files = Array.from(
+    { length: 29 },
+    (_, i) => "web/" + "好".repeat(44) + "/" + "花".repeat(54) + i + ".txt",
+  );
+  const f = await webAuthor(t, {
+    "web/index.html": "clock",
+    ...Object.fromEntries(files.map((path) => [path, "ok"])),
+  });
+  await f.turn(async (call) => {
+    const ctx = f.runtime.running.get(agentId + "|@subject");
+    const args = {
+      ...f.selection,
+      action: "web.preview",
+      files,
+      requestId: "preview-30",
+    };
+    const result = await inlineGaia(f.runtime, ctx, args, "gaia_act");
+    const again = await inlineGaia(
+      f.runtime,
+      ctx,
+      { requestId: args.requestId },
+      "gaia_action_status",
+    );
+    assert.equal(result.status, "succeeded");
+    assert.equal(result.fileCount, 30);
+    assert.deepEqual(again.readSelection, {
+      requestId: args.requestId,
+      part: 1,
+    });
+    let next = again.readSelection,
+      text = "";
+    for (let n = 0; n < 20 && next; n++) {
+      const page = await inlineGaia(f.runtime, ctx, next, "gaia_action_status");
+      assert.equal(page.part, n + 1);
+      text += page.fragment;
+      next = page.next;
+    }
+    assert.equal(next, undefined);
+    const selection = JSON.parse(text);
+    assert.deepEqual(selection.files, [args.entry, ...files]);
+    assert.equal(selection.bytes, result.bytes);
+    const view = await call("gaia_observe", { detail: "l0" });
+    assert.equal(view.seen.websites, undefined);
+    return result;
+  });
 });

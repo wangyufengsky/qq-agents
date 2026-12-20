@@ -1034,6 +1034,8 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
     "memory_search",
     "memory_related",
     "gaia_observe",
+    "gaia_act",
+    "gaia_action_status",
   ]) {
     const { receipt, result } = await read(tool, {}, true);
     assert.equal(receipt, undefined);

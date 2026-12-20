@@ -10,7 +10,8 @@ import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { canActInWorld, commissionPage } from "../gaia/society-role.mjs";
 import { commissionDrafts } from "../gaia/commissions.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
-import { societyPage } from "../gaia/observation-page.mjs";
+import { detailPage, receiptPage } from "../gaia/long-output.mjs";
+import { jsonPart, societyPage } from "../gaia/observation-page.mjs";
 import { groupWork } from "../gaia/groups.mjs";
 import { activeVersion, prepareWebStep } from "../gaia/web-play.mjs";
 import { seriesPage } from "../gaia/exhibitions.mjs";
@@ -316,17 +317,31 @@ export function gaiaTool(runtime, ctx, name, args) {
       const result = read();
       if (!result) throw Error("GAIA_TARGET_UNAVAILABLE");
       const expected = JSON.parse(JSON.stringify(result));
-      runtime.stageToolOutput(ctx, result, [
+      const current = () =>
+        observationAccess() &&
+        JSON.stringify(read()) === JSON.stringify(expected);
+      const projection =
+        options.part && !options.section ? detailPage(result, options) : result;
+      runtime.stageToolOutput(ctx, projection, [
         {
-          value: result,
-          expected,
-          current: () =>
-            observationAccess() &&
-            JSON.stringify(read()) === JSON.stringify(expected),
+          value: projection,
+          expected: options.part
+            ? JSON.parse(JSON.stringify(projection))
+            : expected,
+          current,
         },
+        ...(!options.part
+          ? [
+              {
+                overflowOnly: true,
+                current,
+                render: () => detailPage(expected, options),
+              },
+            ]
+          : []),
         { value: { status: "withheld" } },
       ]);
-      return result;
+      return projection;
     };
     if (options.section) {
       const { section, itemAfter, gameAfter } = options;
@@ -479,16 +494,56 @@ export function gaiaTool(runtime, ctx, name, args) {
         }
       };
       const page = gameSection(draft, options.gamePart);
-      const result = options.gamePart ? page : draft;
+      const result = options.part
+        ? jsonPart(page, options, options.part)
+        : options.gamePart
+          ? page
+          : draft;
       runtime.stageToolOutput(ctx, result, [
-        ...(options.gamePart ? [page] : [draft, page]).map((value) => ({
-          value,
-          expected: structuredClone(value),
-          current,
-        })),
+        ...(options.part || options.gamePart ? [result] : [draft, page]).map(
+          (value) => ({
+            value,
+            expected: JSON.parse(JSON.stringify(value)),
+            current,
+          }),
+        ),
+        ...(!options.part
+          ? [
+              {
+                overflowOnly: true,
+                current,
+                render: () => jsonPart(page, options),
+              },
+            ]
+          : []),
         { value: { status: "withheld" } },
       ]);
       return result;
+    }
+    const focus = options.focus;
+    if (
+      options.part &&
+      focus &&
+      focus !== "society" &&
+      options.detail === "l1" &&
+      !options.gameId
+    ) {
+      return deliverPage(() => {
+        const out = /** @type {any} */ (
+          runtime.gaia.modelObservation(ctx.agentId, ctx, {
+            detail: "l1",
+            focus,
+          }).output
+        );
+        if (focus === "npc")
+          return {
+            npcs: out.npcs,
+            shops: out.shops,
+            reservations: out.reservations,
+            pastryDonation: out.pastryDonation,
+          };
+        if (out[focus] !== undefined) return { [focus]: out[focus] };
+      });
     }
     if (options.history) {
       const query = { ...options.history };
@@ -532,12 +587,18 @@ export function gaiaTool(runtime, ctx, name, args) {
       },
       output,
       options.gameId
-        ? { current: observationAccess, part: options.gamePart }
+        ? {
+            current: observationAccess,
+            part: options.gamePart,
+            chunk: options.part,
+          }
         : undefined,
     );
   }
   if (name === "gaia_action_status") {
-    const { requestId } = /** @type {{requestId:string}} */ (args);
+    const { requestId, part } = /** @type {{requestId:string,part?:number}} */ (
+      args
+    );
     const source = runtime.gaia.serviceStatus(ctx, requestId);
     if (source) return source;
     const outside = runtime.gaia.externalStatus(ctx, requestId);
@@ -548,10 +609,30 @@ export function gaiaTool(runtime, ctx, name, args) {
         runtime.gaia.creationStatus(ctx.agentId, id),
       );
     const social = runtime.gaia.societyStatus(ctx.agentId, requestId);
-    if (social)
-      return sourcedOutput(runtime, ctx, name, social, available, (id) =>
-        runtime.gaia.societyStatus(ctx.agentId, id),
-      );
+    if (social) {
+      const status = (/** @type {string} */ id) =>
+        runtime.gaia.societyStatus(ctx.agentId, id);
+      if (part) {
+        const selection = social.action === "web.preview" && social.files;
+        if (!social.page && !social.draft && !selection)
+          throw Error("GAIA_TARGET_UNAVAILABLE");
+        const partial = social.draft
+          ? receiptPage(social, part)
+          : jsonPart(selection ? social : social.page, { requestId }, part);
+        runtime.stageToolOutput(ctx, partial, [
+          {
+            value: partial,
+            expected: JSON.parse(JSON.stringify(partial)),
+            current: () =>
+              available() &&
+              JSON.stringify(status(requestId)) === JSON.stringify(social),
+          },
+          { value: { status: "withheld" } },
+        ]);
+        return partial;
+      }
+      return sourcedOutput(runtime, ctx, name, social, available, status);
+    }
   }
   const projection =
     name === "gaia_act"
