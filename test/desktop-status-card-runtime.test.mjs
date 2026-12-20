@@ -12,7 +12,10 @@ test("a successful idle diary tool call publishes its title only to the matching
   cfg.agents[0].subject.enabled = true;
   const diary = { title: "一页空闲日记", body: "只在获准打开后看到的内容" };
   let saved;
+  // This client stays connected without heartbeats while the test runner is busy.
+  const now = Date.now();
   const { runtime, store } = fixture(t, {
+    clock: () => new Date(now),
     cfg,
     run: async (params) => {
       if (params.conversation === "@subject") {

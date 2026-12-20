@@ -54,27 +54,46 @@ function registeredArtifacts(service, origin, projectId, workId) {
     .artifacts.filter(({ relativePath }) => safePath(relativePath));
 }
 
+export function remixInput(db, { id, version }) {
+  const published = db
+    .prepare(
+      `
+    SELECT id,version,name,author_name AS authorName
+    FROM web_versions WHERE id=? AND version=? AND active=1 AND json_extract(settings,'$.allowRemix')=1`,
+    )
+    .get(id, version);
+  if (!published) throw Error("GAIA_TARGET_UNAVAILABLE");
+  const files = db
+    .prepare(
+      "SELECT path,data FROM web_files WHERE id=? AND version=? ORDER BY path",
+    )
+    .all(id, version);
+  if (!files.length || files.some((f) => !safePath(f.path)))
+    throw Error("GAIA_TARGET_UNAVAILABLE");
+  return { source: published, files };
+}
+
 export function selectedWebAssets(runtime, ctx, selection) {
-  if (!ctx || !ctx.allowedTools?.includes("project_work")) return [];
+  if (!ctx || !ctx.allowedTools?.includes("project_work")) return;
   const agent = runtime.agent(ctx.agentId);
   if (
     !runtime.toolsForContext(agent, ctx).includes("project_work") ||
     !agent.files.enabled
   )
-    return [];
+    return;
   const service = runtime.projectWork;
   const origin =
     ctx.conversation === "@subject"
       ? service.subjectOrigin(ctx)
       : service.worldOrigin(ctx);
   const { projectId, workId, entry, files } = selection;
-  if (!html(entry) || new Set(files).size !== files.length) return [];
+  if (!html(entry) || new Set(files).size !== files.length) return;
   const registered = registeredArtifacts(service, origin, projectId, workId);
   const assets = [];
   for (const path of files) {
     const file = registered.find((f) => f.relativePath === path);
     const type = contentTypes[extname(path).toLowerCase()];
-    if (!file || !type) return [];
+    if (!file || !type) return;
     const { buffer: data } = runtime.files.read(
       agent.id,
       file.fileId,
@@ -85,7 +104,8 @@ export function selectedWebAssets(runtime, ctx, selection) {
       runtime.assertSafeOutput(ctx, data.toString("utf8"));
     assets.push({ path, data });
   }
-  return assets;
+  const { derivedFrom } = service.store.get(agent.id, workId);
+  return { assets, derivedFrom };
 }
 
 export class ProjectWorkPreview {

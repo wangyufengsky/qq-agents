@@ -144,7 +144,7 @@ export class ProjectWorkStore {
     });
   }
 
-  admit(run, limit, administratorSourceAvailable) {
+  admit(run, limit, administratorSourceAvailable, prepare) {
     return this.memory.transaction(() => {
       const previous = this.db
         .prepare(
@@ -174,6 +174,8 @@ export class ProjectWorkStore {
             administratorSourceAvailable,
           );
       }
+      // Only new tasks need a copy. A retry remains valid after an author withdraws the source.
+      prepare?.(run);
       // Keep the legacy column populated for existing databases and exports.
       this.db
         .prepare("INSERT INTO project_work_runs VALUES(?,?,?,?,?,?,1,?)")

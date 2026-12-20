@@ -3,6 +3,8 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { projectWorkTimeoutMs } from "../backends/project-work-native.mjs";
+import { canActInWorld } from "../gaia/society-role.mjs";
+import { remixInput } from "./project-work-preview.mjs";
 import { ProjectWorkStore } from "../memory/project-work.mjs";
 import {
   projectWorkBackend,
@@ -47,6 +49,12 @@ export const projectWorkTask = z.strictObject({
   parentRunId: z.uuid().optional(),
   instruction: z.string().trim().min(1).max(4000),
   inputs: z.array(fileId).max(5).default([]),
+  remix: z
+    .strictObject({
+      id: z.string().min(1).max(128),
+      version: z.number().int().positive(),
+    })
+    .optional(),
   requestId: z.string().min(1).max(200),
 });
 const workOutput = z.object({
@@ -313,6 +321,7 @@ export class ProjectWork {
         ...this.active.get(workId)?.progress,
       }),
       summary: run.summary,
+      ...(run.derivedFrom && { derivedFrom: run.derivedFrom }),
       artifacts:
         run.deliveryState === "registered"
           ? (run.artifacts ?? []).filter(({ fileId }) => {
@@ -391,6 +400,13 @@ export class ProjectWork {
       : this.store.latest(origin.agentId, project.id);
     if (task.parentRunId && previous?.projectId !== project.id)
       throw Error("PROJECT_WORK_DENIED");
+    let copy;
+    if (
+      task.remix &&
+      (!["world", "subject"].includes(origin.channel) || !canActInWorld(r, ctx))
+    )
+      throw Error("PROJECT_WORK_DENIED");
+    const world = task.remix ? r.gaia.worldFor(origin.agentId) : undefined;
     const createdAt = r.now();
     const { run, repeat } = this.store.admit(
       {
@@ -399,6 +415,8 @@ export class ProjectWork {
         projectId: project.id,
         origin,
         parentRunId: previous?.workId,
+        ...(!previous?.historyOnly &&
+          previous?.derivedFrom && { derivedFrom: previous.derivedFrom }),
         requestId: task.requestId,
         requestHash: hash(task),
         instruction: task.instruction,
@@ -415,6 +433,12 @@ export class ProjectWork {
       },
       role.workDailyLimit,
       administratorSourceAvailable,
+      task.remix
+        ? (work) => {
+            copy = world.readSnapshot(() => remixInput(world.db, task.remix));
+            work.derivedFrom = copy.source;
+          }
+        : undefined,
     );
 
     if (!repeat) {
@@ -422,7 +446,7 @@ export class ProjectWork {
       this.active.set(run.workId, { run, controller });
       r.trackWork(
         Promise.resolve()
-          .then(() => this.execute(run, backend, previous, controller))
+          .then(() => this.execute(run, backend, previous, controller, copy))
           .finally(() => this.active.delete(run.workId)),
       );
     }
@@ -658,11 +682,11 @@ export class ProjectWork {
       throw Error("PROJECT_WORK_DENIED");
   }
 
-  materialize(run, cwd) {
+  materialize(run, cwd, copy) {
     const r = this.runtime;
     if (!this.canRun(run)) throw Error("PROJECT_WORK_DENIED");
     const inputs = [];
-    if (run.inputs.length) {
+    if (run.inputs.length || copy) {
       const dir = path.join(cwd, `inputs-${run.workId}`);
       fs.mkdirSync(dir, { mode: 0o700 });
       for (const id of run.inputs) {
@@ -682,11 +706,18 @@ export class ProjectWork {
         });
         inputs.push(`inputs-${run.workId}/${filename}`);
       }
+      // This directory belongs to this one work order. Only its published files are copied.
+      for (const file of copy?.files ?? []) {
+        const filename = path.join(dir, "website", file.path);
+        fs.mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(filename, file.data, { flag: "wx", mode: 0o600 });
+        inputs.push(`inputs-${run.workId}/website/${file.path}`);
+      }
     }
     return inputs;
   }
 
-  async execute(run, { runner, signature }, previous, controller) {
+  async execute(run, { runner, signature }, previous, controller, copy) {
     const signal = controller.signal;
     if (signal.aborted || !this.canRun(run)) return this.finish(run, "stopped");
     const cwd = this.cwd(run);
@@ -740,7 +771,7 @@ export class ProjectWork {
         run.agentId,
         new Set([...priorInputs, ...(running.materializedInputs ?? [])]),
       );
-      const inputs = this.materialize(running, cwd);
+      const inputs = this.materialize(running, cwd, copy);
       before = observeWorkspace(cwd, workspace);
       const options = {
         workId: run.workId,

@@ -5,6 +5,16 @@ import { deny, state } from "./society-state.mjs";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {Awaited<ReturnType<typeof prepareWebStep>>} Prepared */
 
+/** @param {any} settings */
+export function siteOptions({ logic, rooms, allowRemix, derivedFrom }) {
+  return {
+    playable: !!logic,
+    ...(rooms?.length && { rooms }),
+    ...(allowRemix && { allowRemix: true }),
+    ...(derivedFrom && { derivedFrom }),
+  };
+}
+
 /** @param {Db} db @param {string} id */
 function site(db, id) {
   const row = db
@@ -24,7 +34,7 @@ function site(db, id) {
       authorName,
       description,
       placeId,
-      playable: !!settings.logic,
+      ...siteOptions(settings),
     },
     settings,
   };
@@ -39,12 +49,20 @@ function saved(db, id, version, owner) {
     .get(id, version, owner);
 }
 
-/** @param {Db} db @param {string} owner @param {string} id @param {number} [version] @param {string} [actionId] */
-export async function prepareWebStep(db, owner, id, version, actionId) {
+/** @param {Db} db @param {string} owner @param {{target:string,expectedVersion?:number,actionId?:string,room?:string}} selection */
+export async function prepareWebStep(
+  db,
+  owner,
+  { target: id, expectedVersion: version, actionId, room },
+) {
   const current = site(db, id);
   if (!current || (version !== undefined && current.site.version !== version))
     return;
   const { site: summary, settings } = current;
+  if (room !== undefined) {
+    if (!settings.rooms?.includes(room)) return;
+    owner = "room:" + room;
+  }
   const old = saved(db, id, summary.version, owner);
   const revision = Number(old?.revision ?? 0);
   const base = { site: summary, owner, revision };
@@ -72,13 +90,14 @@ export function activeVersion(db, id, version) {
 
 // The interpreter runs outside the transaction. Switches of edition and another
 // visitor's intervening save must not let a stale result overwrite current play.
-/** @param {Db} db @param {string} owner @param {{target:string,expectedVersion:number}} args @param {Prepared} step */
+/** @param {Db} db @param {string} owner @param {{target:string,expectedVersion:number,room?:string}} args @param {Prepared} step */
 export function commitWebStep(
   db,
   owner,
-  { target, expectedVersion: version },
+  { target, expectedVersion: version, room },
   step,
 ) {
+  if (room !== undefined) owner = "room:" + room;
   if (
     !step ||
     step.owner !== owner ||
@@ -97,7 +116,7 @@ export function commitWebStep(
     `INSERT INTO web_saves(id,version,owner,state,revision) VALUES(?,?,?,?,?)
  ON CONFLICT(id,version,owner) DO UPDATE SET state=excluded.state, revision=excluded.revision`,
   ).run(target, version, owner, step.state, step.revision + 1);
-  return { target, version, page: step.page };
+  return { target, version, ...(room && { room }), page: step.page };
 }
 
 /** @param {Db} db @param {any} result */

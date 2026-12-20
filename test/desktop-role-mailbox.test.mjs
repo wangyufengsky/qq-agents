@@ -141,7 +141,10 @@ test("subject mail waits through a desktop departure until a model authenticates
   cfg.desktopHome.enabled = true;
   Object.assign(cfg.agents[0].subject, { enabled: true, inboxEnabled: true });
   const subjectPrompts = [];
+  // This client stays connected without heartbeats while the test runner is busy.
+  const now = Date.now();
   const { runtime } = fixture(t, {
+    clock: () => new Date(now),
     cfg,
     createDesktopHost: createDesktopRoomHost,
     run: async (params) => {
