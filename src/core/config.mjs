@@ -595,6 +595,7 @@ export const configSchema = z
         .refine(
           (backend) =>
             backend.functionalAgentOnly !== true ||
+            backend.type === "opencode2" ||
             (backend.type === "dsh" &&
               backend.preset === "qq-unified" &&
               !!backend.baseUrl &&
@@ -604,7 +605,7 @@ export const configSchema = z
               !backend.recovery.dshInstance),
           {
             message:
-              "A dedicated functional backend requires a fixed DSH loopback origin",
+              "A dedicated functional backend requires OpenCode 2 or a fixed DSH loopback origin",
             path: ["functionalAgentOnly"],
           },
         )
@@ -872,6 +873,7 @@ export function validateConfig(input) {
   for (const backend of c.backends) {
     if (
       backend.functionalAgentOnly &&
+      backend.type === "dsh" &&
       ordinaryPorts.has(loopbackPort(backend.baseUrl))
     )
       throw Error("CONFIG_SCHEMA_INVALID");
@@ -883,7 +885,11 @@ export function validateConfig(input) {
     if (roleBackend.functionalAgentOnly) throw Error("CONFIG_SCHEMA_INVALID");
     if (
       a.dream.backendId &&
-      !c.backends.some((b) => b.id === a.dream.backendId)
+      !c.backends.some(
+        (b) =>
+          b.id === a.dream.backendId &&
+          !(b.functionalAgentOnly && b.type === "opencode2"),
+      )
     )
       throw Error("INVALID_REFERENCE");
 
@@ -916,7 +922,11 @@ export function validateConfig(input) {
     if (!backend.functionalAgentOnly) throw Error("CONFIG_SCHEMA_INVALID");
     if (memory.enabled) {
       const { provider, model } = memoryModelSelection(memory, backend);
-      if (!provider.trim() || !model.trim())
+      if (
+        backend.type === "opencode2"
+          ? model !== backend.model
+          : !provider.trim() || !model.trim()
+      )
         throw Error("CONFIG_SCHEMA_INVALID");
     }
   }
