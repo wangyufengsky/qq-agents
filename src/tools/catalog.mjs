@@ -44,6 +44,7 @@ import {
 } from "./names.mjs";
 import { memoryRecallPolicy } from "../core/functional-agents.mjs";
 import { allowed } from "../core/policy.mjs";
+import { actionSpec } from "./action-spec.mjs";
 import { toolSpecs, visibleTool } from "./specs.mjs";
 import { canUseDraftTool } from "../core/draft-input.mjs";
 import { profileConversation } from "../core/profile.mjs";
@@ -53,6 +54,7 @@ import { BOARD_TOOLS } from "../core/board.mjs";
 export const discoveryInput = z
   .object({
     names: z.array(z.string().min(1).max(100)).min(1).max(8).optional(),
+    action: z.string().min(1).max(100).optional(),
     offset: z.number().int().min(0).default(0),
   })
   .strict();
@@ -65,7 +67,7 @@ const context = z
 export const MCP_ENTRY_NAMES = ["bridge_tools", "bridge_call"];
 const entries = {
   bridge_tools: [
-    "发现当前回合实际允许的工具。省略 names 分页看名称和用途；指定至多8个 names 取得参数 schema。返回短名供 bridge_call 使用。",
+    '发现当前回合实际允许的工具。省略 names 分页看名称和用途；指定至多8个 names 取得参数 schema。查 gaia_act 时可同时传 names=["gaia_act"] 和 action 只看一种动作的参数。返回短名供 bridge_call 使用。',
     discoveryInput.extend({ context }),
   ],
   bridge_call: [
@@ -153,7 +155,11 @@ export function scopedCatalog(runtime, ctx, input) {
                 }),
         })
     ).map((s) =>
-      args.names ? s : { name: s.name, description: s.description },
+      args.names
+        ? args.action && s.name === "gaia_act"
+          ? actionSpec(s, args.action)
+          : s
+        : { name: s.name, description: s.description },
     ),
     total: allowed.length,
     nextOffset:

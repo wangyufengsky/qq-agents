@@ -117,6 +117,20 @@ test("retained Codex desktop thread installs the bridge without replacing the ID
     "AGENT_PAUSED_OR_EXPIRED",
   );
   assert.deepEqual(decoded(await call("bridge_call", args)), { items: [] });
+  const { toolSpecs } = await import("../src/tools/specs.mjs");
+  tools.push(...toolSpecs(["gaia_act"]));
+  const focused = decoded(
+    await call("bridge_tools", {
+      context,
+      names: ["gaia_act"],
+      action: "web.act",
+    }),
+  );
+  assert.equal(focused.tools[0].inputSchema.oneOf.length, 1);
+  assert.equal(
+    focused.tools[0].inputSchema.oneOf[0].properties.action.const,
+    "web.act",
+  );
   assert.deepEqual(seen, [["intent_list", {}]]);
 });
 

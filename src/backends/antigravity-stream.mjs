@@ -1,11 +1,13 @@
 // @ts-check
 import {
   authorizedBridgeRequest,
+  catalogueTools,
   bridgeReply,
   bridgeBody,
   bridgeHookReason,
   successfulBridgeResult,
 } from "./antigravity-http.mjs";
+import { actionSpec } from "../tools/action-spec.mjs";
 import { finalizeMcpOutput, toolOutputText } from "./tool-output.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -172,7 +174,7 @@ export class AntigravityStreamWorker {
     if (req.method === "GET" && req.url === "/catalog")
       return reply(200, {
         tools: [dispatch],
-        turnTools: turn.params.tools,
+        turnTools: catalogueTools(req, turn.params.tools),
         turnEpoch: turn.epoch,
         conversationId: this.nativeId,
         minimumStep: turn.minimumStep,
@@ -181,6 +183,8 @@ export class AntigravityStreamWorker {
     if (req.method !== "POST" || req.url !== "/call") return reply(404, {});
     /** @type {import("./session-contract.mjs").ToolSpec | undefined} */
     let spec;
+    /** @type {unknown} */
+    let attemptedAction;
     try {
       const body = await bridgeBody(req);
       if (body === null) return reply(413, {});
@@ -204,6 +208,7 @@ export class AntigravityStreamWorker {
         (/** @type {any} */ tool) => tool.name === envelope.name,
       );
       if (!spec) return reply(403, { error: "ANTIGRAVITY_MCP_FORBIDDEN" });
+      attemptedAction = envelope.arguments.action;
       await turn.inputSubmission;
       if (!this.live(turn))
         return reply(410, { error: "ANTIGRAVITY_TURN_INACTIVE" });
@@ -251,7 +256,7 @@ export class AntigravityStreamWorker {
             if (failure.code === "INVALID_TOOL_ARGUMENTS")
               value.content[0].text = JSON.stringify({
                 ...failure,
-                tool: { name: spec.name, inputSchema: spec.inputSchema },
+                tool: actionSpec(spec, attemptedAction),
               });
           }
           return value;

@@ -87,6 +87,10 @@ test("the native hook reports only current-turn denials without exposing call de
       return;
     }
     if (req.url === "/catalog") {
+      if (req.headers["x-qq-catalogue"] !== "names") {
+        res.writeHead(400).end("{}");
+        return;
+      }
       if (catalogStatus === null) return;
       res.writeHead(catalogStatus).end(JSON.stringify(availableCatalogue));
       return;

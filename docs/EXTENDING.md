@@ -65,6 +65,8 @@ QQ Agents 是一个可以直接部署的应用，不是 SDK。它留了三个有
 
 OpenCode 2 和 Claude Code 共用 `acp-rpc.mjs`、`acp-client.mjs` 和 `acp-bridge.mjs`。角色通过 `bridge_tools` 读取当轮工具名与单项规格，通过 `bridge_call` 提交 `name` 和序列化参数 `argumentsJson`。新增工具时验证其授权、拒绝、输出投影和回执。项目与独立 NPC 都不挂接这个入口。
 
+`gaia_act` 的完整声明可能超出单次展示范围。在 OpenCode 2 和 Claude Code 中，`bridge_tools` 传 `name=gaia_act` 返回当前可用动作，再带 `action` 查看选定动作的全部操作分支。使用 `names` 的桥接入口可传 `names=["gaia_act"]` 和 `action` 查询，外层 `context` 仍须来自当轮输入。目录和参数报错都从当前回合导出的声明选取分支。Antigravity 的工具核对只取当轮工具名以及原有的媒体、会话和步骤信息，常规工具发现仍提供完整声明。
+
 Antigravity 通过每回合临时 MCP 入口返回 `callTool`，并用原生 hook 限制工具；其会话和取消约束见 [Antigravity 指南](ANTIGRAVITY.md)。
 
 ### 声明能力

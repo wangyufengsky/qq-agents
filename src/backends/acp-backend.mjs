@@ -202,7 +202,7 @@ export class AcpBackend {
       await params.beforeInputSubmitted?.();
       signal.throwIfAborted();
       const guide = bridge
-        ? "Use the supplied qq MCP bridge_tools (no arguments for names, then name for its schema) and bridge_call (name and argumentsJson) for this turn. Never repeat an uncertain send. Assistant text does not send QQ messages."
+        ? "Use the supplied qq MCP bridge_tools (no arguments for names, then name for details. For gaia_act pass name and action to see one schema) and bridge_call (name and argumentsJson) for this turn. Never repeat an uncertain send. Assistant text does not send QQ messages."
         : "";
       const text = [
         !previous && params.instructions,
