@@ -334,6 +334,44 @@ function readsBooks(ctx) {
   );
 }
 
+/** @param {Sources["db"]} db @param {string} id */
+function placementFact(db, id) {
+  return (
+    db
+      .prepare(
+        `SELECT a.seq FROM society_event_audiences a JOIN events e USING(seq)
+            WHERE a.target=? AND e.type IN ('creation.item.planted','society.item.placed')
+            ORDER BY a.seq DESC LIMIT 1`,
+      )
+      .get(id)?.seq ?? null
+  );
+}
+
+// Claiming a seat revises the entity but does not replace its public placement.
+/** @param {Sources} ctx @param {string} placeId @param {Entry} entry */
+export function displayedItem(ctx, placeId, entry) {
+  const { source } = entry;
+  if (
+    source.kind !== "item" ||
+    placementFact(ctx.db, source.id) !== entry.placementSeq
+  )
+    return;
+  const item = ctx.db
+    .prepare(
+      "SELECT version,json_extract(state,'$.work.description') AS description FROM entities WHERE id=?",
+    )
+    .get(source.id);
+  if (!item) return;
+  const current = { ...source, version: Number(item.version) };
+  const live = resolve(ctx, { placeId }, { ...entry, source: current });
+  if (live)
+    return {
+      title: live.title ?? (live.kind === "memento" ? "纪念品" : "公开物品"),
+      authorName: live.authorName,
+      description: item.description,
+      source: current,
+    };
+}
 /** @param {Context} ctx @param {Source} source @param {string} placeId */
 export function makeExhibit(ctx, source, placeId) {
   const me = ctx.actor.avatar;
@@ -346,14 +384,7 @@ export function makeExhibit(ctx, source, placeId) {
     // Bind the placement fact once. A withdrawn audience cannot fall
     // back to an earlier public placement of the same object.
     ...(source.kind === "item" && {
-      placementSeq:
-        ctx.db
-          .prepare(
-            `SELECT a.seq FROM society_event_audiences a JOIN events e USING(seq)
-            WHERE a.target=? AND e.type IN ('creation.item.planted','society.item.placed')
-            ORDER BY a.seq DESC LIMIT 1`,
-          )
-          .get(source.id)?.seq ?? null,
+      placementSeq: placementFact(ctx.db, source.id),
     }),
   };
   const live = resolve(ctx, { placeId }, entry);

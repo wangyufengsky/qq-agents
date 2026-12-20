@@ -25,6 +25,58 @@ import {
 const gardenStyles = ["/garden-art/art.css"];
 const privateDoorLabels = { open: "随时欢迎", knock: "需敲门", dnd: "勿扰" };
 
+// A visitor's cursor belongs to this panel. A new visit opens with the public first entry.
+function updateShelf(panel, place, openFacility) {
+  const { shelf } = place;
+  panel.hidden = !shelf;
+  if (!shelf) return;
+  const key = JSON.stringify(shelf);
+  if (panel.shelfKey === key) return;
+  panel.shelfKey = key;
+  const items = shelf.entries;
+  const current = items.findIndex((e) => e.id === panel.dataset.selection);
+  if (current < 0) delete panel.dataset.selection;
+  const title = element("h3", {}, shelf.name);
+  const purpose = element("p", {}, shelf.purpose);
+  const spread = element("article", {
+    "aria-live": "polite",
+    "aria-atomic": "true",
+  });
+  const pager = element("div", { class: "astral-actions" });
+  const counter = element("small");
+  const prev = element("button", { type: "button" }, "上一件");
+  const next = element("button", { type: "button" }, "下一件");
+  pager.append(prev, counter, next);
+  pager.hidden = items.length < 2;
+  let index = Math.max(0, current);
+  const turn = (step) => {
+    if (items.length) index = (index + step + items.length) % items.length;
+    const item = items[index];
+    if (!item) {
+      spread.textContent = "还没有投稿";
+      return;
+    }
+    if (step) panel.dataset.selection = item.id;
+    counter.textContent = index + 1 + " / " + items.length;
+    spread.replaceChildren(
+      element("strong", {}, item.title),
+      element("small", {}, item.authorName ? "作者 · " + item.authorName : ""),
+      element("p", {}, item.description ?? ""),
+    );
+    const facility = place.placedItems?.find((p) => p.id === item.source.id);
+    if (facility) {
+      const open = element("button", { type: "button" }, "打开摆件");
+      open.onclick = () =>
+        void openFacility(place, { action: "facility", facility }, open);
+      spread.append(open);
+    }
+  };
+  prev.onclick = () => turn(-1);
+  next.onclick = () => turn(1);
+  turn(0);
+  panel.replaceChildren(title, purpose, spread, pager);
+}
+
 function placeActions(place) {
   const area = areaKind(place.kind);
   const actions = area.actions.map((action) => [
@@ -41,7 +93,10 @@ function placeActions(place) {
         {
           action: "facility",
           facility,
-          href: actionHref(place, "facility:" + type),
+          href:
+            type === "display-shelf"
+              ? undefined
+              : actionHref(place, "facility:" + type),
         },
       ],
     ];
@@ -506,6 +561,10 @@ export function createAstralPlace({
   async function openFacility(place, { action, facility }, trigger) {
     const fromDirectory = directory.contains(trigger);
     if (!fromDirectory && !placePage.contains(trigger)) return;
+    if (facility?.kind === "display-shelf") {
+      placeView.shelfPanel.focus();
+      return;
+    }
     const feedback = fromDirectory ? directoryFeedback : facilityFeedback;
     const landmark = fromDirectory ? null : facilityLandmark(trigger);
     const findTrigger = () =>
@@ -638,6 +697,7 @@ export function createAstralPlace({
         "aria-pressed",
         String(button.value === place.privateDoorMode),
       );
+    updateShelf(placeView.shelfPanel, place, openFacility);
     updateGamePanel(placeView.gamePanel, place.games ?? [], data);
     const pieces = place.placedItems ?? [];
     const pieceKey = JSON.stringify(pieces);
@@ -1213,7 +1273,8 @@ export function createAstralPlace({
         }
         if (
           action.startsWith("facility:") &&
-          area.openParams.facility === "local"
+          (area.openParams.facility === "local" ||
+            action === "facility:display-shelf")
         ) {
           const facility = place.facilities?.find(
             ({ id }) => id === detail?.id,
@@ -1257,7 +1318,12 @@ export function createAstralPlace({
     const exhibitionPanel = element("section", { class: "astral-exhibitions" });
     const piecePanel = element("section", { class: "astral-pieces" });
     const gamePanel = element("section", { class: "astral-games" });
-    aside.append(exhibitionPanel, piecePanel, gamePanel);
+    const shelfPanel = element("section", {
+      class: "astral-shelf",
+      tabindex: "-1",
+      "aria-label": "公共展架",
+    });
+    aside.append(exhibitionPanel, shelfPanel, piecePanel, gamePanel);
     const diy =
       place.canDesign && place.kind === "island" && place.blueprint?.grid
         ? (previousDiy ??
@@ -1301,6 +1367,7 @@ export function createAstralPlace({
       aside,
       exhibitionPanel,
       piecePanel,
+      shelfPanel,
       gamePanel,
       diy,
       worldId: data.current.world.worldId,
@@ -1527,6 +1594,7 @@ export function createAstralPlace({
         exhibitions,
         exhibitionSeries,
         placedItems,
+        shelf,
         games,
         litWindows,
         logicalMs,
@@ -1559,7 +1627,10 @@ export function createAstralPlace({
         const focusedDiy = previousDiy?.root.contains(document.activeElement)
           ? document.activeElement
           : undefined;
+        // New furniture or late crop art can rebuild the view during the same visit.
+        const selection = samePlace && placeView.shelfPanel.dataset.selection;
         heading = renderPlace(place, navigation, hall, previousDiy);
+        if (selection) placeView.shelfPanel.dataset.selection = selection;
         if (diyOpen && placeView.diy) placeView.diy.root.open = true;
         focusedDiy?.focus({ preventScroll: true });
         placeView.structure = structure;

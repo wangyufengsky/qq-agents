@@ -588,6 +588,7 @@ function createProposal(ctx, args) {
     item.owner ||
     item.portable ||
     item.placement !== "public" ||
+    item.item_type === "display-shelf" ||
     item.item_type === "memorial"
   )
     deny();

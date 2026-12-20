@@ -132,12 +132,13 @@ const sharedText = z.strictObject({
   name: identity.name,
   body: groupManual,
 });
+const exhibitItem = z.strictObject({
+  kind: z.literal("item"),
+  id: key,
+  version: z.number().int().positive(),
+});
 const exhibitSource = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("item"),
-    id: key,
-    version: z.number().int().positive(),
-  }),
+  exhibitItem,
   z.strictObject({
     kind: z.literal("book"),
     id: z.uuid(),
@@ -147,6 +148,12 @@ const exhibitSource = z.discriminatedUnion("kind", [
 ]);
 export const humanItemCommand = z.strictObject({ ...target, placeId: key });
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    ...base,
+    action: z.literal("shelf.submit"),
+    source: exhibitItem,
+  }),
+  z.strictObject({ ...base, action: z.literal("shelf.withdraw"), target: key }),
   z.strictObject({
     ...base,
     action: z.literal("group.create"),

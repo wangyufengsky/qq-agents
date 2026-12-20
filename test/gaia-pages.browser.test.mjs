@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { createSocietyItem } from "../src/gaia/society-items.mjs";
+import { defaultGardenSettings } from "../src/home/garden-rules.mjs";
+import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -275,4 +279,127 @@ test("a visitor's retry keeps completed world deadlines and turns the page once"
   assert.equal(plant().stage, "flower");
   assert.equal(clicked.page, 2);
   assert.deepEqual(adminUsePiece(runtime, input), clicked);
+});
+
+test("visitors at the garden shelf turn their own page and a withdrawn exhibit disappears", async (t) => {
+  const browser = await browserForTest(t);
+  if (!browser) return;
+  const { runtime, act, place, read } = setup(t);
+  const manifest = JSON.parse(
+    readFileSync(
+      new URL("../src/gaia/packs/flower-stand.json", import.meta.url),
+    ),
+  );
+  installWorldPack(runtime.gaia.worldFor(a), manifest);
+  runtime.home.garden.initialize(runtime.now(), defaultGardenSettings());
+  for (const who of [a, b])
+    assert.equal(
+      (
+        await act(who, "materials.claim", {
+          packId: manifest.packId,
+          version: 1,
+        })
+      ).status,
+      "succeeded",
+    );
+  const design = await act(b, "construct.design", {
+    name: "花园一角",
+    purpose: "看看月光下的花草",
+    templateRevision: 3,
+    at: [5, 4],
+  });
+  let p = design;
+  for (const who of [a, b])
+    p = await act(who, "construct.sponsor", {
+      target: p.target,
+      wood: 1,
+      durationMs: 300000,
+    });
+  for (const who of [a, c])
+    p = await act(who, "construct.vote", { ...ref(p), vote: "yes" });
+  assert.equal(p.result, "adopted");
+  let first;
+  for (const [who, name] of [
+    [a, "月光"],
+    [c, "林间"],
+  ]) {
+    const piece = await place(
+      who,
+      await act(who, "template.create", {
+        ...flowers,
+        name,
+        description: "在画布上种一朵花。",
+      }),
+    );
+    const post = (await read(who)).availableActions.find(
+      (x) => x.action === "shelf.submit" && x.source.id === piece.target,
+    );
+    assert.ok(post);
+    const submitted = await act(who, post.action, post);
+    assert.equal(submitted.status, "succeeded");
+    first ??= submitted;
+  }
+  const token = "test-admin-token-placeholder";
+  const app = createServer({ runtime, token, allowLive: true });
+  t.after(() => app.close());
+  const base = "http://127.0.0.1:" + (await app.listen());
+  const page = await newTestPage(t, browser, {
+    viewport: { width: 390, height: 844 },
+    reducedMotion: "reduce",
+  });
+  await page.addInitScript(
+    (value) => sessionStorage.setItem("qq-unified-token", value),
+    token,
+  );
+  await page.goto(base + "/home-space/#place/garden");
+  const shelf = page.locator(".astral-shelf");
+  const icon = page.locator(
+    '#astral-place [data-facility="display-shelf"][role="button"]',
+  );
+  await icon.first().click();
+  await shelf.getByText("月光", { exact: true }).waitFor();
+  assert.ok(
+    await shelf.evaluate(
+      (el) =>
+        el === el.ownerDocument.activeElement &&
+        el.scrollWidth <= el.clientWidth + 1,
+    ),
+  );
+  await shelf.getByRole("button", { name: "下一件" }).click();
+  await shelf.getByText("林间", { exact: true }).waitFor();
+  assert.equal((await read(c)).shelf.entries[0].title, "月光");
+  createSocietyItem(
+    { db: runtime.gaia.layoutDatabase() },
+    {
+      id: "neighbor-table",
+      itemType: "table",
+      place: "garden",
+      portable: false,
+    },
+  );
+  await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
+  await page
+    .locator('#astral-place [data-instance="neighbor-table"]')
+    .waitFor({ state: "attached" });
+  assert.equal(await shelf.locator("strong").textContent(), "林间");
+  await shelf.scrollIntoViewIfNeeded();
+  if (process.env.XINGYU_SCREENSHOT_DIR)
+    await page.screenshot({
+      path: process.env.XINGYU_SCREENSHOT_DIR + "/public-shelf.png",
+    });
+  await shelf.getByRole("button", { name: "打开摆件" }).click();
+  const reader = page.locator("#astral-reader");
+  await reader.getByText("桃花", { exact: true }).waitFor();
+  await reader.getByRole("button", { name: "换一页" }).click();
+  await reader.getByText("荷花", { exact: true }).waitFor();
+  await reader.getByRole("button", { name: "返回当前场景" }).click();
+  await shelf.getByText("林间", { exact: true }).waitFor();
+  assert.equal((await read(c)).shelf.entries[0].title, "月光");
+  await page.reload();
+  await shelf.getByText("月光", { exact: true }).waitFor();
+  await act(a, "shelf.withdraw", { target: first.target });
+  await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
+  await shelf.getByText("林间", { exact: true }).waitFor();
+  assert.equal(await shelf.getByText("月光", { exact: true }).count(), 0);
+  assert.ok(await shelf.getByRole("button", { name: "下一件" }).isHidden());
 });

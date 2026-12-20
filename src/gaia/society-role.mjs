@@ -140,6 +140,12 @@ export function societySnapshotStillVisible(current, prior) {
     )
   )
     return false;
+  if (
+    prior.society.shelf &&
+    JSON.stringify(prior.society.shelf) !==
+      JSON.stringify(current.society.shelf)
+  )
+    return false;
   // A group can lose a linked source even without an edit to its manual.
   if (
     prior.society.groups.some(
