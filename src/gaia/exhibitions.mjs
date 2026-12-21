@@ -810,26 +810,33 @@ export function submissionOutcome(ctx, id, entryId) {
   const show = shows(ctx, id)[0];
   const me = ctx.actor.avatar;
   const entry = show?.entries.find((e) => e.id === entryId && e.by === me);
+  if (!entry || entry.legacyOptional || restriction(ctx, show, entry)) return;
+  const member = show.owner === me || show.partner === me;
+  if (!member && !(entry.slot && publicOpening(ctx, show))) return;
+  const live = resolve(ctx, show, entry);
+  // Organizers still see their slot or cancellation when a piece is put
+  // away. Absence alone is never evidence that it missed the opening.
   if (
-    !entry ||
-    entry.legacyOptional ||
-    (![show.owner, show.partner].includes(me) &&
-      !(entry.slot && publicOpening(ctx, show))) ||
-    restriction(ctx, show, entry)
+    !live &&
+    !(member && (show.phase === "canceled" || (show.openedSeq && entry.slot)))
   )
     return;
-  const live = resolve(ctx, show, entry);
-  if (!live) return;
   const name =
     "「" +
     show.theme +
     "」展的投稿" +
-    (live.title ? "《" + live.title + "》" : "");
-  if (show.phase === "canceled")
-    return { name, result: name + "所在的展览已取消。" };
-  if (!show.openedSeq) return { name };
-  return {
+    (live?.title ? "《" + live.title + "》" : "");
+  const info = {
     name,
+    entryId,
+    currentStatus: show.phase,
+    ...(entry.slot && { slot: entry.slot }),
+  };
+  if (show.phase === "canceled")
+    return { ...info, result: name + "所在的展览已取消。" };
+  if (!show.openedSeq) return info;
+  return {
+    ...info,
     result: name + (entry.slot ? "开场时展出了。" : "开场时没有展出。"),
   };
 }

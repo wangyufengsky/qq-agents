@@ -22,8 +22,8 @@ export function canFollow(runtime, ctx) {
 
 // Keep only the original request reference. Neither the order nor the work
 // becomes a copy of a private plan, and a new avatar can't inherit a notice.
-/** @param {any} runtime @param {string} agentId */
-function scopeFor(runtime, agentId) {
+/** @param {any} runtime @param {string} agentId @param {any} [ctx] */
+function scopeFor(runtime, agentId, ctx) {
   const world = runtime.gaia.boundWorld(agentId);
   if (!world) throw Error("GAIA_TARGET_UNAVAILABLE");
   const clock = worldState(world);
@@ -40,7 +40,22 @@ function scopeFor(runtime, agentId) {
     actor: requireActor(world.db, agentId),
     exhibit: { runtime, bookAccess: true },
   };
-  return { runtime, agentId, memory, state, all, refs, social, generation };
+  const canObserve =
+    ctx &&
+    (
+      ctx.allowedTools ?? runtime.toolsForContext(runtime.agent(agentId), ctx)
+    ).includes("gaia_observe");
+  return {
+    runtime,
+    agentId,
+    memory,
+    state,
+    all,
+    refs,
+    social,
+    generation,
+    canObserve,
+  };
 }
 
 /** @param {Scope} scope @param {Ref[]} [all] */
@@ -59,7 +74,8 @@ function receiptFor({ runtime, agentId }, requestId) {
   }
 }
 
-/** @param {Scope} scope @param {any} receipt */
+/** @param {Scope} scope @param {any} receipt
+ * @returns {{name:string,currentStatus:string,peer?:string,entryId?:string,slot?:number,result?:string}|undefined} */
 function outcome({ social }, receipt) {
   if (
     receipt?.status !== "succeeded" ||
@@ -77,13 +93,36 @@ function outcome({ social }, receipt) {
   }
 }
 
-/** @param {Scope} scope @param {any} receipt @param {Ref|undefined} ref @param {{name:string,result?:string}} detail */
-function choice({ runtime, agentId }, receipt, ref, { result }) {
+/** @param {string} requestId @param {boolean} following @param {string} label */
+function draft(requestId, following, label) {
+  return {
+    label,
+    tool: GAIA_INTENTION,
+    arguments: { operation: following ? "unfollow" : "follow", requestId },
+  };
+}
+
+// The private reference belongs to the resident even when its source has gone away.
+/** @param {Ref} ref */
+function unavailable(ref) {
+  return {
+    following: true,
+    followUp: "unavailable",
+    follow: draft(ref.requestId, true, "暂时看不到原单，仍可取消这次记挂。"),
+  };
+}
+
+/** @param {Scope} scope @param {any} receipt @param {Ref|undefined} ref
+ * @param {NonNullable<ReturnType<typeof outcome>>} detail */
+function choice({ runtime, agentId, canObserve }, receipt, ref, detail) {
+  const { result, ...info } = detail;
   const following = !!ref;
   const followUp = ref?.turnId
     ? "unknown"
     : runtime.subject.lifeAvailable(runtime.agent(agentId))
-      ? "next-eligible-turn"
+      ? following
+        ? "next-eligible-turn"
+        : undefined
       : "manual";
   const label = following
     ? "不想再记挂了，可以取消，不影响原来的事。"
@@ -91,24 +130,28 @@ function choice({ runtime, agentId }, receipt, ref, { result }) {
       ? "想知道这份委托最后有没有办完，可以记挂一下。"
       : "想知道这件作品开场时有没有展出，可以记挂一下。";
   return {
+    ...info,
+    target: receipt.target,
+    ...(canObserve && {
+      observe:
+        receipt.action === "commission.create"
+          ? { commissionId: receipt.target }
+          : { section: "exhibitions" },
+    }),
     following,
-    ...(result && { followResult: result, target: receipt.target }),
+    ...(result && { followResult: result }),
     ...((following || !result) && {
-      followUp,
-      follow: {
-        label:
-          label +
+      ...(followUp && { followUp }),
+      follow: draft(
+        receipt.requestId,
+        following,
+        label +
           (followUp === "manual"
             ? "生活提示已关闭，目前只能主动查看。"
             : followUp === "unknown"
               ? "上次提交未确认，不会再自动提示。"
               : ""),
-        tool: GAIA_INTENTION,
-        arguments: {
-          operation: following ? "unfollow" : "follow",
-          requestId: receipt.requestId,
-        },
-      },
+      ),
     }),
   };
 }
@@ -117,20 +160,15 @@ function choice({ runtime, agentId }, receipt, ref, { result }) {
 /** @param {any} runtime @param {any} ctx @param {any} receipt */
 export function receiptChoice(runtime, ctx, receipt) {
   if (!canFollow(runtime, ctx)) return;
-  const scope = scopeFor(runtime, ctx.agentId);
+  const scope = scopeFor(runtime, ctx.agentId, ctx);
   const detail = outcome(scope, receipt);
-  if (detail)
-    return choice(
-      scope,
-      receipt,
-      scope.refs.find((r) => r.requestId === receipt.requestId),
-      detail,
-    );
+  const ref = scope.refs.find((r) => r.requestId === receipt.requestId);
+  return detail ? choice(scope, receipt, ref, detail) : ref && unavailable(ref);
 }
 
-/** @param {any} runtime @param {string} agentId @param {"follow"|"unfollow"} operation @param {string} requestId */
-export function changeFollow(runtime, agentId, operation, requestId) {
-  const scope = scopeFor(runtime, agentId);
+/** @param {any} runtime @param {any} ctx @param {"follow"|"unfollow"} operation @param {string} requestId */
+export function changeFollow(runtime, ctx, operation, requestId) {
+  const scope = scopeFor(runtime, ctx.agentId, ctx);
   let ref = scope.refs.find((r) => r.requestId === requestId);
   if (operation === "unfollow") {
     if (ref)
@@ -142,7 +180,10 @@ export function changeFollow(runtime, agentId, operation, requestId) {
   }
   const receipt = receiptFor(scope, requestId);
   const detail = outcome(scope, receipt);
-  if (!detail) throw Error("GAIA_TARGET_UNAVAILABLE");
+  if (!detail) {
+    if (ref) return { requestId, ...unavailable(ref) };
+    throw Error("GAIA_TARGET_UNAVAILABLE");
+  }
   if (!ref && !detail.result) {
     ref = {
       worldId: scope.social.worldId,
@@ -155,16 +196,17 @@ export function changeFollow(runtime, agentId, operation, requestId) {
   return { requestId, ...choice(scope, receipt, ref, detail) };
 }
 
-/** @param {any} runtime @param {string} agentId */
-export function listFollows(runtime, agentId) {
-  const scope = scopeFor(runtime, agentId);
+/** @param {any} runtime @param {any} ctx */
+export function listFollows(runtime, ctx) {
+  const scope = scopeFor(runtime, ctx.agentId, ctx);
   return scope.refs.map((ref) => {
     const { requestId } = ref;
     const receipt = receiptFor(scope, requestId);
     const detail = outcome(scope, receipt);
-    return detail
-      ? { requestId, name: detail.name, ...choice(scope, receipt, ref, detail) }
-      : { requestId, followUp: "unavailable" };
+    return {
+      requestId,
+      ...(detail ? choice(scope, receipt, ref, detail) : unavailable(ref)),
+    };
   });
 }
 

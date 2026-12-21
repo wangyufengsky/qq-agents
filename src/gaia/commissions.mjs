@@ -306,11 +306,18 @@ export function commissionAction(ctx, args) {
 export function commissionOutcome(ctx, id) {
   const c = latest(ctx, id)[0]?.c;
   if (!c || c.requester.avatar !== ctx.actor.avatar) return;
-  const name = "「" + c.title + "」委托";
-  if (open.has(c.status)) return { name };
-  if (c.status === "fulfilled") return { name, result: name + "办完了。" };
-  if (c.status === "declined") return { name, result: name + "被婉拒了。" };
-  if (c.status === "canceled") return { name, result: name + "已取消。" };
+  const peer = c.maker.agentId;
+  const display =
+    party(ctx, c.maker.avatar)?.owner === c.maker.owner
+      ? ctx.exhibit?.runtime.agent(peer)?.name
+      : undefined;
+  const name = "「" + c.title + "」委托（" + (display ?? peer) + "）";
+  const info = { name, peer, currentStatus: c.status };
+
+  if (open.has(c.status)) return info;
+  if (c.status === "fulfilled") return { ...info, result: name + "办完了。" };
+  if (c.status === "declined") return { ...info, result: name + "被婉拒了。" };
+  if (c.status === "canceled") return { ...info, result: name + "已取消。" };
 }
 
 /** @param {Context} ctx @param {string} [id] */
