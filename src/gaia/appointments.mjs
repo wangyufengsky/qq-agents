@@ -253,6 +253,9 @@ export function appointments(
           },
           canRespond:
             pending.by !== ctx.actor.avatar && pending.untilMs > ctx.now,
+          ...(ctx.deferred?.get(item.id) === item.version && {
+            deferred: true,
+          }),
         }),
       },
     ];

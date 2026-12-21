@@ -291,14 +291,14 @@ export function compactAstralObservation(
     view.society
   )?.exhibitions?.length;
   const society =
-    /** @type {{starters?:{action:string,label:string}[],availableActions?:any[],groups?:{id:string,version:number,name:string,invited:boolean,canRespond?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string,version:number,playable?:boolean,rooms?:string[],allowRemix?:boolean}[],templates?:{id:string,version:number,visibility?:string}[],items?:{id:string,version:number,usable?:boolean,work?:any}[]}|undefined} */ (
+    /** @type {{starters?:{action:string,label:string}[],availableActions?:any[],groups?:{id:string,version:number,name:string,invited:boolean,canRespond?:boolean,deferred?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string,version:number,playable?:boolean,rooms?:string[],allowRemix?:boolean}[],templates?:{id:string,version:number,visibility?:string}[],items?:{id:string,version:number,usable?:boolean,work?:any}[]}|undefined} */ (
       view.society
     );
   const groupStarter = society?.starters?.find(
     (s) => s.action === "group.create",
   );
   const groupDecisions = society?.groups
-    ?.filter((g) => g.invited || g.canRespond)
+    ?.filter((g) => !g.deferred && (g.invited || g.canRespond))
     .map(({ id, name, invited, version }) => ({
       id,
       name,
@@ -306,7 +306,9 @@ export function compactAstralObservation(
       kind: invited ? "join" : "handoff",
       availableActions:
         society?.availableActions?.filter(
-          (d) => d.action === "group.respond" && d.target === id,
+          (d) =>
+            (d.action === "group.respond" || d.action === "decision.defer") &&
+            d.target === id,
         ) ?? [],
     }));
   const websites = society?.websites

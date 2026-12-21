@@ -106,14 +106,20 @@ test("three residents can join, write and leave a standing group on equal terms"
   assert.equal(offer.version, invite.version);
   assert.deepEqual(
     offer.availableActions,
-    (await read(b)).availableActions.filter(
-      (d) => d.action === "group.respond" && d.target === target,
-    ),
+    (await read(b)).availableActions.filter((d) => d.target === target),
   );
   assert.deepEqual(
-    offer.availableActions.map((d) => d.decision),
+    offer.availableActions
+      .filter((d) => d.action === "group.respond")
+      .map((d) => d.decision),
     ["accept", "decline"],
   );
+  assert.deepEqual(offer.availableActions[2], {
+    action: "decision.defer",
+    kind: "group",
+    target,
+    expectedVersion: invite.version,
+  });
   const join = offer.availableActions.find(
     (d) => d.action === "group.respond" && d.decision === "accept",
   );

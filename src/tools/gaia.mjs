@@ -312,16 +312,72 @@ export function gaiaTool(runtime, ctx, name, args) {
         return false;
       }
     };
-    /** @param {()=>any} read */
-    const deliverPage = (read) => {
-      const result = read();
+    /** @param {()=>any} read @param {(source:any)=>any} [page] */
+    const deliverPage = (read, page = (source) => source) => {
+      const offered = read();
+      const result = page(offered);
       if (!result) throw Error("GAIA_TARGET_UNAVAILABLE");
       const expected = JSON.parse(JSON.stringify(result));
       const current = () =>
         observationAccess() &&
-        JSON.stringify(read()) === JSON.stringify(expected);
+        JSON.stringify(page(read())) === JSON.stringify(expected);
       const projection =
         options.part && !options.section ? detailPage(result, options) : result;
+      // Compare the source before pagination: a removed draft can make room
+      // for another row. Only a personal choice may change during delivery.
+      const retry = [];
+      if (
+        !options.part &&
+        (options.commissionId ||
+          options.commissionAfter ||
+          [
+            "groups",
+            "invitations",
+            "appointments",
+            "exhibitions",
+            "availableActions",
+          ].includes(options.section ?? ""))
+      ) {
+        const business = (/** @type {any} */ source) => {
+          const section = options.section;
+          const value = section
+            ? {
+                worldId: source.worldId,
+                place: source.place.id,
+                [section]: source.society[section],
+                availableActions: source.society.availableActions,
+              }
+            : source;
+          return JSON.stringify(value, (key, value) => {
+            if (key === "deferred") return;
+            if (key === "availableActions")
+              return value.filter(
+                (/** @type {any} */ d) => !d.action.endsWith(".defer"),
+              );
+            return value;
+          });
+        };
+        /** @type {any} */
+        let refreshed;
+        retry.push({
+          current() {
+            if (!observationAccess()) return false;
+            const source = read();
+            const latest = page(source);
+            if (refreshed)
+              return JSON.stringify(latest) === JSON.stringify(refreshed);
+            if (
+              !latest ||
+              JSON.stringify(latest) === JSON.stringify(expected) ||
+              business(source) !== business(offered)
+            )
+              return false;
+            refreshed = latest;
+            return true;
+          },
+          render: () => refreshed,
+        });
+      }
       runtime.stageToolOutput(ctx, projection, [
         {
           value: projection,
@@ -330,6 +386,7 @@ export function gaiaTool(runtime, ctx, name, args) {
             : expected,
           current,
         },
+        ...retry,
         ...(!options.part
           ? [
               {
@@ -348,13 +405,13 @@ export function gaiaTool(runtime, ctx, name, args) {
       const read = () =>
         runtime.gaia.modelObservation(ctx.agentId, ctx, {
           detail: "full",
+          section,
           itemAfter,
           gameAfter,
         }).output;
       const page = (/** @type {any} */ view) =>
         societyPage(view, { ...options, section });
-      if (section !== "items" || options.part)
-        return deliverPage(() => page(read()));
+      if (section !== "items" || options.part) return deliverPage(read, page);
       const view = read(),
         result = page(view);
       const expected = JSON.stringify(result);

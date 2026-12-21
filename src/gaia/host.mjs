@@ -294,7 +294,7 @@ export class GaiaHost {
   }
 
   /** @param {string} agentId @param {any} [ctx] @param {string} [itemAfter] */
-  observeFor(agentId, ctx, itemAfter) {
+  observeFor(agentId, ctx, itemAfter, paged = false) {
     return this.#readBound(agentId, (world) =>
       world.observeWith(agentId, (view) =>
         projectCreationRole(
@@ -307,6 +307,7 @@ export class GaiaHost {
             projectHabitat(this.runtime, agentId, view, ctx),
             ctx,
             itemAfter,
+            paged,
           ),
         ),
       ),
@@ -316,7 +317,12 @@ export class GaiaHost {
   /** @param {string} agentId @param {any} ctx @param {import("zod").infer<typeof import("../tools/gaia-definitions.mjs").gaiaObservationSchema>} options */
   modelObservation(agentId, ctx, options) {
     return this.#readBound(agentId, (world) => {
-      const view = this.observeFor(agentId, ctx, options.itemAfter);
+      const view = this.observeFor(
+        agentId,
+        ctx,
+        options.itemAfter,
+        !!options.section,
+      );
       const all = view.society.games;
       const offset = gameOffset(
         world.db,

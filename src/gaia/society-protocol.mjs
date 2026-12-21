@@ -165,6 +165,9 @@ export const capacityProposal = z.strictObject({
   durationMs,
 });
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  existing("decision.defer").extend({
+    kind: z.enum(["commission", "appointment", "invitation", "group"]),
+  }),
   z.strictObject({
     ...base,
     ...identity,

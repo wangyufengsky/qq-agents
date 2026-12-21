@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import { gameHistoryRoomIds, scopeGameFacts } from "./subworld-game.mjs";
 import { hallGames, gameSummary, gameSection } from "./hall-games.mjs";
 import { requireActor, state } from "./society-state.mjs";
-import { jsonPart, societyGuide } from "./observation-page.mjs";
+import {
+  isCommissionDraft,
+  jsonPart,
+  societyGuide,
+} from "./observation-page.mjs";
 import { societyView } from "./society.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
@@ -55,6 +59,7 @@ export function projectSocietyRole(
   base,
   ctx,
   itemAfter,
+  paged = false,
 ) {
   const residents = residentsHere(runtime, world, agentId, base.place.id);
   const eligibleAgentIds = runtime.config.gaia.avatarRoles.filter(
@@ -64,6 +69,7 @@ export function projectSocietyRole(
     eligibleAgentIds,
     readOnly: !!ctx?.conversation && !canActInWorld(runtime, ctx, agentId),
     itemAfter,
+    paged,
     gameRoomIds: gameHistoryRoomIds(runtime, agentId, ctx),
     exhibit: {
       runtime,
@@ -152,7 +158,7 @@ export function societySnapshotStillVisible(current, prior) {
     prior.society.groups.some(
       (g) =>
         !current.society.groups.some(
-          (now) => g.id === now.id && JSON.stringify(g) === JSON.stringify(now),
+          (now) => g.id === now.id && sameDecision(g, now),
         ),
     )
   )
@@ -173,11 +179,24 @@ export function societySnapshotStillVisible(current, prior) {
     );
     if (!now) return false;
     const comparable = priorShow.series?.observe ? now : compactExhibition(now);
-    if (JSON.stringify(comparable) !== JSON.stringify(priorShow)) return false;
+    if (!sameDecision(priorShow, comparable)) return false;
   }
   // stageExperiences checks each delivered fact by sequence, including those
   // pushed off the recent page by new activity during encoding.
   return true;
+}
+
+// A personal choice may arrive during encoding without changing any source.
+/** @param {any} prior @param {any} current */
+function sameDecision(prior, current) {
+  return (
+    JSON.stringify(prior) ===
+    JSON.stringify(
+      !prior.deferred && current.deferred
+        ? { ...current, deferred: undefined }
+        : current,
+    )
+  );
 }
 
 /** @param {any} entry @param {any} latest */
@@ -194,7 +213,17 @@ export function commissionPage(rows, limit, compact = false) {
     const observe = { commissionId: c.id };
     if (!compact) return { ...c, observe };
     const { id, version, title, role, peer, status, ready } = c;
-    return { id, version, title, role, peer, status, ready, observe };
+    return {
+      id,
+      version,
+      title,
+      role,
+      peer,
+      status,
+      ready,
+      observe,
+      ...(c.deferred && { deferred: true }),
+    };
   });
   return {
     commissions,
@@ -204,15 +233,11 @@ export function commissionPage(rows, limit, compact = false) {
   };
 }
 
-/** @param {any} runtime @param {any} ctx @param {any} value @param {number} limit @param {boolean} compact @param {boolean} trimCraft */
-function projectCommissions(runtime, ctx, value, limit, compact, trimCraft) {
+/** @param {any[]} latest @param {any} value @param {number} limit @param {boolean} compact @param {boolean} trimCraft */
+function projectCommissions(latest, value, limit, compact, trimCraft) {
   const rows = value.society?.commissions;
   if (!rows?.length) return;
-  const current = new Map(
-    runtime.gaia
-      .observeFor(ctx.agentId, ctx)
-      .society.commissions.map((/** @type {any} */ c) => [c.id, c]),
-  );
+  const current = new Map(latest.map((c) => [c.id, c]));
   const visible = rows.filter(
     (/** @type {any} */ row) =>
       current.has(row.id) && sameCommission(row, current.get(row.id)),
@@ -227,7 +252,7 @@ function projectCommissions(runtime, ctx, value, limit, compact, trimCraft) {
         // Every other craft draft can be rebuilt from the visible template ID and version.
         if (trimCraft && d.action === "template.craft")
           return ++craftCount === 1;
-        if (!d.action.startsWith("commission.")) return true;
+        if (!isCommissionDraft(d)) return true;
         const row = page.commissions.find((c) => c.id === d.target);
         return (
           row &&
@@ -239,6 +264,46 @@ function projectCommissions(runtime, ctx, value, limit, compact, trimCraft) {
   }
 }
 
+// Refresh only the suggestion and its private flag. Manual responses, deadlines
+// and all source checks still apply to the original observation.
+/** @param {any} value @param {any} latest */
+function refreshDecisions(value, latest) {
+  const deferred = new Map();
+  for (const key of [
+    "groups",
+    "invitations",
+    "appointments",
+    "commissions",
+    "exhibitions",
+  ]) {
+    for (const row of latest[key])
+      if (row.deferred) deferred.set(row.id, row.version);
+    for (const row of value.society?.[key] ?? [])
+      if (deferred.get(row.id) === row.version) row.deferred = true;
+  }
+  if (!deferred.size) return;
+  for (const section of [value, value.society]) {
+    if (section?.availableActions)
+      section.availableActions = section.availableActions.filter(
+        (/** @type {any} */ d) =>
+          !d.action.endsWith(".defer") ||
+          deferred.get(d.target) !== d.expectedVersion,
+      );
+  }
+  if (value.my?.groupDecisions) {
+    const groups = value.my.groupDecisions.filter(
+      (/** @type {any} */ g) => deferred.get(g.id) !== g.version,
+    );
+    if (groups.length) {
+      value.my.groupDecisions = groups;
+      value.my.groupInvites = groups.map((/** @type {any} */ g) => g.name);
+    } else {
+      delete value.my.groupDecisions;
+      delete value.my.groupInvites;
+    }
+  }
+}
+
 // Keep established series names and edition links when the optional archive
 // pointer would otherwise displace the local inventory or action menus.
 /** @param {any} show */
@@ -246,6 +311,13 @@ function compactExhibition(show) {
   if (!show.series?.observe) return show;
   const { id, name } = show.series;
   const row = { ...show };
+  // Slots are assigned at opening. Don't let dozens of empty lists for
+  // upcoming shows push usable action drafts off the wire.
+  if (
+    !show.vacantSlots?.length &&
+    ["preparing", "arranged"].includes(show.phase)
+  )
+    delete row.vacantSlots;
   if (!show.series.named) {
     delete row.series;
     if (!show.continuedFrom) delete row.edition;
@@ -266,6 +338,16 @@ export function societyDelivery(runtime, ctx, variant, query) {
   );
   const trim = pointers && output.society.templates?.length > 1;
   const starters = output.society?.starters;
+  const decisions =
+    output.my?.groupDecisions?.length ||
+    output.society?.invitations?.length ||
+    output.society?.groups?.some(
+      (/** @type {any} */ g) => g.invited || g.canRespond,
+    ) ||
+    output.society?.appointments?.some(
+      (/** @type {any} */ a) => a.canRespond,
+    ) ||
+    output.society?.exhibitions?.some((/** @type {any} */ e) => e.canRespond);
   const guide =
     !query &&
     !output.requestId &&
@@ -273,15 +355,25 @@ export function societyDelivery(runtime, ctx, variant, query) {
   if (!orders && !games && !pointers && !starters && !guide) return [variant];
   const render = (mode = "full", limit = 24, compact = false) => {
     const value = structuredClone(output);
-    if (orders && mode !== "single" && mode !== "section")
-      projectCommissions(
-        runtime,
-        ctx,
-        value,
-        limit,
-        compact,
-        mode === "lean" || compact,
-      );
+    const inbox = orders && mode !== "single" && mode !== "section";
+    if (inbox || decisions) {
+      const latest = runtime.gaia.observeFor(ctx.agentId, ctx).society;
+      refreshDecisions(value, latest);
+      if (inbox)
+        projectCommissions(
+          latest.commissions,
+          value,
+          limit,
+          compact,
+          mode === "lean" || compact,
+        );
+    }
+    if (mode === "stable") {
+      delete value.game;
+      if (value.society) value.society.games = [];
+      if (value.seen) delete value.seen.games;
+      return value;
+    }
     if (!orders && trim && ["lean", "summary"].includes(mode)) {
       for (const section of [value, value.society]) {
         let craft = false;
@@ -377,7 +469,9 @@ export function societyDelivery(runtime, ctx, variant, query) {
     const project = () => {
       const value = render(mode, limit, compact);
       if (mode === "guide") return societyGuide(value);
-      if (exhibits) value.society.exhibitions = exhibits;
+      if (exhibits)
+        value.society.exhibitions =
+          value.society.exhibitions.map(compactExhibition);
       if (starters && !includeStarters && value.society)
         delete value.society.starters;
       return value;
@@ -444,7 +538,10 @@ export function societyDelivery(runtime, ctx, variant, query) {
   ];
   // On narrow transports, offer a directory before dropping actions or starters.
   const index = guide ? [attempt("guide", 4, true)] : [];
+  if (guide && decisions) index.push(attempt("guide", 4, true));
   const first = local();
+  // A short brief has no smaller local variant to retry during encoding.
+  if (decisions && first.length === 1) first.push(attempt());
   if (guide && !orders && starters)
     first.splice(1, 0, { ...attempt("guide", 4, true), inlineOnly: true });
   if (!orders && !games && !pointers) return [...first, ...index];
@@ -463,18 +560,11 @@ export function societyDelivery(runtime, ctx, variant, query) {
       attempt("inbox", 24, true),
     ];
   // A busy hall must not take unrelated observations over the wire budget.
-  const stable = structuredClone(output);
-  delete stable.game;
-  if (stable.society) {
-    stable.society.games = [];
-    delete stable.society.starters;
-  }
-  if (stable.seen) delete stable.seen.games;
   return [
     ...first,
     ...(trim ? local("lean") : [attempt()]),
     ...local(output.game ? "section" : "summary"),
-    { ...variant, value: stable, expected: stable },
+    attempt("stable"),
     ...index,
   ];
 }

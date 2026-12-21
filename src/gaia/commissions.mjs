@@ -10,6 +10,7 @@ import {
 } from "./property-items.mjs";
 import { itemRestrictions, propertyUnavailable } from "./property-state.mjs";
 import {
+  deferDraft,
   deny,
   expected,
   fact,
@@ -323,6 +324,8 @@ export function commissions(ctx, id) {
         role: maker ? "maker" : "requester",
         peer: peer.agentId,
         pending,
+        ...(pending &&
+          ctx.deferred?.get(c.id) === c.version && { deferred: true }),
         active,
         ...(active && {
           ready: present && payment(ctx, c) && (!c.delivery || !!offered),
@@ -355,5 +358,9 @@ export function commissionDrafts(row) {
           action: "commission.respond",
           decision,
         }));
-  return [...pending, { ...base, action: "commission.cancel" }];
+  return [
+    ...pending,
+    ...(row.pending && !row.deferred ? [deferDraft("commission", row)] : []),
+    { ...base, action: "commission.cancel" },
+  ];
 }
