@@ -8,7 +8,7 @@ import { elsewhereForTurn } from "../src/core/elsewhere.mjs";
 import { WORLD } from "../src/core/world-scope.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
-import { context, settle } from "./helpers.mjs";
+import { context, raw, settle } from "./helpers.mjs";
 import {
   chat,
   continuity,
@@ -182,6 +182,56 @@ test("only read QQ contact enters the actual meeting, without text, extra turns 
   move(fish, "garden");
   assert.equal(peer(await turn(WORLD)).recent, undefined);
   assert.equal(calls.length, 4);
+});
+
+test("numbered gateway messages and recall notices leave the world opening usable", async (t) => {
+  const f = setup(t);
+  const { memory, runtime, turn } = f;
+  const group = "group:20000";
+  Object.assign(runtime.agent(fish).wake, {
+    participation: 0,
+    mentions: false,
+    names: false,
+  });
+  const ingest = (id, extra = {}) =>
+    runtime.ingest(
+      "qq-0",
+      raw(id, {
+        time: runtime.now() / 1000,
+        user_id: Number(personId),
+        message: [
+          { type: "at", data: { qq: "10000" } },
+          { type: "text", data: { text: "聊过的地方" } },
+        ],
+        ...extra,
+      }),
+    );
+  await ingest(41);
+  await ingest(42);
+  const [first, second] = memory.db
+    .prepare(
+      "SELECT id,seq FROM events WHERE agent_id=? AND kind='message.received' AND message_id IN ('41','42') ORDER BY seq",
+    )
+    .all(fish);
+  await turn(group, async ({ callTool }) =>
+    callTool("qq_mark_read", { throughSeq: second.seq }),
+  );
+  await ingest(42, { post_type: "notice", notice_type: "group_recall" });
+  await turn(WORLD, async ({ prompt, callTool }) => {
+    const peer = scene(prompt).people.find((p) => p.personId === personId);
+    assert.equal(peer.recent.continuation.id, first.id);
+    assert.doesNotMatch(prompt, /聊过的地方/);
+    assert.equal(
+      (
+        await callTool("gaia_say", {
+          requestId: "garden",
+          text: "去看看新叶子",
+        })
+      ).status,
+      "succeeded",
+    );
+  });
+  assert.equal(runtime.transports.get("qq-0").sent.length, 0);
 });
 
 async function build(f) {
@@ -420,6 +470,39 @@ test("one shared publication points only to people selected in this QQ opening",
   assert.equal(f.memory.state(chat).elsewhereShown["10002"], undefined);
   f.world.bindAvatar(other, "replacement");
   assert.deepEqual(recent((await f.turn("private:10002")).prompt), []);
+});
+
+test("QQ contacts keep their own histories when the last post mentions both people", async (t) => {
+  const f = setup(t);
+  const group = "group:20001";
+  const at = (qq) => ({ type: "at", data: { qq } });
+  const first = message(f, "来看看", group, { segments: [at("10000")] });
+  f.memory.setState(group, {
+    ...f.memory.state(group),
+    readThroughSeq: first.seq,
+  });
+  const requestId = "both";
+  f.memory.reserveDelivery(requestId, group, { kind: "fixture" });
+  f.memory.completeDelivery(requestId, "sent", "74");
+  const last = f.memory.append({
+    dedupe: requestId,
+    conversation: group,
+    kind: "message.sent",
+    direction: "out",
+    status: "confirmed",
+    messageId: "74",
+    occurredAt: new Date(f.runtime.now()).toISOString(),
+    payload: { requestId, segments: [at(personId), at("10002")] },
+  });
+  message(f, "还记得吗", "group:20000", { segments: [at("10002")] });
+  const clues = recent((await f.turn("group:20000")).prompt);
+  assert.deepEqual(
+    clues.map((x) => [x.personId, x.messages, x.startedBy, x.continuation.id]),
+    [
+      [personId, 2, "them", last.id],
+      ["10002", 1, "you", last.id],
+    ],
+  );
 });
 
 test("a shared item covers only its own listener, and a changed archive cannot stand in for a publication", async (t) => {

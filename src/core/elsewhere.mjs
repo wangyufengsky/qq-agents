@@ -295,7 +295,12 @@ export function elsewhereForTurn(
       }
       continue;
     }
-    const previous = bySource.get(item.continuation.id);
+    // The same final QQ post can end different per-person conversations.
+    const key =
+      item.kind === "gaia.spoke"
+        ? item.continuation.id
+        : item.personId + ":" + item.continuation.id;
+    const previous = bySource.get(key);
     if ((!previous && bySource.size >= 6) || count >= 2) {
       more[item.personId] = (more[item.personId] || 0) + 1;
       continue;
@@ -303,7 +308,7 @@ export function elsewhereForTurn(
     counts.set(item.personId, count + 1);
     if (previous) previous.personIds.push(item.personId);
     else
-      bySource.set(item.continuation.id, {
+      bySource.set(key, {
         ...item,
         personIds: [item.personId],
       });
