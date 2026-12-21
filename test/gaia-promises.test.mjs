@@ -183,6 +183,7 @@ test("one plain sentence closes just the chosen promise with both garden listene
   );
   await turn(chat, async ({ callTool, prompt }) => {
     assert.match(prompt, /已当面交代/);
+    assert.doesNotMatch(prompt, /gaia\.spoke/);
     const hits = await callTool("memory_search", {
       conversation: WORLD,
       type: "event",
@@ -197,6 +198,8 @@ test("one plain sentence closes just the chosen promise with both garden listene
       /图纸放好啦。/,
     );
   });
+  assert.equal(memory.state(chat).elsewhereShown[personId], recordId);
+  assert.doesNotMatch((await turn(chat)).prompt, /已当面交代|gaia\.spoke/);
   const target = new MemoryStore(":memory:");
   t.after(() => target.close());
   const restored = target.bind(fish);
@@ -487,6 +490,7 @@ test("a late personal archive cannot turn a past publication or old heard senten
     requestId: "before",
     text: "昨天的不要了",
   });
+  f.advance(86400000);
   const item = await promiseInChat(f, "收好今天的图纸");
   await turn(WORLD, async ({ prompt, callTool }) => {
     const replay = await callTool("gaia_say", speech);
@@ -510,6 +514,7 @@ test("a late personal archive cannot turn a past publication or old heard senten
     assert.equal(event(memory, shared.evidence[0]).kind, "gaia.heard");
   });
   assert.equal(memory.identity.personItem(item.id).status, "open");
+  assert.doesNotMatch((await turn(chat)).prompt, /gaia\.spoke/);
   assert.equal(
     world
       .placeChat("garden", { limit: 10 })

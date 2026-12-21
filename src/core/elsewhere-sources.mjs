@@ -91,8 +91,10 @@ export function worldContact(
     .prepare(
       `
     SELECT id,seq,kind,conversation,origin,direction,status,payload,occurred_at AS at FROM events
-      WHERE agent_id=? AND conversation='@world' AND kind='gaia.heard' AND origin='gaia' AND direction='in'
-      AND sender_id=? AND occurred_at BETWEEN ? AND ? AND json_valid(payload)
+      WHERE agent_id=? AND conversation='@world' AND origin='gaia'
+      AND ((kind='gaia.heard' AND direction='in' AND sender_id=?)
+        OR (kind='gaia.spoke' AND direction='out' AND sender_id=agent_id))
+      AND occurred_at BETWEEN ? AND ? AND json_valid(payload)
     UNION ALL
     SELECT id,seq,kind,conversation,origin,direction,status,payload,observed_at AS at FROM events
       WHERE agent_id=? AND conversation='@gaia' AND kind='gaia.experience' AND observed_at BETWEEN ? AND ?
@@ -114,9 +116,16 @@ export function worldContact(
   for (const row of rows) {
     const payload = JSON.parse(row.payload);
     if (!payload || typeof payload !== "object") continue;
-    const heard = row.kind === "gaia.heard";
-    if (heard) {
-      if (!matches(payload.speaker) || payload.wallMs !== Date.parse(row.at))
+    const speech = row.conversation === WORLD;
+    if (speech) {
+      // The recall boundary verifies the original text and frozen audience.
+      if (
+        payload.wallMs !== Date.parse(row.at) ||
+        (row.kind === "gaia.heard"
+          ? !matches(payload.speaker)
+          : !Array.isArray(payload.listeners) ||
+            !payload.listeners.some(matches))
+      )
         continue;
     } else {
       if (
@@ -140,15 +149,21 @@ export function worldContact(
       at: Date.parse(row.at),
       covered:
         evidence.includes(row.id) ||
-        (!heard && sameRoot(memory, payload, evidence)),
+        (!speech && sameRoot(memory, payload, evidence)),
       item: {
         personId: peer.personId,
         where: row.conversation,
         lastAt: row.at,
-        continuation: { tool: "memory_read", id: row.id },
-        ...(heard
+        continuation: {
+          ...((!ctx.allowedTools ||
+            ctx.allowedTools.includes("memory_read")) && {
+            tool: "memory_read",
+          }),
+          id: row.id,
+        },
+        ...(speech
           ? {
-              kind: "gaia.heard",
+              kind: row.kind,
               placeId: payload.placeId,
               ...(ctx.allowedTools?.includes("world_dialogue_read") && {
                 dialogue: {
