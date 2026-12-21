@@ -7,7 +7,7 @@ import { callWalkingResident } from "./astral-navigation.mjs";
 /** @typedef {{agentId:string,generation:string,visitEpoch:number}} Resident */
 /** @typedef {Resident & {worldId:string,placeId:string,residents:Resident[]}} ResidentPresence */
 /** @typedef {{id:string,name:string,mimeType:string,bytes:number,kind?:"garden-snapshot"}} Attachment */
-/** @typedef {{requestId:string,text:string,attachments?:Attachment[],replyTo?:number,placeId?:string,mentions?:string[]}} Speech */
+/** @typedef {{requestId:string,text:string,attachments?:Attachment[],replyTo?:number,placeId?:string,mentions?:string[],administratorQq?:string}} Speech */
 /** @typedef {{mode:"empty"|"private"|"group", targets:Resident[], staggered:boolean}} WakePlan */
 /** @typedef {"submitting"|"pending"|"presented"|"unknown"} DeliveryState */
 /** @typedef {{eventSeq:number,placeId:string,visitEpoch:number,generation:string,atMs:number}} Signal */
@@ -216,6 +216,25 @@ export function recordNpcHoldReady(db, avatarId, at, crop, holdId) {
   return event.changes ? Number(event.lastInsertRowid) : null;
 }
 
+/** @param {unknown} result @returns {SpeechReceipt} */
+export function publicAdministratorReceipt(result) {
+  const receipt = JSON.parse(String(result));
+  delete receipt.administratorQq;
+  return receipt;
+}
+
+/** @param {Database} db @param {number} eventSeq */
+export function administratorSpeechQq(db, eventSeq) {
+  return db
+    .prepare(
+      `SELECT json_extract(r.result,'$.administratorQq') AS qq
+      FROM events e JOIN resident_admin_receipts r ON r.request_id=e.request_id
+      WHERE e.seq=? AND e.type='resident.spoke' AND e.entity_id IS NULL
+        AND json_extract(r.result,'$.eventSeq')=e.seq`,
+    )
+    .get(eventSeq)?.qq;
+}
+
 /**
  * Caller holds the world writer transaction. The avatar receipt key participates
  * in the same request namespace as movement, facility and habitat actions.
@@ -264,7 +283,9 @@ export function publishSpeech(
         .get(speech.requestId);
   if (previous) {
     if (previous.digest !== digest) throw Error("GAIA_REQUEST_CONFLICT");
-    return JSON.parse(String(previous.result));
+    return senderAvatar
+      ? JSON.parse(String(previous.result))
+      : publicAdministratorReceipt(previous.result);
   }
   if (expected) {
     if (
@@ -345,6 +366,8 @@ export function publishSpeech(
     placeId,
     logicalMs: world.logical_ms,
   });
+  // Bind only on first publication. Neither the public event nor the replay
+  // digest should depend on a later change of administrator.
   if (senderAvatar)
     db.prepare("INSERT INTO avatar_receipts VALUES(?,?,?,?)").run(
       senderAvatar,
@@ -356,7 +379,7 @@ export function publishSpeech(
     db.prepare("INSERT INTO resident_admin_receipts VALUES(?,?,?)").run(
       speech.requestId,
       digest,
-      JSON.stringify(receipt),
+      JSON.stringify({ ...receipt, administratorQq: speech.administratorQq }),
     );
   return receipt;
 }

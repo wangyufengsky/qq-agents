@@ -2,20 +2,22 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { SessionPreparationFailure } from "../src/backends/turn-failure.mjs";
 import { interactionEvents } from "../src/core/closeness.mjs";
 import { elsewhereForTurn } from "../src/core/elsewhere.mjs";
 import { WORLD } from "../src/core/world-scope.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
-import { context, raw, settle } from "./helpers.mjs";
+import { context, raw } from "./helpers.mjs";
 import {
   chat,
   continuity,
   dragon,
   fish,
+  message,
   other,
   personId,
+  recent,
+  rejectOpening,
   scene,
 } from "./fixtures/gaia-continuity.mjs";
 
@@ -33,32 +35,6 @@ function setup(t) {
       };
     }
   });
-}
-
-function message(f, body, conversation = chat, payload = {}) {
-  const row = f.memory.append({
-    dedupe: randomUUID(),
-    connectionId: "qq-0",
-    conversation,
-    kind: "message.received",
-    direction: "in",
-    senderId: personId,
-    body,
-    occurredAt: new Date(f.runtime.now()).toISOString(),
-    payload: { trustedInput: true, ...payload },
-  });
-  f.memory.setState(conversation, {
-    ...f.memory.state(conversation),
-    lastReceivedSeq: row.seq,
-  });
-  return row;
-}
-
-function recent(prompt) {
-  const line = prompt.split("\n").find((x) => x.startsWith("别处近况（"));
-  return line
-    ? (JSON.parse(line.slice(line.indexOf("）：") + 2)).items ?? [])
-    : [];
 }
 
 function opening(memory, conversation) {
@@ -353,29 +329,6 @@ test("only the two residents who paid wood remember contributing, after each rec
     theirs.id,
   );
 });
-
-async function rejectOpening(f, conversation) {
-  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(fish));
-  const run = adapter.run;
-  let preview;
-  adapter.run = async (p) => {
-    await p.beforeInputSubmitted?.();
-    preview = p.prompt + (p.appendPrompt?.() ?? "");
-    throw new SessionPreparationFailure(Error("fixture-preview"));
-  };
-  try {
-    if (conversation === WORLD) {
-      f.runtime.worldResidents.wake(fish, { kind: "fixture" });
-      f.runtime.worldResidents.tick();
-      await settle(f.runtime);
-    } else await f.runtime.wake(fish, conversation);
-  } finally {
-    adapter.run = run;
-  }
-  assert.equal(opening(f.memory, conversation).elsewhere, undefined);
-  assert.ok(!f.memory.state(conversation).elsewhereShown?.[personId]);
-  return preview;
-}
 
 test("a speaker can pick up a garden remark in QQ before anyone hears it, once per session", async (t) => {
   const f = setup(t);

@@ -1666,16 +1666,20 @@ export class DesktopHost {
     )
       throw Error("DESKTOP_VISIT_UNAVAILABLE");
     if (containsCredential(text)) throw Error("SENSITIVE_OUTPUT_BLOCKED");
-    const receipt = door
-      .world()
-      .publishAdministratorSpeech(
-        { requestId, text, attachments, replyTo },
-        () => {
-          if (connectionId !== door.connectionId())
-            throw Error("DESKTOP_VISIT_UNAVAILABLE");
-          authorize?.();
-        },
-      );
+    const receipt = door.world().publishAdministratorSpeech(
+      {
+        requestId,
+        text,
+        attachments,
+        replyTo,
+        administratorQq: this.runtime.config.desktopHome.administratorQq,
+      },
+      () => {
+        if (connectionId !== door.connectionId())
+          throw Error("DESKTOP_VISIT_UNAVAILABLE");
+        authorize?.();
+      },
+    );
     this.notify();
     return receipt;
   }
@@ -1685,7 +1689,12 @@ export class DesktopHost {
     const world = this.runtime.gaia.publicWorld();
     const result = world.publishAdministratorPlaceSpeech(
       placeId,
-      { requestId, text, mentions },
+      {
+        requestId,
+        text,
+        mentions,
+        administratorQq: this.runtime.config.desktopHome.administratorQq,
+      },
       (listeners) =>
         this.runtime.worldResidents.chooseFloor(
           world,

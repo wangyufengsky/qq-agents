@@ -34,6 +34,7 @@ import {
   updateAdminSpeechBudget,
   markSignals,
   pendingSignals,
+  publicAdministratorReceipt,
   publishSpeech,
   residentPresence,
   residentsAt,
@@ -511,7 +512,7 @@ export class WorldKernel {
     const row = this.db
       .prepare("SELECT result FROM resident_admin_receipts WHERE request_id=?")
       .get(requestId);
-    return row && JSON.parse(String(row.result));
+    return row && publicAdministratorReceipt(row.result);
   }
 
   /** @param {number} after @param {number} limit */

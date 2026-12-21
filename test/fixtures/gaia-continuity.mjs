@@ -1,11 +1,45 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { SessionPreparationFailure } from "../../src/backends/turn-failure.mjs";
 import { WORLD } from "../../src/core/world-scope.mjs";
+import { createDesktopRoomHost } from "../../src/home/desktop-host.mjs";
 import { config, fixture, settle } from "../helpers.mjs";
 
 export const [fish, dragon, other] = ["agent-0", "agent-1", "agent-2"];
 export const personId = "10001";
 export const chat = "private:" + personId;
+
+export function message(
+  f,
+  body,
+  conversation = chat,
+  payload = {},
+  senderId = personId,
+) {
+  const row = f.memory.append({
+    dedupe: randomUUID(),
+    connectionId: "qq-0",
+    conversation,
+    kind: "message.received",
+    direction: "in",
+    senderId,
+    body,
+    occurredAt: new Date(f.runtime.now()).toISOString(),
+    payload: { trustedInput: true, ...payload },
+  });
+  f.memory.setState(conversation, {
+    ...f.memory.state(conversation),
+    lastReceivedSeq: row.seq,
+  });
+  return row;
+}
+
+export function recent(prompt) {
+  const line = prompt.split("\n").find((x) => x.startsWith("别处近况（"));
+  return line
+    ? (JSON.parse(line.slice(line.indexOf("）：") + 2)).items ?? [])
+    : [];
+}
 
 export function scene(prompt) {
   return JSON.parse(
@@ -34,6 +68,9 @@ export function continuity(t, configure = () => {}, count = 3) {
   const calls = [];
   const f = fixture(t, {
     cfg,
+    ...(cfg.desktopHome.enabled && {
+      createDesktopHost: createDesktopRoomHost,
+    }),
     clock: () => new Date(now),
     run: async (p) => {
       calls.push(p);
@@ -110,4 +147,33 @@ export function continuity(t, configure = () => {}, count = 3) {
       now += ms;
     },
   };
+}
+
+export async function rejectOpening(f, conversation, who = personId) {
+  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(fish));
+  const run = adapter.run;
+  let preview;
+  adapter.run = async (p) => {
+    await p.beforeInputSubmitted?.();
+    preview = p.prompt + (p.appendPrompt?.() ?? "");
+    throw new SessionPreparationFailure(Error("fixture-preview"));
+  };
+  try {
+    if (conversation === WORLD) {
+      f.runtime.worldResidents.wake(fish, { kind: "fixture" });
+      f.runtime.worldResidents.tick();
+      await settle(f.runtime);
+    } else await f.runtime.wake(fish, conversation);
+  } finally {
+    adapter.run = run;
+  }
+  assert.equal(
+    f.memory.identity.get(
+      "model_turns",
+      f.memory.state(conversation).lastTurnId,
+    ).elsewhere,
+    undefined,
+  );
+  assert.ok(!f.memory.state(conversation).elsewhereShown?.[who]);
+  return preview;
 }
