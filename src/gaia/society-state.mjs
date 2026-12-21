@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
 /** @typedef {{avatar:string,agentId:string,room:string,place:string,publicPlace:number}} Actor */
 /** @typedef {{db:Db,worldId:string,now:number,paused:boolean}} State */
-/** @typedef {Omit<State,"db"> & {db:any,actor:Actor,eligible?:Set<string>|null,requestId?:string}} Context */
+/** @typedef {Omit<State,"db"> & {db:any,actor:Actor,eligible?:Set<string>|null,requestId?:string,deferred?:Map<string,number>}} Context */
 
 export const societySchema = `
 CREATE TABLE society_activities(
@@ -131,6 +131,30 @@ export function local(ctx, place) {
 /** @param {{version:number}} row @param {number} version */
 export function expected(row, version) {
   if (row.version !== version) deny("GAIA_VERSION_CONFLICT");
+}
+
+// Targets have domain-prefixed IDs. A choice belongs to its sole audience,
+// never to the revision chain of the shared object.
+/** @param {Db} db @param {string} avatar */
+export function deferredVersions(db, avatar) {
+  const rows = db
+    .prepare(
+      `SELECT a.target,max(json_extract(e.payload,'$.version')) AS version
+    FROM society_event_members m JOIN events e USING(seq) JOIN society_event_audiences a USING(seq)
+    WHERE m.avatar=? AND e.type IN ('society.exhibition.deferred','society.decision.deferred') GROUP BY a.target`,
+    )
+    .all(avatar);
+  return new Map(rows.map((row) => [String(row.target), Number(row.version)]));
+}
+
+/** @param {string} kind @param {{id:string,version:number}} row */
+export function deferDraft(kind, row) {
+  return {
+    action: "decision.defer",
+    kind,
+    target: row.id,
+    expectedVersion: row.version,
+  };
 }
 
 // Each revision is a private society fact. SQLite's single max() selects

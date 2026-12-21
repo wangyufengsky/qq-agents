@@ -9,7 +9,12 @@ import { visibleWebStep } from "./web-play.mjs";
 import { webAction, websites } from "./websites.mjs";
 import { hallAction, hallGames, projectPlay } from "./hall-games.mjs";
 import { templateAction, templatesFor } from "./forge.mjs";
-import { groupsFor, groupAction, withGroupRevision } from "./groups.mjs";
+import {
+  groupsFor,
+  groupAction,
+  pendingGroupDecision,
+  withGroupRevision,
+} from "./groups.mjs";
 import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
 import { standAction, standLoans } from "./stand-loans.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
@@ -20,6 +25,7 @@ import {
   activityAction,
   activityPlaceOccupied,
   activityView,
+  pendingInvitation,
 } from "./society-activities.mjs";
 import {
   ensureFacilities,
@@ -29,7 +35,16 @@ import {
   proposalsView,
 } from "./society-items.mjs";
 import { societyCommandSchema } from "./society-protocol.mjs";
-import { isRejection, requireActor, state } from "./society-state.mjs";
+import {
+  deferDraft,
+  deferredVersions,
+  deny,
+  expected,
+  fact,
+  isRejection,
+  requireActor,
+  state,
+} from "./society-state.mjs";
 import { gameObserved } from "./subworld-game.mjs";
 
 export { societyCommandSchema };
@@ -49,7 +64,33 @@ function read(db, query) {
 }
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
+function deferDecision(ctx, { kind, target, expectedVersion }) {
+  let row;
+  if (kind === "group") row = pendingGroupDecision(ctx, target);
+  else if (kind === "invitation") row = pendingInvitation(ctx, target).invite;
+  else if (kind === "appointment") {
+    row = appointments(ctx, { id: target })[0];
+    if (!row?.canRespond) deny();
+  } else {
+    row = commissions(ctx, target)[0];
+    if (!row?.pending) deny();
+  }
+  expected(row, expectedVersion);
+  const version = row.issued ?? row.version;
+  const me = ctx.actor.avatar;
+  if (deferredVersions(ctx.db, me).get(target) === version)
+    deny("GAIA_SOCIETY_CONFLICT");
+  const eventSeq = fact(ctx, "society.decision.deferred", {
+    target,
+    members: [me],
+    payload: { kind, version },
+  });
+  return { target, version: row.version, deferred: true, eventSeq };
+}
+
+/** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action === "decision.defer") return deferDecision(ctx, args);
   if (args.action.startsWith("web.")) return webAction(ctx, args);
   if (args.action.startsWith("shelf.")) return shelfAction(ctx, args);
   if (args.action.startsWith("group.")) return groupAction(ctx, args);
@@ -413,6 +454,7 @@ function drafts(
     if (group.invited || ("canRespond" in group && group.canRespond)) {
       for (const decision of ["accept", "decline"])
         add("group.respond", group, { decision });
+      if (!group.deferred) decisions.push(deferDraft("group", group));
     }
     if (!group.invited) {
       if ("canHandoff" in group && group.canHandoff)
@@ -470,9 +512,11 @@ function drafts(
     if (entry.canCancel) add("care.cancel", entry);
   }
   for (const entry of meetings) {
-    if (entry.canRespond)
+    if (entry.canRespond) {
       for (const decision of ["accept", "decline"])
         add("appointment.respond", entry, { decision });
+      if (!entry.deferred) decisions.push(deferDraft("appointment", entry));
+    }
     add("appointment.cancel", entry);
   }
   if (ctx.actor.publicPlace && !activityPlaceOccupied(ctx, ctx.actor.place))
@@ -533,6 +577,7 @@ function drafts(
   for (const entry of invitations) {
     if (entry.canAccept) add("activity.respond", entry, { decision: "accept" });
     add("activity.respond", entry, { decision: "decline" });
+    if (!entry.deferred) decisions.push(deferDraft("invitation", entry));
   }
   for (const e of shelf?.entries ?? []) {
     if (e.owned) out.push({ action: "shelf.withdraw", target: e.id });
@@ -596,21 +641,31 @@ function drafts(
       for (const vote of ["yes", "no"]) add("proposal.vote", entry, { vote });
     if (entry.own) add("proposal.withdraw", entry);
   }
-  // Keep room for local actions and pending decisions before filling spare slots.
+  // The optional defer drafts must not crowd out an existing reply, item
+  // action or recipe. A section query pages its own actions independently.
+  const replies = decisions.filter((d) => d.action !== "decision.defer").length;
   for (const t of templates) {
-    if (decisions.length + itemActions.length + out.length >= 64) break;
+    if (replies + itemActions.length + out.length >= 64) break;
     add("template.craft", t);
   }
-  // Keep existing local actions and recipes reachable even with a long inbox.
   return [
     ...decisions,
     ...itemActions,
     ...out,
     ...orders.slice(0, 24).flatMap(commissionDrafts),
-  ].slice(0, 64);
+  ];
 }
 
-/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],readOnly?:boolean,itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
+/** @param {Record<string,unknown>[]} actions */
+function actionMenu(actions) {
+  if (actions.length <= 64) return actions;
+  let spare = 64 - actions.filter((d) => d.action !== "decision.defer").length;
+  return actions
+    .filter((d) => d.action !== "decision.defer" || spare-- > 0)
+    .slice(0, 64);
+}
+
+/** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {{avatar?:{id:string},place:{id:string}}} [view] @param {{eligibleAgentIds?:string[],readOnly?:boolean,paged?:boolean,itemAfter?:string,gameRoomIds?:string[],exhibit?:import("./exhibitions.mjs").Access}} [options] */
 export function societyView(
   world,
   agentId,
@@ -618,6 +673,7 @@ export function societyView(
   {
     eligibleAgentIds,
     readOnly = false,
+    paged = false,
     itemAfter,
     gameRoomIds = [],
     exhibit,
@@ -635,6 +691,7 @@ export function societyView(
     const ctx = {
       ...current,
       actor,
+      deferred: deferredVersions(current.db, actor.avatar),
       eligible: eligibleAgentIds ? new Set(eligibleAgentIds) : null,
     };
     const canAct = !current.paused && !readOnly;
@@ -659,11 +716,12 @@ export function societyView(
       (row) =>
         "cooperating" in row && row.cooperating && "peer" in row && row.peer,
     )?.peer;
+    const actions = canAct
+      ? drafts({ ...ctx, exhibit }, result, eligibleAgentIds)
+      : [];
     return {
       ...result,
-      availableActions: canAct
-        ? drafts({ ...ctx, exhibit }, result, eligibleAgentIds)
-        : [],
+      availableActions: paged ? actions : actionMenu(actions),
       ...(canAct &&
         eligibleAgentIds && {
           starters: [

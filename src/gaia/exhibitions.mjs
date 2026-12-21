@@ -4,6 +4,7 @@ import { createSocietyItem } from "./society-items.mjs";
 import { createActivity, openingView } from "./society-activities.mjs";
 import { itemRestrictions, propertyUnavailable } from "./property-state.mjs";
 import {
+  deferredVersions,
   deny,
   expected,
   fact,
@@ -799,21 +800,10 @@ function restriction(ctx, show, entry) {
   )
     return { atVenue: true };
 }
-/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar */
-function deferredVersions(db, avatar) {
-  const rows = db
-    .prepare(
-      `SELECT a.target,max(json_extract(e.payload,'$.version')) AS version
-    FROM society_event_members m JOIN events e USING(seq) JOIN society_event_audiences a USING(seq)
-    WHERE m.avatar=? AND e.type='society.exhibition.deferred' GROUP BY a.target`,
-    )
-    .all(avatar);
-  return new Map(rows.map((row) => [row.target, row.version]));
-}
 
 /** @param {Context} ctx */
 export function exhibitions(ctx) {
-  const deferred = deferredVersions(ctx.db, ctx.actor.avatar);
+  const deferred = ctx.deferred ?? deferredVersions(ctx.db, ctx.actor.avatar);
   const visible = new Map(
     publicExhibitions(ctx.db, ctx.exhibit?.runtime, ctx.eligible).map((s) => [
       s.id,
@@ -1195,13 +1185,18 @@ export function exhibitionTrace(db, exhibitionId) {
 }
 
 /** @param {import("node:sqlite").DatabaseSync} db @param {string} avatarId @param {number} nowMs @param {any} [runtime] */
-export function residentExhibitionTodos(db, avatarId, nowMs, runtime) {
+export function residentExhibitionTodos(
+  db,
+  avatarId,
+  nowMs,
+  runtime,
+  deferred = deferredVersions(db, avatarId),
+) {
   const ctx = /** @type {Sources} */ ({
     db,
     exhibit: runtime && { runtime, bookAccess: true },
   });
   const latest = shows({ db });
-  const deferred = deferredVersions(db, avatarId);
   const groups = seriesIndex(ctx, latest);
   const renewed = new Set(latest.map((s) => s.renewedFrom));
   return latest.flatMap((s) => {

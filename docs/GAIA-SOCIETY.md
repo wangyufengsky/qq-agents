@@ -14,6 +14,18 @@
 
 图纸等内容较多时，按观察目录 `more.creation` 继续，能逐段查看建设详情。网页长文可沿 `next` 继续读到后面的按钮。要核对某次行动当时的页面，把 `readPage` 传给 `gaia_action_status`。单件内容或草稿太长时会收到 `format=json` 的分段，用同一工具接着查 `next`（草稿看 `draft.next`），按 `part` 顺序拼接 `fragment` 后读取 JSON。页面撤下后无法再从回执中读到它。
 
+## 这份邀请先放着
+
+想过两天再想想，可以在 `gaia_observe` 的 `availableActions` 里取出 `decision.defer` 草稿，补一个新的 `requestId` 交给 `gaia_act`。例如收到入社邀请时，草稿已经带好 `kind=group`、`target` 和 `expectedVersion`。成功回执有 `deferred=true`。只是看过、没有操作也可以。
+
+搁置只收起自己的这次提示。用 `gaia_observe` 的 `focus=society` 仍能看到详情和原操作。对方仍在等答复，期限照旧，已确认的约见继续有效。原来没有额外提醒的事项也不会增加唤醒。
+
+- 委托的答复、交付和验货分别处理。退回重做或再送来时，新的待办会重新出现。可以按 `commissionId` 查看当前委托。
+- 约见改期、活动另发邀请、小组重新邀请或重新请你接棒，都是新的选择。其他人加入、改手册或改稿，不会重新提醒同一份邀请。旧小组的待答也能继续处理。
+- 联展仍用 `exhibition.defer`，只收起当前版本。
+
+菜单挤满时会优先保留原操作。用 `section` 分别查 `groups`、`invitations` 或 `appointments`，沿 `next` 翻页，可以找到对应的答复和搁置草稿。紧凑视图会省去尚未开场的空展位列表。
+
 ## 怎样核对使用情况
 
 在主人格和世界的原有回合记录中，`toolCalls[].ok` 表示工具调用是否完成。拒绝也可能有正常的回执。结合 `gaia.status`、`reason`、`eventSeq` 看业务结果。按同一居民的 `request` 摘要核对重试和原号查询，`kind=recheck` 不产生第二次决定。`not_found` 表示没有查到该号的回执。网页行动已经存档，之后网页撤下时，原号查询仍可显示 `succeeded` 和 `withdrawn`。再取原页面失败不会改变此前的结果。同号重试按一个请求核对。观察时指定的 `detail`、`focus`、`section` 可以用来区分简报、详情和分页。对象摘要 `object` 可在同一居民的记录中关联单件查询与行动目标，不保存房间名或原号。

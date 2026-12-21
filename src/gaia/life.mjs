@@ -4,7 +4,12 @@ import { templatesFor } from "./forge.mjs";
 import { residentExhibitionTodos } from "./exhibitions.mjs";
 import { duePlans, planProgress } from "./plans.mjs";
 import { appointments } from "./appointments.mjs";
-import { actor, state as worldState } from "./society-state.mjs";
+import {
+  actor,
+  deferDraft,
+  deferredVersions,
+  state as worldState,
+} from "./society-state.mjs";
 import { GAIA_INTENTION } from "../tools/names.mjs";
 import { residentLifeMode } from "./life-policy.mjs";
 import { societyFact } from "../memory/world-experience.mjs";
@@ -325,6 +330,7 @@ export class GaiaLife {
     const now = world.clockState().logicalMs;
     const me =
       r.subject.canReadExhibitionTodos(agent, ctx) && actor(world.db, agent.id);
+    const deferred = me ? deferredVersions(world.db, me.avatar) : undefined;
     const requests = me
       ? commissions({
           db: world.db,
@@ -332,17 +338,18 @@ export class GaiaLife {
           now,
           paused: false,
           actor: me,
+          deferred,
           eligible: new Set(
             r.config.gaia.avatarRoles.filter(
               (/** @type {string} */ id) => r.gaia.boundWorld(id) === world,
             ),
           ),
         })
-          .filter((c) => c.pending)
+          .filter((c) => c.pending && !c.deferred)
           .slice(0, 3)
       : [];
     const todos = me
-      ? residentExhibitionTodos(world.db, me.avatar, now, r).slice(
+      ? residentExhibitionTodos(world.db, me.avatar, now, r, deferred).slice(
           0,
           3 - requests.length,
         )
@@ -385,7 +392,11 @@ export class GaiaLife {
                 : c.exchange.kind === "item"
                   ? " 约好拿物品交换。 "
                   : " 约好拿材料交换。 ") +
-            JSON.stringify({ commissionId: c.id }),
+            JSON.stringify({ commissionId: c.id }) +
+            (!ctx.allowedTools || ctx.allowedTools.includes("gaia_act")
+              ? " 想先放着可补新 requestId 给 gaia_act " +
+                JSON.stringify(deferDraft("commission", c))
+              : ""),
         )
         .join("") +
       hint +

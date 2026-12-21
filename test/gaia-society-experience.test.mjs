@@ -1304,7 +1304,8 @@ test("Industry pages the inbox before dropping local actions or offering blind c
   }
   const old = ask(0);
   for (let i = 1; i < 22; i++) ask(i);
-  const local = (d) => !d.action.startsWith("commission.");
+  const local = (d) =>
+    !d.action.startsWith("commission.") && d.kind !== "commission";
   const scene = await observe(maker, modes[0]);
   assert.ok(scene.society.availableActions.some(local));
   assert.ok(scene.society.availableActions.length <= 64);
@@ -1596,6 +1597,12 @@ test("Civilization shrinks pointers before sacrificing actions across 36 schedul
       assert.equal(s.games.length, 1);
       assert.equal(s.commissions.length, orders);
       assert.deepEqual(s.availableActions, prior.society.availableActions);
+      if (orders)
+        assert.ok(
+          s.availableActions.some(
+            (d) => d.action === "decision.defer" && d.kind === "commission",
+          ),
+        );
       assert.ok(
         s.availableActions.some(
           (d) => d.action === "item.place" && d.target === itemId,

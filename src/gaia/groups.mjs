@@ -13,7 +13,26 @@ import {
 
 /** @typedef {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} Context */
 /** @typedef {{id:string,version:number,source:any,authorName:string,contributors:string[],content:any}} Work */
-/** @typedef {{id:string, name:string, manual:string, works?:Work[],handoff?:string, contact?:string, members:string[], invites:string[], links:(ReturnType<typeof makeExhibit> & {placeId:string})[], version:number}} Group */
+/** @typedef {{id:string, name:string, manual:string, works?:Work[],handoff?:string, contact?:string, members:string[], invites:string[], pendingVersions?:Record<string,number>, links:(ReturnType<typeof makeExhibit> & {placeId:string})[], version:number}} Group */
+
+// Invitees and members awaiting a handoff are disjoint. Old requests keep
+// version zero until answered, even if someone edits the group in between.
+/** @param {Group} group @param {string} me */
+function issuedVersion(group, me) {
+  if (
+    group.invites.includes(me) ||
+    (group.handoff === me && group.members.includes(me))
+  )
+    return group.pendingVersions?.[me] ?? 0;
+}
+
+/** @param {Context} ctx @param {string} target */
+export function pendingGroupDecision(ctx, target) {
+  const group = memberRevisions(ctx, "group", target)[0];
+  const issued = group && issuedVersion(group, ctx.actor.avatar);
+  if (issued === undefined) deny();
+  return { version: group.version, issued };
+}
 
 /** @param {Context} ctx */
 export function groupsFor(ctx) {
@@ -24,12 +43,15 @@ export function groupsFor(ctx) {
     const invited = g.invites.includes(me);
     if (!invited && !g.members.includes(me)) return [];
     const contact = g.contact && name(g.contact);
+    const issued = issuedVersion(g, me);
     const row = {
       id: g.id,
       version: g.version,
       name: g.name,
       invited,
       ...(contact && { contact }),
+      ...(issued !== undefined &&
+        ctx.deferred?.get(g.id) === issued && { deferred: true }),
     };
     if (invited) return [row];
     const members = g.members.map(name).filter(Boolean);
@@ -160,8 +182,11 @@ export function groupAction(ctx, args) {
       contact: me,
       version: 0,
     };
-    if (args.recipient)
-      group.invites.push(requireRecipient(ctx, args.recipient).avatar);
+    if (args.recipient) {
+      const peer = requireRecipient(ctx, args.recipient).avatar;
+      group.invites.push(peer);
+      group.pendingVersions = { [peer]: group.version + 1 };
+    }
   } else {
     const current =
       args.action === "group.edit"
@@ -183,6 +208,7 @@ export function groupAction(ctx, args) {
         group.invites = group.invites.filter((id) => id !== me);
         if (args.decision === "accept") group.members.push(me);
       }
+      delete group.pendingVersions?.[me];
     } else if (args.action === "group.edit") {
       work = group.works?.find((w) => w.id === args.target);
       if (!work || work.content.kind !== args.content.kind) deny();
@@ -221,7 +247,9 @@ export function groupAction(ctx, args) {
             deny();
           const peer = requireRecipient(ctx, args.recipient).avatar;
           if (peer === group.contact || !group.members.includes(peer)) deny();
+          if (group.handoff) delete group.pendingVersions?.[group.handoff];
           group.handoff = peer;
+          (group.pendingVersions ??= {})[peer] = group.version + 1;
           break;
         }
         case "group.share":
@@ -233,12 +261,15 @@ export function groupAction(ctx, args) {
           if (group.members.includes(peer) || group.invites.includes(peer))
             deny("GAIA_SOCIETY_CONFLICT");
           group.invites.push(peer);
+          (group.pendingVersions ??= {})[peer] = group.version + 1;
           break;
         }
         case "group.leave":
           group.members = group.members.filter((id) => id !== me);
-          if (group.handoff === me || group.contact === me)
+          if (group.handoff && (group.handoff === me || group.contact === me)) {
+            delete group.pendingVersions?.[group.handoff];
             delete group.handoff;
+          }
           if (group.contact === me) delete group.contact;
           break;
         case "group.write":
@@ -276,7 +307,10 @@ export function groupAction(ctx, args) {
   // so an old membership or pending invitation can never resurface.
   const audience = [me, ...group.members, ...group.invites];
   const archived = group.members.length === 0;
-  if (archived) group.invites = [];
+  if (archived) {
+    group.invites = [];
+    delete group.pendingVersions;
+  }
   const eventSeq = fact(ctx, "society.group.revised", {
     target: group.id,
     root,

@@ -48,12 +48,20 @@ function location(value) {
   return { worldId: value.worldId, here: { id, label } };
 }
 
+/** @param {any} draft */
+export function isCommissionDraft(draft) {
+  return (
+    draft.action.startsWith("commission.") ||
+    (draft.action === "decision.defer" && draft.kind === "commission")
+  );
+}
+
 /** @param {any} society @param {string} section */
 function entries(society, section) {
   if (section === "shelf") return society.shelf?.entries ?? [];
   if (section === "availableActions")
     return society.availableActions.filter(
-      (/** @type {any} */ a) => !a.action.startsWith("commission."),
+      (/** @type {any} */ a) => !isCommissionDraft(a),
     );
   if (section === "games" || section === "commissions")
     return (society[section] ?? []).map((/** @type {any} */ row) => ({
@@ -96,8 +104,7 @@ export function societyPage(
         availableActions: actions
           ? s.availableActions.filter(
               (/** @type {any} */ a) =>
-                ids.has(a.target ?? a.source?.id) &&
-                !a.action.startsWith("commission."),
+                ids.has(a.target ?? a.source?.id) && !isCommissionDraft(a),
             )
           : [],
         [section]:
@@ -245,6 +252,7 @@ export function societyGuide(value) {
     "standLoans",
   ]) {
     for (const row of s[key] ?? []) {
+      if (row.deferred) continue;
       const actions = s.availableActions.filter(
         (/** @type {any} */ d) =>
           d.target === row.id && /\.(respond|defer|vote)$/.test(d.action),

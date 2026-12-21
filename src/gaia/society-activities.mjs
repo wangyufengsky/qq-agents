@@ -150,18 +150,25 @@ export function createActivity(
   return { target, eventSeq, version: 1 };
 }
 
-/** @param {import("./society-state.mjs").Context} ctx @param {any} args */
-function respond(ctx, args) {
+/** @param {import("./society-state.mjs").Context} ctx @param {string} target */
+export function pendingInvitation(ctx, target) {
   const { db, actor } = ctx;
   const invite = db
     .prepare(
       "SELECT * FROM society_activity_invites WHERE id=? AND recipient=?",
     )
-    .get(args.target, actor.avatar);
+    .get(target, actor.avatar);
   if (!invite) deny();
   const activity = activityRow(db, invite.activity);
   if (!activity || !live(activity, ctx.now) || invite.status !== "pending")
     deny();
+  return { invite, activity };
+}
+
+/** @param {import("./society-state.mjs").Context} ctx @param {any} args */
+function respond(ctx, args) {
+  const { db, actor } = ctx;
+  const { invite, activity } = pendingInvitation(ctx, args.target);
   expected(invite, args.expectedVersion);
   const accepting = args.decision === "accept";
   if (accepting) {
@@ -465,7 +472,13 @@ export function activityView(ctx) {
     .map(
       (
         /** @type {{id:string,version:number,activityId:string,kind:string,placeId:string,dueMs:number}} */ entry,
-      ) => ({ ...entry, canAccept: entry.placeId === actor.place }),
+      ) => ({
+        ...entry,
+        canAccept: entry.placeId === actor.place,
+        ...(ctx.deferred?.get(entry.id) === entry.version && {
+          deferred: true,
+        }),
+      }),
     );
   return { activities, invitations };
 }
