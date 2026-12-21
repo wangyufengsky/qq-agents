@@ -1041,6 +1041,9 @@ test("Antigravity ACP confirms source-bearing text only within the inline budget
     assert.equal(receipt, undefined);
     assert.equal(result.code, "TOOL_OUTPUT_INCOMPLETE");
   }
+  const list = await read("gaia_intention", { operation: "list" }, true);
+  assert.equal(list.receipt, undefined);
+  assert.equal(list.result.code, "TOOL_OUTPUT_INCOMPLETE");
   let text = "";
   let offset = 0;
   do {

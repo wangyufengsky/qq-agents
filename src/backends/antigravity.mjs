@@ -1321,6 +1321,8 @@ export class AntigravityBackend {
         const inlineChatInput =
           this.config.cliProtocol === "acp" &&
           ((result && typeof result === "object" && "preparation" in result) ||
+            (name === "gaia_intention" &&
+              ["list", "follow", "unfollow"].includes(args?.operation)) ||
             [
               "conversation_read",
               "memory_read",
