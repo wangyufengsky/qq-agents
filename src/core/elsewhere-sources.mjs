@@ -11,7 +11,11 @@ import {
   societyFact,
   worldExperienceRoots,
 } from "../memory/world-experience.mjs";
-import { WORLD } from "./world-scope.mjs";
+import { spokenArchiveKey, WORLD } from "./world-scope.mjs";
+import {
+  administratorSpeechQq,
+  residentPublication,
+} from "../gaia/resident-signals.mjs";
 import { messageWithdrawal } from "../memory/recalls.mjs";
 
 /** @param {any} memory @param {string} personId @param {string} conversation
@@ -75,8 +79,82 @@ function sameRoot(memory, source, evidence) {
   );
 }
 
+/** @typedef {{agentId?:string,generation?:string,personId:string}} Contact */
+
+/** @param {any} runtime @param {any} source */
+export function administratorSpeaker(runtime, source) {
+  const qq = runtime.config.desktopHome?.administratorQq;
+  if (!qq || !source.speaker?.administrator) return;
+  try {
+    if (
+      runtime.gaia.readHistory((/** @type {any} */ db) =>
+        administratorSpeechQq(db, source.eventSeq),
+      ) === qq
+    )
+      return qq;
+  } catch {
+    // An unavailable receipt leaves the utterance intact, without a QQ link.
+  }
+}
+
+/** @param {any} runtime @param {string} kind @param {any} source @param {Contact} peer */
+export function worldSpeechWith(runtime, kind, source, peer) {
+  if (kind === "gaia.heard" && source.speaker?.administrator)
+    return administratorSpeaker(runtime, source) === peer.personId;
+  if (!peer.agentId) return false;
+  const matches = (/** @type {any} */ ref) =>
+    ref?.agentId === peer.agentId && ref.generation === peer.generation;
+  return kind === "gaia.heard"
+    ? matches(source.speaker)
+    : Array.isArray(source.listeners) && source.listeners.some(matches);
+}
+
+// Sequence proximity cannot tell which turn spoke, or whom it addressed.
+/** @param {any} runtime @param {any} memory @param {any} heard @param {(row:any)=>boolean} allowed */
+function sameTurnSpeech(runtime, memory, heard, allowed) {
+  if (!heard.turnId || !heard.speaker?.administrator) return;
+  try {
+    const turn = memory.identity.get("model_turns", heard.turnId);
+    const speech = turn.worldSpeech;
+    if (
+      turn.conversation !== WORLD ||
+      speech?.worldId !== heard.worldId ||
+      speech.eventSeq <= heard.eventSeq ||
+      speech.at < heard.wallMs
+    )
+      return;
+    const publication = runtime.gaia.readHistory((/** @type {any} */ db) =>
+      residentPublication(db, memory.agentId, {
+        worldId: heard.worldId,
+        generation: heard.generation,
+        eventSeq: speech.eventSeq,
+      }),
+    );
+    if (
+      publication?.turnId !== heard.turnId ||
+      publication.text !== speech.text ||
+      publication.source.wallMs !== speech.at ||
+      publication.source.placeId !== heard.placeId
+    )
+      return;
+    const row = memory.db
+      .prepare(
+        "SELECT id,payload FROM events WHERE agent_id=? AND kind='gaia.spoke' AND dedupe=?",
+      )
+      .get(memory.agentId, spokenArchiveKey(publication.source));
+    const payload = row && JSON.parse(row.payload);
+    if (
+      payload?.eventSeq === speech.eventSeq &&
+      allowed({ id: row.id, payload })
+    )
+      return { id: row.id, eventSeq: speech.eventSeq };
+  } catch {
+    // Missing transcript or archive: the heard question stands on its own.
+  }
+}
+
 /** @param {any} runtime @param {any} ctx @param {any} memory
- * @param {{agentId:string,generation:string,personId:string}} peer
+ * @param {Contact} peer
  * @param {{since:number,now:number,allowed:(row:any)=>boolean,evidence:string[]}} options */
 export function worldContact(
   runtime,
@@ -103,16 +181,18 @@ export function worldContact(
     )
     .iterate(
       ctx.agentId,
-      peer.agentId,
+      peer.agentId ?? "@administrator",
       from,
       to,
       ctx.agentId,
       from,
       to,
-      peer.agentId,
+      peer.agentId ?? null,
     );
   const matches = (/** @type {any} */ ref) =>
-    ref?.agentId === peer.agentId && ref.generation === peer.generation;
+    !!peer.agentId &&
+    ref?.agentId === peer.agentId &&
+    ref.generation === peer.generation;
   for (const row of rows) {
     const payload = JSON.parse(row.payload);
     if (!payload || typeof payload !== "object") continue;
@@ -121,10 +201,7 @@ export function worldContact(
       // The recall boundary verifies the original text and frozen audience.
       if (
         payload.wallMs !== Date.parse(row.at) ||
-        (row.kind === "gaia.heard"
-          ? !matches(payload.speaker)
-          : !Array.isArray(payload.listeners) ||
-            !payload.listeners.some(matches))
+        !worldSpeechWith(runtime, row.kind, payload, peer)
       )
         continue;
     } else {
@@ -144,32 +221,36 @@ export function worldContact(
         continue;
     }
     if (!allowed({ ...row, payload })) continue;
+    const alsoSpoke =
+      row.kind === "gaia.heard"
+        ? sameTurnSpeech(runtime, memory, payload, allowed)
+        : undefined;
+    const read =
+      !ctx.allowedTools || ctx.allowedTools.includes("memory_read")
+        ? { tool: "memory_read" }
+        : {};
     return {
       seq: row.seq,
       at: Date.parse(row.at),
       covered:
-        evidence.includes(row.id) ||
+        (evidence.includes(row.id) &&
+          (!alsoSpoke || evidence.includes(alsoSpoke.id))) ||
         (!speech && sameRoot(memory, payload, evidence)),
       item: {
         personId: peer.personId,
         where: row.conversation,
         lastAt: row.at,
-        continuation: {
-          ...((!ctx.allowedTools ||
-            ctx.allowedTools.includes("memory_read")) && {
-            tool: "memory_read",
-          }),
-          id: row.id,
-        },
+        continuation: { ...read, id: row.id },
         ...(speech
           ? {
               kind: row.kind,
               placeId: payload.placeId,
+              ...(alsoSpoke && { alsoSpoke: { ...read, id: alsoSpoke.id } }),
               ...(ctx.allowedTools?.includes("world_dialogue_read") && {
                 dialogue: {
                   tool: "world_dialogue_read",
                   placeId: payload.placeId,
-                  beforeSeq: payload.eventSeq + 1,
+                  beforeSeq: (alsoSpoke?.eventSeq ?? payload.eventSeq) + 1,
                 },
               }),
             }

@@ -1,6 +1,10 @@
 // @ts-check
 import { identityAnchors } from "./prompts.mjs";
-import { newerContact, recentChats } from "./elsewhere-sources.mjs";
+import {
+  administratorSpeaker,
+  newerContact,
+  recentChats,
+} from "./elsewhere-sources.mjs";
 import {
   personCardsForTurn,
   personItemBrief,
@@ -70,7 +74,7 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
       return previous?.generation === generation ? [[agentId, previous]] : [];
     }),
   );
-  const candidates = [];
+  const participants = [];
   for (const { agentId, personId, generation } of peers) {
     const resident = venue.residents.find(
       (r) => r.agentId === agentId && r.generation === generation,
@@ -94,6 +98,29 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
         ownEpoch: venue.visitEpoch,
         since: now,
       };
+    participants.push({
+      speech,
+      meeting,
+      previous,
+      person: { agentId, personId, present: !!resident },
+    });
+  }
+  const administrator = heard.findLastIndex((item) =>
+    administratorSpeaker(runtime, item),
+  );
+  if (administrator >= 0)
+    participants.push({
+      speech: administrator,
+      meeting: false,
+      previous: undefined,
+      person: {
+        administrator: true,
+        personId: runtime.config.desktopHome.administratorQq,
+      },
+    });
+  const candidates = [];
+  for (const { speech, meeting, previous, person } of participants) {
+    const { personId } = person;
     const {
       cards: [card],
       shown,
@@ -136,9 +163,7 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
       seenKey: shown[personId],
       evidence: selected.flatMap((x) => x.evidence),
       person: {
-        agentId,
-        personId,
-        present: !!resident,
+        ...person,
         ...(card && { card }),
         ...(selected.length && {
           items: selected.map((x) => personItemBrief(memory, WORLD, x)),

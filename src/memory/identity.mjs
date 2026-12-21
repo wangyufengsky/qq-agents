@@ -603,7 +603,7 @@ export class IdentityMemory {
       outcome = "",
       expectedRevision = 0,
     },
-    { writtenIn, now, worldPeer },
+    { writtenIn, now, worldMessageWith },
   ) {
     personId = String(personId);
     if (!/^\d{5,12}$/.test(personId)) throw Error("INVALID_PERSON");
@@ -645,7 +645,7 @@ export class IdentityMemory {
       // A delayed archive may have a new memory sequence for an old utterance.
       // Only the runtime can resolve a verified binding for this person.
       const worldMessage = (id) => {
-        if (!worldPeer) return false;
+        if (!worldMessageWith) return false;
         const row = this.db
           .prepare(
             `SELECT kind,payload FROM events
@@ -654,20 +654,12 @@ export class IdentityMemory {
           )
           .get(this.agentId, id, old.sinceSeq);
         if (!row) return false;
-        const peer = worldPeer();
         const source = JSON.parse(row.payload);
-        if (
-          !peer ||
-          peer.personId !== personId ||
-          !Number.isSafeInteger(source.wallMs) ||
-          source.wallMs < old.updatedAt
-        )
-          return false;
-        const matches = (p) =>
-          p?.agentId === peer.agentId && p.generation === peer.generation;
-        return row.kind === "gaia.heard"
-          ? matches(source.speaker)
-          : source.listeners.some(matches);
+        return (
+          Number.isSafeInteger(source.wallMs) &&
+          source.wallMs >= old.updatedAt &&
+          worldMessageWith(row.kind, source, personId)
+        );
       };
       if (
         !evidence.some(

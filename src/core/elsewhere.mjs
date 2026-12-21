@@ -24,6 +24,9 @@ export function elsewhereLine(elsewhere) {
     elsewhere.items.some((x) => x.kind === "gaia.heard")
       ? "gaia.heard 表示你当时听到对方说话，听众可能有多人。"
       : "",
+    elsewhere.items.some((x) => x.alsoSpoke)
+      ? "alsoSpoke 是当轮你也说过的话，未必在回答这个人。有 dialogue 时可一起回看。"
+      : "",
     elsewhere.items.some((x) => x.kind === "gaia.spoke")
       ? "gaia.spoke 是你说过的话，所列的人在发表时的听众中，不一定只对他们说，也不代表他们已听到。"
       : "",
@@ -213,12 +216,11 @@ export function elsewhereForTurn(
   const ids =
     personIds ??
     peopleInTurn(memory, ctx.conversation, historyItems, accountId);
-  const peers =
+  const world =
     !groupsOnly &&
     /^(group|private):/.test(ctx.conversation) &&
-    runtime.worldResidents?.enabled(ctx.agentId)
-      ? worldPeers(runtime, ctx.agentId, ids)
-      : [];
+    runtime.worldResidents?.enabled(ctx.agentId);
+  const peers = world ? worldPeers(runtime, ctx.agentId, ids) : [];
   const options = {
     now,
     since: now - config.windowMs,
@@ -227,8 +229,11 @@ export function elsewhereForTurn(
   const displayedEvidence = [...evidence.values()].flat();
   for (const personId of ids) {
     const peer = peers.find((p) => p.personId === personId);
-    if (peer) {
-      const latest = worldContact(runtime, ctx, memory, peer, {
+    if (
+      peer ||
+      (world && personId === runtime.config.desktopHome?.administratorQq)
+    ) {
+      const latest = worldContact(runtime, ctx, memory, peer ?? { personId }, {
         ...options,
         evidence: displayedEvidence,
       });

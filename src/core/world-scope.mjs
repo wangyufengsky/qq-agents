@@ -12,6 +12,10 @@ export function heardArchiveKey(presence, eventSeq) {
   return `gaia-resident:${presence.worldId}:${presence.generation}:${eventSeq}`;
 }
 
+export function spokenArchiveKey({ worldId, generation, eventSeq }) {
+  return `gaia-spoke:${worldId}:${generation}:${eventSeq}`;
+}
+
 export function heardArchive(memory, presence, eventSeq) {
   return memory.db
     .prepare(
