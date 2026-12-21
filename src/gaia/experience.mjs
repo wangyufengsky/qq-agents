@@ -1,6 +1,7 @@
 // @ts-check
 import { receiptPage } from "./long-output.mjs";
 import { societyDelivery } from "./society-role.mjs";
+import { personalContribution } from "./contributors.mjs";
 import { legacyGardenReplay } from "./property-economy.mjs";
 import { offerGardenSurprises } from "./garden-observations.mjs";
 import {
@@ -11,7 +12,6 @@ import {
   currentGardenCareFact,
   currentSocietyFact,
   gardenCareFact,
-  shelfPartner,
   societyFact,
 } from "../memory/world-experience.mjs";
 import { recordWorldIntentionFeedback } from "../memory/world-intentions.mjs";
@@ -441,7 +441,13 @@ function recordPropertyGiftExperience(runtime, ctx, worldId, ref, gift) {
     connectionId: role.connectionId,
     observedAt: new Date(runtime.now()).toISOString(),
     body: `收到了花园礼物「${name}」。`,
-    payload: { worldId, propertyGift: ref },
+    payload: {
+      worldId,
+      propertyGift: ref,
+      ...personalContribution(runtime, ctx.agentId, worldId, {
+        propertyGift: ref,
+      })?.attribution,
+    },
   });
 }
 
@@ -711,7 +717,14 @@ function stageExperiences(
                 continue;
               }
             }
-            const partner = shelfPartner(runtime, ctx.agentId, worldId, source);
+            const link =
+              source &&
+              personalContribution(
+                runtime,
+                ctx.agentId,
+                worldId,
+                entry.payload,
+              );
             memory.append({
               dedupe: experienceDedupe(
                 memory,
@@ -733,7 +746,7 @@ function stageExperiences(
                 tool,
                 ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
                 ...entry.payload,
-                ...(partner && { coActors: [partner] }),
+                ...link?.attribution,
                 ...((entry.payload.societyFact || entry.payload.objectSource) &&
                 typeof observedAvatarId === "string"
                   ? { observedAvatarId }

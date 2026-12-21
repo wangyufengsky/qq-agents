@@ -265,7 +265,7 @@ export const definitions = {
       .strict(),
   ],
   memory_read: [
-    "聊天屏蔽词显示为 ****。按ID分页展开本人有权读取的记录，可读日记历史版本。可按别处近况或 recent 中的 continuation.id 回看。@world 的听闻保留原发言时间、地点与发言者，自己的发言保留发表时的听众，不能据此认定对方已听到。@gaia 展架建成记录中的 coActors 仅指出和你一起出木料的同伴。",
+    "聊天屏蔽词显示为 ****。按ID分页展开本人有权读取的记录，可读日记历史版本。可按别处近况或 recent 中的 continuation.id 回看。@world 的听闻保留原发言时间、地点与发言者，自己的发言保留发表时的听众，不能据此认定对方已听到。@gaia 的 coActors 是实际一起出力的同伴，有 workId 时可用 gaia_observe 的 groupWorkId 看尚可读的同一份共稿。counterpart.role 标明对方是赠送人 giver、收件人 recipient、委托人 requester 或承办人 maker。",
     z
       .object({
         id: str,

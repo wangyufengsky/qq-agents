@@ -7,11 +7,10 @@ import {
 } from "../home/desktop-archive.mjs";
 import {
   isWorldExperience,
-  shelfPartner,
-  societyFact,
   worldExperienceRoots,
 } from "../memory/world-experience.mjs";
 import { spokenArchiveKey, WORLD } from "./world-scope.mjs";
+import { personalContribution } from "../gaia/contributors.mjs";
 import {
   administratorSpeechQq,
   residentPublication,
@@ -153,16 +152,33 @@ function sameTurnSpeech(runtime, memory, heard, allowed) {
   }
 }
 
+/** @param {import("../gaia/contributors.mjs").Attribution} source @param {Contact} peer */
+function includesPeer(source, peer) {
+  const matches = (/** @type {any} */ ref) =>
+    !!peer.agentId &&
+    ref?.agentId === peer.agentId &&
+    ref.generation === peer.generation;
+  return (
+    matches(source.counterpart) ||
+    (Array.isArray(source.coActors) && source.coActors.some(matches))
+  );
+}
+
+// Walk the personal time window once, even when several people in the chat
+// took part in the same event. A cached participant only narrows the search.
 /** @param {any} runtime @param {any} ctx @param {any} memory
- * @param {Contact} peer
- * @param {{since:number,now:number,allowed:(row:any)=>boolean,evidence:string[]}} options */
-export function worldContact(
+ * @param {Contact[]} peers
+ * @param {{since:number,now:number,allowed:(row:any)=>boolean,evidence:Map<string,string[]>,shown:Record<string,string>}} options */
+export function worldContacts(
   runtime,
   ctx,
   memory,
-  peer,
-  { since, now, allowed, evidence },
+  peers,
+  { since, now, allowed, evidence, shown },
 ) {
+  const found = new Map();
+  if (!peers.length) return found;
+  const displayed = new Set([...evidence.values()].flat());
   const from = new Date(since).toISOString(),
     to = new Date(now).toISOString();
   const rows = memory.db
@@ -170,96 +186,111 @@ export function worldContact(
       `
     SELECT id,seq,kind,conversation,origin,direction,status,payload,occurred_at AS at FROM events
       WHERE agent_id=? AND conversation='@world' AND origin='gaia'
-      AND ((kind='gaia.heard' AND direction='in' AND sender_id=?)
+      AND ((kind='gaia.heard' AND direction='in' AND sender_id IN (SELECT value FROM json_each(?)))
         OR (kind='gaia.spoke' AND direction='out' AND sender_id=agent_id))
       AND occurred_at BETWEEN ? AND ? AND json_valid(payload)
     UNION ALL
     SELECT id,seq,kind,conversation,origin,direction,status,payload,observed_at AS at FROM events
       WHERE agent_id=? AND conversation='@gaia' AND kind='gaia.experience' AND observed_at BETWEEN ? AND ?
-      AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.coActors[0].agentId') END=?
+      AND CASE WHEN json_valid(payload) THEN json_type(payload,'$.coActors')='array'
+          OR json_type(payload,'$.counterpart')='object' END
     ORDER BY at DESC,seq DESC`,
     )
     .iterate(
       ctx.agentId,
-      peer.agentId ?? "@administrator",
+      JSON.stringify(peers.map((p) => p.agentId ?? "@administrator")),
       from,
       to,
       ctx.agentId,
       from,
       to,
-      peer.agentId ?? null,
     );
-  const matches = (/** @type {any} */ ref) =>
-    !!peer.agentId &&
-    ref?.agentId === peer.agentId &&
-    ref.generation === peer.generation;
+  const read =
+    !ctx.allowedTools || ctx.allowedTools.includes("memory_read")
+      ? { tool: "memory_read" }
+      : {};
   for (const row of rows) {
     const payload = JSON.parse(row.payload);
     if (!payload || typeof payload !== "object") continue;
     const speech = row.conversation === WORLD;
-    if (speech) {
-      // The recall boundary verifies the original text and frozen audience.
-      if (
-        payload.wallMs !== Date.parse(row.at) ||
-        !worldSpeechWith(runtime, row.kind, payload, peer)
-      )
-        continue;
-    } else {
-      if (
-        !isWorldExperience(row) ||
-        !Array.isArray(payload.coActors) ||
-        payload.coActors.length !== 1 ||
-        !matches(payload.coActors[0])
-      )
-        continue;
-      const fact = societyFact(payload.societyFact);
-      if (
-        !fact ||
-        payload.eventSeq !== fact.seq ||
-        !matches(shelfPartner(runtime, ctx.agentId, payload.worldId, fact))
-      )
-        continue;
-    }
-    if (!allowed({ ...row, payload })) continue;
+    if (
+      speech ? payload.wallMs !== Date.parse(row.at) : !isWorldExperience(row)
+    )
+      continue;
+    let matches = peers.filter(
+      (peer) =>
+        !found.has(peer.personId) &&
+        (speech
+          ? worldSpeechWith(runtime, row.kind, payload, peer)
+          : includesPeer(payload, peer)),
+    );
+    if (!matches.length || !allowed({ ...row, payload })) continue;
+    let detail;
     const alsoSpoke =
       row.kind === "gaia.heard"
         ? sameTurnSpeech(runtime, memory, payload, allowed)
         : undefined;
-    const read =
-      !ctx.allowedTools || ctx.allowedTools.includes("memory_read")
-        ? { tool: "memory_read" }
-        : {};
-    return {
-      seq: row.seq,
-      at: Date.parse(row.at),
-      covered:
-        (evidence.includes(row.id) &&
-          (!alsoSpoke || evidence.includes(alsoSpoke.id))) ||
-        (!speech && sameRoot(memory, payload, evidence)),
-      item: {
-        personId: peer.personId,
-        where: row.conversation,
-        lastAt: row.at,
-        continuation: { ...read, id: row.id },
-        ...(speech
-          ? {
-              kind: row.kind,
-              placeId: payload.placeId,
-              ...(alsoSpoke && { alsoSpoke: { ...read, id: alsoSpoke.id } }),
-              ...(ctx.allowedTools?.includes("world_dialogue_read") && {
-                dialogue: {
-                  tool: "world_dialogue_read",
-                  placeId: payload.placeId,
-                  beforeSeq: (alsoSpoke?.eventSeq ?? payload.eventSeq) + 1,
-                },
-              }),
-            }
-          : {
-              kind: "creation.shelf.built",
-              placeId: "garden",
-              note: "你得知花园公共展架已经建好。你和这位同伴一起出了木料。",
-            }),
-      },
-    };
+    if (speech) {
+      detail = {
+        kind: row.kind,
+        placeId: payload.placeId,
+        ...(alsoSpoke && { alsoSpoke: { ...read, id: alsoSpoke.id } }),
+        ...(ctx.allowedTools?.includes("world_dialogue_read") && {
+          dialogue: {
+            tool: "world_dialogue_read",
+            placeId: payload.placeId,
+            beforeSeq: (alsoSpoke?.eventSeq ?? payload.eventSeq) + 1,
+          },
+        }),
+      };
+    } else {
+      const link = personalContribution(
+        runtime,
+        ctx.agentId,
+        payload.worldId,
+        payload,
+      );
+      if (
+        !link ||
+        link.attribution.workId !== payload.workId ||
+        link.attribution.counterpart?.role !== payload.counterpart?.role
+      )
+        continue;
+      matches = matches.filter((peer) => includesPeer(link.attribution, peer));
+      detail = {
+        kind: link.kind,
+        ...(link.placeId && { placeId: link.placeId }),
+        note: link.note,
+      };
+    }
+    for (const { personId } of matches) {
+      // Seeing a shared memory with one contributor doesn't identify the rest.
+      const visible = evidence.get(personId) ?? [];
+      const covered =
+        ((speech ? displayed.has(row.id) : visible.includes(row.id)) &&
+          (!alsoSpoke || displayed.has(alsoSpoke.id))) ||
+        (!speech &&
+          sameRoot(
+            memory,
+            payload,
+            payload.openingSeq && shown[personId]
+              ? [...visible, shown[personId]]
+              : visible,
+          ));
+      found.set(personId, {
+        seq: row.seq,
+        at: Date.parse(row.at),
+        covered,
+        item: {
+          personId,
+          where: row.conversation,
+          lastAt: row.at,
+          continuation: { ...read, id: row.id },
+          ...detail,
+        },
+      });
+    }
+    if (found.size === peers.length) break;
   }
+  return found;
 }

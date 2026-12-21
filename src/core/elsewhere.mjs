@@ -5,7 +5,7 @@ import { worldPeers } from "./world-people.mjs";
 import {
   newerContact,
   recentChats,
-  worldContact,
+  worldContacts,
 } from "./elsewhere-sources.mjs";
 import { peopleInTurn, quotedSender } from "./person-cards.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
@@ -31,7 +31,7 @@ export function elsewhereLine(elsewhere) {
       ? "gaia.spoke 是你说过的话，所列的人在发表时的听众中，不一定只对他们说，也不代表他们已听到。"
       : "",
     elsewhere.items.some((x) => x.where === "@gaia")
-      ? "展架的时间是你得知建成的时间。"
+      ? "社区经历的时间是你本人得知这件事的时间。"
       : "",
   ].join("");
   return `别处近况（程序统计的索引，不是完整原文；要用时按 continuation 回查。items 是你和本轮这些人在别处的来往。${worldHints}fromPrivate 是对方私聊里的事，不要在群里提起内容，除非对方先提。yourWords 是你自己最近在别的群或桌面说过的话：to 只按明确的 @ 和引用判断，unclear 表示没有明确对象，不要替自己猜；truncated 的摘录只是开头，涉及答应、承诺或结论时先回查上下文再认账；otherPrivate 只告诉你在别人私聊里也说过话，内容不在这里。其他会话的经历由你结合场合判断怎么用）：${JSON.stringify(
@@ -220,37 +220,38 @@ export function elsewhereForTurn(
     !groupsOnly &&
     /^(group|private):/.test(ctx.conversation) &&
     runtime.worldResidents?.enabled(ctx.agentId);
+  /** @type {import("./elsewhere-sources.mjs").Contact[]} */
   const peers = world ? worldPeers(runtime, ctx.agentId, ids) : [];
+  const owner = world && runtime.config.desktopHome?.administratorQq;
+  if (owner && ids.includes(owner) && !peers.some((p) => p.personId === owner))
+    peers.push({ personId: owner });
   const options = {
     now,
     since: now - config.windowMs,
     allowed: boundary.allowed,
   };
   const displayedEvidence = [...evidence.values()].flat();
+  const contacts = worldContacts(runtime, ctx, memory, peers, {
+    ...options,
+    evidence,
+    shown,
+  });
   for (const personId of ids) {
-    const peer = peers.find((p) => p.personId === personId);
+    const contact = contacts.get(personId);
+    // An item already on screen can stand in for its own listener only.
     if (
-      peer ||
-      (world && personId === runtime.config.desktopHome?.administratorQq)
-    ) {
-      const latest = worldContact(runtime, ctx, memory, peer ?? { personId }, {
-        ...options,
-        evidence: displayedEvidence,
+      contact &&
+      newerContact(memory, shown[personId], contact) &&
+      (!contact.covered ||
+        contact.item.kind !== "gaia.spoke" ||
+        evidence.get(personId)?.includes(contact.item.continuation.id))
+    )
+      candidates.push({
+        ...contact.item,
+        seq: contact.seq,
+        covered: contact.covered,
       });
-      // A promise to one listener doesn't tell the model who else was there.
-      if (
-        latest &&
-        newerContact(memory, shown[personId], latest) &&
-        (!latest.covered ||
-          latest.item.kind !== "gaia.spoke" ||
-          evidence.get(personId)?.includes(latest.item.continuation.id))
-      )
-        candidates.push({
-          ...latest.item,
-          seq: latest.seq,
-          covered: latest.covered,
-        });
-    }
+
     const events = recentChats(memory, personId, ctx.conversation, {
       ...options,
       accountId,
@@ -302,7 +303,7 @@ export function elsewhereForTurn(
     }
     // The same final QQ post can end different per-person conversations.
     const key =
-      item.kind === "gaia.spoke"
+      item.kind === "gaia.spoke" || item.where === "@gaia"
         ? item.continuation.id
         : item.personId + ":" + item.continuation.id;
     const previous = bySource.get(key);
