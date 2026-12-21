@@ -1,4 +1,5 @@
 import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
+import { recordPresentedResults } from "../gaia/experience.mjs";
 import { settleFollow } from "../gaia/follows.mjs";
 import { reviewStillVisible } from "../dream/review.mjs";
 import { storyMaterial } from "../dream/story.mjs";
@@ -183,7 +184,17 @@ export function conversationExchange(
       if (ctx.gaiaLifeId)
         runtime.subject.submitLife(ctx.agentId, ctx.gaiaLifeId, ctx.turnId);
       if (ctx.postcardNotice) runtime.gaiaLife.settlePostcard(ctx, "presented");
-      if (ctx.followNotice) settleFollow(runtime, ctx, "presented");
+      if (ctx.followNotice) {
+        const notice = settleFollow(runtime, ctx, "presented");
+        if (notice)
+          recordPresentedResults(
+            runtime,
+            ctx,
+            "gaia_intention",
+            notice.worldId,
+            notice,
+          );
+      }
       if (ctx.planNotices?.length) {
         const state = memory.state("@subject");
         const seen = (state.planNotices ??= {});

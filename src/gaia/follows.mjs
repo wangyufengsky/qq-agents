@@ -92,7 +92,7 @@ function choice({ runtime, agentId }, receipt, ref, { result }) {
       : "想知道这件作品开场时有没有展出，可以记挂一下。";
   return {
     following,
-    ...(result && { followResult: result }),
+    ...(result && { followResult: result, target: receipt.target }),
     ...((following || !result) && {
       followUp,
       follow: {
@@ -210,7 +210,12 @@ export function followNotice(runtime, ctx) {
       ref.turnId = ctx.turnId;
       save(scope);
     }
-    ctx.followNotice = { included: true };
+    ctx.followNotice = {
+      included: true,
+      worldId: receipt.worldId,
+      target: receipt.target,
+      followResult: detail.result,
+    };
     const read = (
       ctx.allowedTools ?? runtime.agent(ctx.agentId).tools
     ).includes("gaia_action_status")
@@ -236,9 +241,10 @@ export function settleFollow(runtime, ctx, result) {
   const refs = state.worldFollows ?? [];
   const index = refs.findIndex((ref) => ref.turnId === ctx.turnId);
   if (index === -1) return;
-  if (result === "presented" && ctx.followNotice.included)
-    refs.splice(index, 1);
+  const presented = result === "presented" && ctx.followNotice.included;
+  if (presented) refs.splice(index, 1);
   else delete refs[index].turnId;
   if (!refs.length) delete state.worldFollows;
   memory.setState("@subject", state);
+  if (presented) return ctx.followNotice;
 }

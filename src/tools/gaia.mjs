@@ -2,6 +2,8 @@
 import {
   currentWorldExperience,
   offerSocietyHistory,
+  recordPresentedResults,
+  presentedSources,
   offerItemPage,
   offerWorldExperience,
 } from "../gaia/experience.mjs";
@@ -327,6 +329,10 @@ export function gaiaTool(runtime, ctx, name, args) {
       const result = page(offered);
       if (!result) throw Error("GAIA_TARGET_UNAVAILABLE");
       const expected = JSON.parse(JSON.stringify(result));
+      const canRecord = !options.part && presentedSources(expected);
+      const { worldId } = world.clockState();
+      const record = (/** @type {any} */ page) =>
+        recordPresentedResults(runtime, ctx, name, worldId, page);
       const current = () =>
         observationAccess() &&
         JSON.stringify(page(read())) === JSON.stringify(expected);
@@ -385,6 +391,7 @@ export function gaiaTool(runtime, ctx, name, args) {
             return true;
           },
           render: () => refreshed,
+          ...(canRecord && { commit: () => record(refreshed) }),
         });
       }
       runtime.stageToolOutput(ctx, projection, [
@@ -394,6 +401,7 @@ export function gaiaTool(runtime, ctx, name, args) {
             ? JSON.parse(JSON.stringify(projection))
             : expected,
           current,
+          ...(canRecord && { commit: () => record(expected) }),
         },
         ...retry,
         ...(!options.part

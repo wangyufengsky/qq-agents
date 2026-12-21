@@ -18,6 +18,7 @@ import { requireActor, state as worldState } from "../gaia/society-state.mjs";
 import { planProgress } from "../gaia/plans.mjs";
 import { lifeConditions } from "../gaia/life.mjs";
 import { GAIA_INTENTION } from "./names.mjs";
+import { recordPresentedResults } from "../gaia/experience.mjs";
 import { changeFollow, listFollows } from "../gaia/follows.mjs";
 
 /** @typedef {import("../core/runtime.mjs").Runtime & {memory:{bind:(id:string)=>ReturnType<import("../memory/store.mjs").MemoryStore["bind"]>}}} Runtime */
@@ -29,7 +30,7 @@ const followInput = z.strictObject({
   requestId: target,
 });
 export const worldIntentionDefinition = [
-  "对自己办的委托或投稿，用回执的 follow 草稿记挂结果。取消用 unfollow 和原 requestId，不会撤回原动作。",
+  "对自己办的委托或投稿，用回执的 follow 草稿记挂结果。取消用 unfollow 和原 requestId，不会撤回原动作。收到 followResult 无需补查历史。",
   followInput,
 ];
 const input = z.discriminatedUnion("operation", [
@@ -73,7 +74,7 @@ const input = z.discriminatedUnion("operation", [
 ]);
 export const gaiaIntentionDefinitions = {
   [GAIA_INTENTION]: [
-    "在主人格保存你决定长期跟进的模拟世界意愿。记挂自己的委托或投稿结果可直接用回执的 follow 草稿和原 requestId，unfollow 只取消记挂。list 的 follows 可查记挂和取消草稿。清单过长时按 requestId 用 gaia_action_status 回看记挂，按 id 用 read 查看计划。manual 表示只能主动查看，unknown 表示提交未确认，不会自动重发。用 conditions 取得 worldId、常用条件、适用范围、提示方式 delivery 和生活唤醒设置，或从 gaia_observe 取 worldId 和可见对象。create 只需 goal，可选 worldId、eventType 和 plan。plan 可含私有 nextStep、placeId、自己参与的约定 appointmentId（只作关联）、世界毫秒 fromMs（含）及 untilMs（不含）、condition（dry 无雨、rain 有雨、night-ferry 夜船）。calendar 按可选时间窗查看本人计划、当前世界钟和双方约定，包括改期候选、时间冲突和从这里步行含候船的估计。latestDepartureMs 是赶上时间窗结束前的最晚出发时刻，实际走动需重查。现实备忘沿用主人格。revise 整体替换 plan，传 null 清除计划详情或事件条件。set-status 可用 completed 标为完成。可选 entityId 只填当前可见对象或自身化身。需在当地看见对象，社区与作品以有权查看的历史为准。未识别的条件仍保存目标，followUp=unsupported 表示无法按此条件提醒，manual 表示只能主动查看。关注回信时用 create 或 revise 明确指定 eventType=astral.postcard-landed，不填 entityId，仅绑定自己当前航行中的一只瓶子。未绑定时只保存目标。list/read 可在异地查看本人到岸状态，提示随已有生活回合出现，presented 表示已提示，unknown 表示提交未确认且不会自动重发，读信和领取仍须在邮局。list/read 查看自己的条目、版本和历史。revise 改目标或触发条件，set-status 暂停、恢复或放弃。更新用当前 expectedRevision。link-action 只接受你已执行的原 requestId，可再次核对进行或终结状态。条目只提示可能值得关注的机会。世界行动仍需通过 gaia_act。",
+    "在主人格保存你决定长期跟进的模拟世界意愿。记挂自己的委托或投稿结果可直接用回执的 follow 草稿和原 requestId，unfollow 只取消记挂。list 的 follows 可查记挂和取消草稿。收到 followResult 无需补查历史。清单过长时按 requestId 用 gaia_action_status 回看记挂，按 id 用 read 查看计划。manual 表示只能主动查看，unknown 表示提交未确认，不会自动重发。用 conditions 取得 worldId、常用条件、适用范围、提示方式 delivery 和生活唤醒设置，或从 gaia_observe 取 worldId 和可见对象。create 只需 goal，可选 worldId、eventType 和 plan。plan 可含私有 nextStep、placeId、自己参与的约定 appointmentId（只作关联）、世界毫秒 fromMs（含）及 untilMs（不含）、condition（dry 无雨、rain 有雨、night-ferry 夜船）。calendar 按可选时间窗查看本人计划、当前世界钟和双方约定，包括改期候选、时间冲突和从这里步行含候船的估计。latestDepartureMs 是赶上时间窗结束前的最晚出发时刻，实际走动需重查。现实备忘沿用主人格。revise 整体替换 plan，传 null 清除计划详情或事件条件。set-status 可用 completed 标为完成。可选 entityId 只填当前可见对象或自身化身。需在当地看见对象，社区与作品以有权查看的历史为准。未识别的条件仍保存目标，followUp=unsupported 表示无法按此条件提醒，manual 表示只能主动查看。关注回信时用 create 或 revise 明确指定 eventType=astral.postcard-landed，不填 entityId，仅绑定自己当前航行中的一只瓶子。未绑定时只保存目标。list/read 可在异地查看本人到岸状态，提示随已有生活回合出现，presented 表示已提示，unknown 表示提交未确认且不会自动重发，读信和领取仍须在邮局。list/read 查看自己的条目、版本和历史。revise 改目标或触发条件，set-status 暂停、恢复或放弃。更新用当前 expectedRevision。link-action 只接受你已执行的原 requestId，可再次核对进行或终结状态。条目只提示可能值得关注的机会。世界行动仍需通过 gaia_act。",
     input,
   ],
 };
@@ -103,7 +104,31 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
     throw Error("TOOL_DISABLED");
   if (args.operation === "follow" || args.operation === "unfollow") {
     runtime.assertSafeOutput(ctx, args.requestId);
-    return changeFollow(runtime, ctx.agentId, args.operation, args.requestId);
+    const result = changeFollow(
+      runtime,
+      ctx.agentId,
+      args.operation,
+      args.requestId,
+    );
+    if ("followResult" in result) {
+      const { worldId } = runtime.gaia.worldFor(ctx.agentId).clockState();
+      const expected = structuredClone(result);
+      runtime.stageToolOutput(ctx, result, [
+        {
+          value: result,
+          expected,
+          commit: () =>
+            recordPresentedResults(
+              runtime,
+              ctx,
+              "gaia_intention",
+              worldId,
+              expected,
+            ),
+        },
+      ]);
+    }
+    return result;
   }
   const world = runtime.gaia.worldFor(ctx.agentId);
   const { worldId, logicalMs, paused } = world.clockState();
@@ -243,6 +268,7 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
     // Prefer keeping existing plans intact. Both kinds of IDs can be
     // reopened individually when a crowded list exceeds the encoded budget.
     const result = { intentions, follows };
+    let presented = result;
     const ids = follows.map(({ requestId }) => ({ requestId }));
     const brief = {
       follows: ids.slice(0, 4),
@@ -250,10 +276,19 @@ export function gaiaIntentionTool(runtime, ctx, _name, args) {
     };
     runtime.stageToolOutput(ctx, result, [
       {
-        render: () => ({
-          intentions,
-          follows: listFollows(runtime, ctx.agentId),
-        }),
+        render: () =>
+          (presented = {
+            intentions,
+            follows: listFollows(runtime, ctx.agentId),
+          }),
+        commit: () =>
+          recordPresentedResults(
+            runtime,
+            ctx,
+            "gaia_intention",
+            worldId,
+            presented,
+          ),
       },
       { value: { intentions, follows: ids } },
       { value: { intentions, ...brief } },

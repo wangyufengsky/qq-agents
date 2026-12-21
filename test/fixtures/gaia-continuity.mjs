@@ -110,7 +110,7 @@ export function continuity(t, configure = () => {}, count = 3) {
       occurredAt: new Date(now).toISOString(),
     });
   }
-  async function turn(conversation, fn, id = fish) {
+  async function turn(conversation, fn, id = fish, ordinary = false) {
     now += 6000;
     const before = calls.length;
     action = fn;
@@ -120,10 +120,21 @@ export function continuity(t, configure = () => {}, count = 3) {
         .filter((x) => x !== id)
         .map((x) => runtime.subjectExecution.acquire(x, {}));
       try {
-        assert.equal(
-          runtime.worldResidents.wake(id, { kind: "fixture" }),
-          true,
-        );
+        if (ordinary) {
+          const state = runtime.worldResidents.prepareIdentity(
+            id,
+            world.residentPresence(id),
+          );
+          store.bind(id).setState(WORLD, {
+            ...state,
+            worldNextWakeAt: now,
+            worldAutonomyAt: now,
+          });
+        } else
+          assert.equal(
+            runtime.worldResidents.wake(id, { kind: "fixture" }),
+            true,
+          );
         runtime.worldResidents.tick();
         await settle(runtime);
       } finally {
