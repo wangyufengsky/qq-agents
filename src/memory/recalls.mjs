@@ -20,8 +20,11 @@ export function recallAnnotation(db, agentId, id) {
     : {};
 }
 
-/** @param {import("node:sqlite").DatabaseSync} db @param {{agent_id:string,connection_id:string,conversation:string,message_id:string,payload:string}} row */
+/** @param {import("node:sqlite").DatabaseSync} db @param {{agent_id:string,connection_id:string,conversation:string,message_id:string,payload:string|{messageNamespace?:string}}} row */
 export function recallNoticeSource(db, row) {
+  // Contact selection has already decoded the payload, unlike raw archive reads.
+  const payload =
+    typeof row.payload === "string" ? JSON.parse(row.payload) : row.payload;
   const notice = db
     .prepare(
       `SELECT n.id,n.observed_at FROM event_links l JOIN events n ON n.seq=l.source_seq
@@ -35,7 +38,7 @@ export function recallNoticeSource(db, row) {
       row.connection_id,
       row.conversation,
       row.message_id,
-      JSON.parse(row.payload).messageNamespace || "onebot",
+      payload.messageNamespace || "onebot",
     );
   return notice
     ? { eventId: String(notice.id), at: String(notice.observed_at) }

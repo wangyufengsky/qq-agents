@@ -8,7 +8,7 @@ import { elsewhereForTurn } from "../src/core/elsewhere.mjs";
 import { WORLD } from "../src/core/world-scope.mjs";
 import { installWorldPack } from "../src/gaia/world-packs.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
-import { context, settle } from "./helpers.mjs";
+import { context, raw, settle } from "./helpers.mjs";
 import {
   chat,
   continuity,
@@ -184,6 +184,56 @@ test("only read QQ contact enters the actual meeting, without text, extra turns 
   assert.equal(calls.length, 4);
 });
 
+test("numbered gateway messages and recall notices leave the world opening usable", async (t) => {
+  const f = setup(t);
+  const { memory, runtime, turn } = f;
+  const group = "group:20000";
+  Object.assign(runtime.agent(fish).wake, {
+    participation: 0,
+    mentions: false,
+    names: false,
+  });
+  const ingest = (id, extra = {}) =>
+    runtime.ingest(
+      "qq-0",
+      raw(id, {
+        time: runtime.now() / 1000,
+        user_id: Number(personId),
+        message: [
+          { type: "at", data: { qq: "10000" } },
+          { type: "text", data: { text: "聊过的地方" } },
+        ],
+        ...extra,
+      }),
+    );
+  await ingest(41);
+  await ingest(42);
+  const [first, second] = memory.db
+    .prepare(
+      "SELECT id,seq FROM events WHERE agent_id=? AND kind='message.received' AND message_id IN ('41','42') ORDER BY seq",
+    )
+    .all(fish);
+  await turn(group, async ({ callTool }) =>
+    callTool("qq_mark_read", { throughSeq: second.seq }),
+  );
+  await ingest(42, { post_type: "notice", notice_type: "group_recall" });
+  await turn(WORLD, async ({ prompt, callTool }) => {
+    const peer = scene(prompt).people.find((p) => p.personId === personId);
+    assert.equal(peer.recent.continuation.id, first.id);
+    assert.doesNotMatch(prompt, /聊过的地方/);
+    assert.equal(
+      (
+        await callTool("gaia_say", {
+          requestId: "garden",
+          text: "去看看新叶子",
+        })
+      ).status,
+      "succeeded",
+    );
+  });
+  assert.equal(runtime.transports.get("qq-0").sent.length, 0);
+});
+
 async function build(f) {
   const { runtime, world } = f;
   installWorldPack(
@@ -326,6 +376,170 @@ async function rejectOpening(f, conversation) {
   assert.ok(!f.memory.state(conversation).elsewhereShown?.[personId]);
   return preview;
 }
+
+test("a speaker can pick up a garden remark in QQ before anyone hears it, once per session", async (t) => {
+  const f = setup(t);
+  const { turn, memory, move, world, runtime } = f;
+  const words = { requestId: "blue", text: "蓝色那张我留着了" };
+  await turn(chat);
+  const session = memory.state(chat).session.id;
+  move(other, "hall");
+  let receipt;
+  await turn(WORLD, async ({ callTool }) => {
+    receipt = await callTool("gaia_say", words);
+  });
+  const { recordId, eventSeq } = receipt;
+  const published = runtime.now();
+  move(other, "garden");
+  move(dragon, "hall");
+  assert.deepEqual(recent((await turn("private:10002")).prompt), []);
+  const theirChat = "private:10000";
+  assert.deepEqual(
+    recent((await turn(theirChat, undefined, dragon)).prompt),
+    [],
+  );
+  f.incoming("刚才哪一张？");
+  const preview = recent(await rejectOpening(f, chat));
+  assert.equal(preview.length, 1);
+  await turn(chat, async ({ prompt, callTool, tools }) => {
+    assert.deepEqual(recent(prompt), preview);
+    assert.match(
+      tools.find((x) => x.name === "memory_read").description,
+      /发表时的听众/,
+    );
+    const [clue] = preview;
+    assert.equal(clue.kind, "gaia.spoke");
+    assert.equal(clue.personId, personId);
+    assert.equal(clue.lastAt, new Date(published).toISOString());
+    assert.equal(clue.continuation.id, recordId);
+    assert.equal(clue.to, undefined);
+    assert.match(prompt, /发表时的听众/);
+    assert.ok(!prompt.includes(words.text));
+    const { tool, ...args } = clue.dialogue;
+    assert.deepEqual(args, { placeId: "garden", beforeSeq: eventSeq + 1 });
+    const page = await callTool(tool, args);
+    assert.equal(page.items.at(-1).mine, true);
+    assert.equal(page.items.at(-1).text, words.text);
+    assert.equal(
+      JSON.parse(
+        (await callTool(clue.continuation.tool, { id: recordId })).chunk,
+      ).body,
+      words.text,
+    );
+  });
+  assert.deepEqual(opening(memory, chat).elsewhere, [
+    { personId, where: WORLD, id: recordId },
+  ]);
+  assert.equal(
+    world.db
+      .prepare(
+        "SELECT state FROM resident_signals WHERE event_seq=? AND listener_agent=?",
+      )
+      .get(eventSeq, dragon).state,
+    "pending",
+  );
+  await turn(WORLD, undefined, dragon);
+  const [heard] = recent((await turn(theirChat, undefined, dragon)).prompt);
+  assert.equal(heard.kind, "gaia.heard");
+  assert.notEqual(heard.continuation.id, recordId);
+  await turn(WORLD, async ({ callTool }) =>
+    assert.deepEqual(await callTool("gaia_say", words), receipt),
+  );
+  for (let i = 0; i < 5; i++)
+    assert.deepEqual(recent((await turn(chat)).prompt), []);
+  assert.equal(memory.state(chat).session.id, session);
+  assert.equal(runtime.transports.get("qq-0").sent.length, 0);
+});
+
+test("one shared publication points only to people selected in this QQ opening", async (t) => {
+  const f = setup(t);
+  const group = "group:20000";
+  await say(f, "薄荷长高了", fish);
+  const mention = { segments: [{ type: "at", data: { qq: "10002" } }] };
+  message(f, "看看花园", group, mention);
+  const clues = recent((await f.turn(group)).prompt);
+  assert.equal(clues.length, 1);
+  assert.deepEqual(clues[0].personIds, [personId, "10002"]);
+  const id = clues[0].continuation.id;
+  assert.deepEqual(
+    opening(f.memory, group).elsewhere,
+    [personId, "10002"].map((personId) => ({ personId, where: WORLD, id })),
+  );
+  assert.deepEqual(recent((await f.turn(group)).prompt), []);
+  assert.equal(recent((await f.turn(chat)).prompt)[0].personId, personId);
+  assert.equal(f.memory.state(chat).elsewhereShown["10002"], undefined);
+  f.world.bindAvatar(other, "replacement");
+  assert.deepEqual(recent((await f.turn("private:10002")).prompt), []);
+});
+
+test("QQ contacts keep their own histories when the last post mentions both people", async (t) => {
+  const f = setup(t);
+  const group = "group:20001";
+  const at = (qq) => ({ type: "at", data: { qq } });
+  const first = message(f, "来看看", group, { segments: [at("10000")] });
+  f.memory.setState(group, {
+    ...f.memory.state(group),
+    readThroughSeq: first.seq,
+  });
+  const requestId = "both";
+  f.memory.reserveDelivery(requestId, group, { kind: "fixture" });
+  f.memory.completeDelivery(requestId, "sent", "74");
+  const last = f.memory.append({
+    dedupe: requestId,
+    conversation: group,
+    kind: "message.sent",
+    direction: "out",
+    status: "confirmed",
+    messageId: "74",
+    occurredAt: new Date(f.runtime.now()).toISOString(),
+    payload: { requestId, segments: [at(personId), at("10002")] },
+  });
+  message(f, "还记得吗", "group:20000", { segments: [at("10002")] });
+  const clues = recent((await f.turn("group:20000")).prompt);
+  assert.deepEqual(
+    clues.map((x) => [x.personId, x.messages, x.startedBy, x.continuation.id]),
+    [
+      [personId, 2, "them", last.id],
+      ["10002", 1, "you", last.id],
+    ],
+  );
+});
+
+test("a shared item covers only its own listener, and a changed archive cannot stand in for a publication", async (t) => {
+  const f = setup(t);
+  const group = "group:20000";
+  let id;
+  await f.turn(WORLD, async ({ callTool }) => {
+    const speech = await callTool("gaia_say", {
+      requestId: "seed",
+      text: "留了一包种子",
+    });
+    id = speech.recordId;
+    await callTool("person_item", {
+      personId,
+      kind: "shared",
+      body: "一起留种",
+      evidence: [id],
+    });
+  });
+  const mention = {
+    segments: [{ type: "at", data: { qq: "10002" } }],
+  };
+  message(f, "那包种子", group, mention);
+  const first = await f.turn(group);
+  assert.match(first.prompt, /一起留种/);
+  assert.deepEqual(recent(first.prompt), []);
+  assert.deepEqual(f.memory.state(group).elsewhereShown, { [personId]: id });
+  message(f, "你也记得吗", group, mention);
+  const [clue] = recent((await f.turn(group)).prompt);
+  assert.equal(clue.personId, "10002");
+  assert.equal(clue.continuation.id, id);
+  f.memory.db
+    .prepare("UPDATE events SET body='另一句话' WHERE agent_id=? AND id=?")
+    .run(fish, id);
+  assert.deepEqual(recent((await f.turn("private:10002")).prompt), []);
+  await say(f, "接着去种花", fish);
+});
 
 test("a rejected opening consumes neither the QQ nor the garden clue", async (t) => {
   const f = setup(t);

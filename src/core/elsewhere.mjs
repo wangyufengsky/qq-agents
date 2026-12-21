@@ -21,8 +21,11 @@ export function elsewhereLine(elsewhere) {
     own = words && (words.items.length || words.otherPrivate);
   if (!withThem && !own) return "";
   const worldHints = [
-    elsewhere.items.some((x) => x.where === "@world")
+    elsewhere.items.some((x) => x.kind === "gaia.heard")
       ? "gaia.heard 表示你当时听到对方说话，听众可能有多人。"
+      : "",
+    elsewhere.items.some((x) => x.kind === "gaia.spoke")
+      ? "gaia.spoke 是你说过的话，所列的人在发表时的听众中，不一定只对他们说，也不代表他们已听到。"
       : "",
     elsewhere.items.some((x) => x.where === "@gaia")
       ? "展架的时间是你得知建成的时间。"
@@ -177,7 +180,7 @@ function ownWords(
 
 // This read-only projection never advances source chat watermarks.
 /** @param {any} runtime @param {any} ctx @param {any[]} historyItems
- * @param {{fresh: boolean, now?: number, accountId: string, groupsOnly?: boolean, personIds?: string[], evidence?: string[]}} options */
+ * @param {{fresh: boolean, now?: number, accountId: string, groupsOnly?: boolean, personIds?: string[], evidence?: Map<string,string[]>}} options */
 export function elsewhereForTurn(
   runtime,
   ctx,
@@ -188,7 +191,7 @@ export function elsewhereForTurn(
     accountId,
     groupsOnly = false,
     personIds,
-    evidence = [],
+    evidence = new Map(),
   },
 ) {
   const config = runtime.agent(ctx.agentId).behavior.elsewhere;
@@ -221,14 +224,22 @@ export function elsewhereForTurn(
     since: now - config.windowMs,
     allowed: boundary.allowed,
   };
+  const displayedEvidence = [...evidence.values()].flat();
   for (const personId of ids) {
     const peer = peers.find((p) => p.personId === personId);
     if (peer) {
       const latest = worldContact(runtime, ctx, memory, peer, {
         ...options,
-        evidence,
+        evidence: displayedEvidence,
       });
-      if (latest && newerContact(memory, shown[personId], latest))
+      // A promise to one listener doesn't tell the model who else was there.
+      if (
+        latest &&
+        newerContact(memory, shown[personId], latest) &&
+        (!latest.covered ||
+          latest.item.kind !== "gaia.spoke" ||
+          evidence.get(personId)?.includes(latest.item.continuation.id))
+      )
         candidates.push({
           ...latest.item,
           seq: latest.seq,
@@ -263,13 +274,13 @@ export function elsewhereForTurn(
           : {}),
         continuation: { tool: "memory_read", id: last.id },
         seq: last.seq,
-        covered: evidence.includes(last.id),
+        covered: displayedEvidence.includes(last.id),
       });
     }
   }
   candidates.sort((a, b) => b.lastAt.localeCompare(a.lastAt) || b.seq - a.seq);
   const counts = new Map();
-  const items = [];
+  const bySource = new Map();
   /** @type {Record<string, number>} */
   const more = {};
   for (const { seq, covered, ...item } of candidates) {
@@ -284,14 +295,29 @@ export function elsewhereForTurn(
       }
       continue;
     }
-    if (items.length >= 6 || count >= 2) {
+    // The same final QQ post can end different per-person conversations.
+    const key =
+      item.kind === "gaia.spoke"
+        ? item.continuation.id
+        : item.personId + ":" + item.continuation.id;
+    const previous = bySource.get(key);
+    if ((!previous && bySource.size >= 6) || count >= 2) {
       more[item.personId] = (more[item.personId] || 0) + 1;
       continue;
     }
     counts.set(item.personId, count + 1);
-    items.push(item);
+    if (previous) previous.personIds.push(item.personId);
+    else
+      bySource.set(key, {
+        ...item,
+        personIds: [item.personId],
+      });
     if (first) shown[item.personId] = item.continuation.id;
   }
+  const items = [...bySource.values()].map(
+    ({ personId, personIds, ...item }) =>
+      personIds.length === 1 ? { personId, ...item } : { personIds, ...item },
+  );
   const words = ownWords(runtime, ctx, memory, boundary, {
     fresh,
     now,

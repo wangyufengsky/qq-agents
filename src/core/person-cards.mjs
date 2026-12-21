@@ -249,7 +249,7 @@ export function personItemsForTurn(memory, conversation, items, options) {
   );
   const available = [...results, ...memory.identity.openPersonItems()];
   const listed = [],
-    /** @type {string[]} */ evidence = [],
+    /** @type {Map<string,string[]>} */ evidence = new Map(),
     /** @type {Record<string, number>} */ more = {};
   const personIds =
     options.personIds ??
@@ -273,7 +273,10 @@ export function personItemsForTurn(memory, conversation, items, options) {
     );
     for (const x of unseen.slice(0, Math.max(0, room))) {
       listed.push(personItemBrief(memory, conversation, x));
-      evidence.push(...(x.evidence ?? []));
+      evidence.set(personId, [
+        ...(evidence.get(personId) ?? []),
+        ...(x.evidence ?? []),
+      ]);
     }
     if (unseen.length > Math.max(0, room))
       more[personId] = unseen.length - Math.max(0, room);

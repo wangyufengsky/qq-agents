@@ -186,12 +186,13 @@ export class ContextLifecycle {
               }),
               ...(elsewhere?.items.length
                 ? {
-                    elsewhere: elsewhere.items.map(
-                      ({ personId, where, continuation }) => ({
-                        personId,
-                        where,
-                        id: continuation.id,
-                      }),
+                    elsewhere: elsewhere.items.flatMap(
+                      ({ personId, personIds, where, continuation }) =>
+                        (personIds ?? [personId]).map((id) => ({
+                          personId: id,
+                          where,
+                          id: continuation.id,
+                        })),
                     ),
                   }
                 : {}),
