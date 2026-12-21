@@ -1,6 +1,7 @@
 // @ts-check
 import { dreamReadDefinitions } from "./dream.mjs";
 import { astralPostHelp } from "./gaia-definitions.mjs";
+import { worldIntentionDefinition } from "./gaia-intention.mjs";
 import { z } from "zod";
 import { functionalResultSchemaConditions } from "./functional-result.mjs";
 import { definitions, desktopRoleMailSourceId } from "./definitions.mjs";
@@ -13,6 +14,7 @@ import {
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_SCREEN_VIEW,
   FUNCTIONAL_AGENT_RESULT,
+  GAIA_INTENTION,
   TOOL_NAMES,
 } from "./names.mjs";
 import {
@@ -65,7 +67,10 @@ export function toolSpecs(
           /** @type {keyof typeof dreamReadDefinitions} */ (name)
         ];
       const [description, schema] =
-        special || definitions[/** @type {keyof typeof definitions} */ (name)];
+        worldTurn && name === GAIA_INTENTION
+          ? worldIntentionDefinition
+          : special ||
+            definitions[/** @type {keyof typeof definitions} */ (name)];
       const nativeControl = name === DESKTOP_NATIVE_CONTROL;
       const browserControl = name === DESKTOP_BROWSER_CONTROL;
       const scopedSchema = desktopUnified

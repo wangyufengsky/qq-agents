@@ -1,84 +1,15 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { GAIA_TOOLS } from "../src/tools/names.mjs";
 import { inlineGaia } from "./fixtures/gaia-wire.mjs";
-import { config, context, fixture, settle } from "./helpers.mjs";
-
-const [fish, dragon, cat] = ["agent-0", "agent-1", "agent-2"];
-const society = { detail: "l1", focus: "society" };
-const brief = { detail: "l0" };
-const ref = ({ target, version }) => ({ target, expectedVersion: version });
-
-function setup(t) {
-  const cfg = config(3);
-  cfg.gaia = {
-    avatarRoles: [fish, dragon, cat],
-    lifeEnabled: true,
-    lifeRoles: { [fish]: "world" },
-  };
-  for (const a of cfg.agents) {
-    a.tools.push(...GAIA_TOOLS);
-    a.subject.enabled = true;
-    a.subject.offlineReview = true;
-  }
-  let now = 100;
-  const calls = [];
-  let action, failure;
-  const { runtime, store } = fixture(t, {
-    cfg,
-    clock: () => new Date(now),
-    run: async (p) => {
-      calls.push(p);
-      try {
-        await action?.(p);
-      } catch (error) {
-        failure = error;
-        throw error;
-      }
-      return { text: "" };
-    },
-  });
-  runtime.initializeRuntime();
-  const role = (id) => context(runtime, id, "@world");
-  const read = async (id = fish, args = society) =>
-    runtime.callModelTool(role(id), "gaia_observe", args);
-  const act = (id, args) =>
-    runtime.callModelTool(role(id), "gaia_act", {
-      requestId: randomUUID(),
-      ...args,
-    });
-  const write = async (id, args) => {
-    const r = await act(id, args);
-    assert.equal(r.status, "succeeded", JSON.stringify(r));
-    return r;
-  };
-  const advance = (ms) => {
-    now += ms;
-    runtime.gaia.worldFor(fish).advance();
-  };
-  const turn = async (fn) => {
-    const before = calls.length;
-    action = fn;
-    const memory = store.bind(fish);
-    const state = runtime.worldResidents.prepareIdentity(
-      fish,
-      runtime.gaia.worldFor(fish).residentPresence(fish),
-    );
-    memory.setState("@world", {
-      ...state,
-      worldNextWakeAt: now,
-      worldAutonomyAt: now,
-    });
-    runtime.worldResidents.tick();
-    await settle(runtime);
-    if (failure) throw failure;
-    assert.equal(calls.length, before + 1);
-    assert.equal(calls.at(-1).conversation, "@world");
-    return calls.at(-1).prompt;
-  };
-  return { runtime, calls, role, read, act, write, advance, turn };
-}
+import {
+  fish,
+  dragon,
+  cat,
+  ref,
+  society,
+  brief,
+  personalTurns as setup,
+} from "./fixtures/gaia-personal-turn.mjs";
 
 function defer(page, target) {
   const actions = (page.society ?? page).availableActions;

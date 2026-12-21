@@ -236,6 +236,7 @@ export const WORLD_SESSION_TOOLS = Object.freeze(
       ...DESKTOP_SESSION_TOOLS,
       ...GAIA_TOOLS,
       ...GAIA_WORLD_TOOLS,
+      GAIA_INTENTION,
       "subject_inbox_decide",
     ]),
   ].filter(
@@ -305,6 +306,8 @@ export function toolAvailable(
       !WORLD_SESSION_TOOLS.includes(name)
     )
       return false;
+    if (name === GAIA_INTENTION)
+      return gaiaIntentionAvailable(agent, conversation, config);
     if (GAIA_TOOLS.includes(name) || GAIA_WORLD_TOOLS.includes(name))
       return gaiaToolAvailable(agent, name, conversation, config);
     if (WORLD_DESKTOP_TOOLS.includes(name)) return true;

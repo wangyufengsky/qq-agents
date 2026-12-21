@@ -1,4 +1,5 @@
 import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
+import { settleFollow } from "../gaia/follows.mjs";
 import { DisclosureReads } from "./disclosure-reads.mjs";
 import { requestWorldProposalDispatch } from "./world-proposal-dispatch.mjs";
 import { startTypingIndicator } from "./typing-indicator.mjs";
@@ -597,6 +598,8 @@ export class TurnRunner {
         runtime.worldResidents.finishAdmission(ctx);
         if (ctx.postcardNotice && ctx.inputNotSubmitted)
           runtime.gaiaLife.settlePostcard(ctx, "not-submitted");
+        if (ctx.followNotice && ctx.inputNotSubmitted)
+          settleFollow(runtime, ctx, "not-submitted");
         if (ctx.gaiaLifeId)
           runtime.subject.finishLife(
             agentId,

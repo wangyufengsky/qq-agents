@@ -9,6 +9,7 @@ import { creationSceneCommandSchema } from "../gaia/creation-scene-protocol.mjs"
 import { creationCommandSchema } from "../gaia/pack-protocol.mjs";
 import { canActInWorld, commissionPage } from "../gaia/society-role.mjs";
 import { commissionDrafts } from "../gaia/commissions.mjs";
+import { forgetSubmission } from "../gaia/follows.mjs";
 import { editGame, gameSection } from "../gaia/hall-games.mjs";
 import { detailPage, receiptPage } from "../gaia/long-output.mjs";
 import { jsonPart, societyPage } from "../gaia/observation-page.mjs";
@@ -271,15 +272,23 @@ export function gaiaTool(runtime, ctx, name, args) {
         runtime.assertSafeOutput(ctx, social.data.description);
       }
       /** @param {import("../gaia/web-play.mjs").Prepared} [step] */
-      const commit = (step) =>
-        sourcedOutput(
+      const commit = (step) => {
+        const result = runtime.gaia.societyActFor(
+          ctx.agentId,
+          social.data,
+          ctx,
+          step,
+        );
+        forgetSubmission(runtime, ctx.agentId, social.data, result);
+        return sourcedOutput(
           runtime,
           ctx,
           name,
-          runtime.gaia.societyActFor(ctx.agentId, social.data, ctx, step),
+          result,
           available,
           (requestId) => runtime.gaia.societyStatus(ctx.agentId, requestId),
         );
+      };
       if (data.action === "web.act")
         runtime.assertSafeOutput(ctx, data.actionId);
       if (

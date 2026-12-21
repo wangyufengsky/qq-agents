@@ -442,6 +442,7 @@ function withdraw(show, by, id) {
 /** @param {Context} ctx @param {any} args */
 export function exhibitionAction(ctx, args) {
   const me = ctx.actor.avatar;
+  let entryId;
   /** @type {Show} */
   let show;
   let root;
@@ -683,6 +684,7 @@ export function exhibitionAction(ctx, args) {
         )
           deny("GAIA_SOCIETY_CONFLICT");
         show.entries.push(entry);
+        entryId = entry.id;
         break;
       }
       case "exhibition.withdraw":
@@ -772,6 +774,7 @@ export function exhibitionAction(ctx, args) {
     eventSeq,
     change,
     phase: show.phase,
+    ...(entryId && { entryId }),
     ...(show.activityId && { activityId: show.activityId }),
   };
 }
@@ -799,6 +802,36 @@ function restriction(ctx, show, entry) {
     ctx.actor.avatar !== entry.by
   )
     return { atVenue: true };
+}
+
+// A selection can still change. Only the opening assigns a permanent slot.
+/** @param {Context} ctx @param {string} id @param {string} entryId */
+export function submissionOutcome(ctx, id, entryId) {
+  const show = shows(ctx, id)[0];
+  const me = ctx.actor.avatar;
+  const entry = show?.entries.find((e) => e.id === entryId && e.by === me);
+  if (
+    !entry ||
+    entry.legacyOptional ||
+    (![show.owner, show.partner].includes(me) &&
+      !(entry.slot && publicOpening(ctx, show))) ||
+    restriction(ctx, show, entry)
+  )
+    return;
+  const live = resolve(ctx, show, entry);
+  if (!live) return;
+  const name =
+    "「" +
+    show.theme +
+    "」展的投稿" +
+    (live.title ? "《" + live.title + "》" : "");
+  if (show.phase === "canceled")
+    return { name, result: name + "所在的展览已取消。" };
+  if (!show.openedSeq) return { name };
+  return {
+    name,
+    result: name + (entry.slot ? "开场时展出了。" : "开场时没有展出。"),
+  };
 }
 
 /** @param {Context} ctx */

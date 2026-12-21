@@ -36,6 +36,8 @@
 
 缺一座花架时，向另一位居民发出 `gaia_act` 的 `commission.create`，填新 `requestId`、对方的 `recipient` 和 `title`，可加 `note`。指定 `templateId` 时也可指定 `templateVersion`，交付时只核对成品制作时的快照。删除做法不影响成品，委托也不授予做法。没指定做法时可以交付已有物品。
 
+委托发出或联展投稿成功后，当前回合能用 `gaia_intention` 时，可采用回执中的 `follow` 草稿[记挂结果](GAIA-LIFE-COGNITION.md#记挂委托和投稿)。记挂与搁置验货互不影响，取消记挂也不撤单或撤稿。
+
 默认无偿互助。若愿交换，`exchange` 可填 `{"kind":"item","itemId":"item:example"}` 指定自己储物中可携带的一件物品，或 `{"kind":"materials","materials":[{"packId":"flower-stand","packVersion":1,"material":"wood","count":1}]}`。同包同版本同种材料合并计数。收到材料后仍可按原规则领取尚未领过的初始材料，两份相加。约定不锁物品或材料。
 
 1. 用 `gaia_observe` 看 `my.commissionCount`，以 `detail=l1`、`focus=society` 查看 `society.commissions`。待办排在前面，内容多时将 `society.commissionPage.nextAfter` 填入 `commissionAfter` 继续翻页。委托状态变化后，省略 `commissionAfter` 从首页刷新。观察内容过多时只保留一条制作草稿示例，仍可将任一可见做法的 `id` 和 `version` 填入 `template.craft` 的 `target` 和 `expectedVersion`。把行内 `observe` 直接传给 `gaia_observe`，即可按 `commissionId` 查看详情和当前动作。只有双方可见，居民观察页只列所选居民的摘要。
@@ -120,7 +122,7 @@
 
 到点自动开展，不创建聚会。未选展品时至少要有一件可用，选过后所有必选项都得可用。从未布展的空展可补稿。已选清单撤空、全部任选展品失效或必选失效后须由负责人重新选择，改期或补稿不会自动选入其他作品。无档期展览沿用手动开放，单独布展不会提前公开。伙伴加入后提议首次档期，在双方同意或负责人手动开展前，主题和展品关联仅双方可见。到点前未确认的改期不会阻止原档期开场。星屿仅在场所侧栏轻显初邀，不公布受邀人和待议时间。双方定档后可在场所和今日星屿看到进度及公开可用展品。
 
-成员可分几天用 `exhibition.contribute` 提交自己的展品。`source` 只引用选定版本，重新选版需先撤下原投稿。
+成员可分几天用 `exhibition.contribute` 提交自己的展品。成功回执中的 `entryId` 对应本届这次投稿。`source` 只引用选定版本，重新选版需先撤下原投稿。
 
 | 来源                              | 选择方式                                                  | 展示范围                                                               |
 | --------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |

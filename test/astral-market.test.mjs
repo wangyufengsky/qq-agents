@@ -5467,6 +5467,50 @@ test("private postcard reservations retry only before submission and survive exp
   assert.equal(life.personalOpening(next()), "");
 });
 
+test("a landed postcard goes first and preserves the watched commission for the next eligible turn", async (t) => {
+  const prompts = [];
+  const f = await mailFixture(t, async (params) => prompts.push(params.prompt));
+  const { runtime, manage } = f;
+  const act = (id, args) =>
+    runtime.callModelTool(context(runtime, id, "@subject"), "gaia_act", {
+      requestId: randomUUID(),
+      ...args,
+    });
+  const r = await act(a, {
+    action: "commission.create",
+    recipient: b,
+    title: "海风木架",
+    requestId: "ocean",
+  });
+  assert.equal((await manage(r.follow.arguments)).following, true);
+  const closed = await act(b, {
+    action: "commission.respond",
+    target: r.target,
+    expectedVersion: r.version,
+    decision: "decline",
+  });
+  assert.equal(closed.commissionStatus, "declined");
+  f.advance(3 * DAY);
+  const next = async () => {
+    await runtime.wake(a, "@subject", { reasons: [{ reason: "manual" }] });
+    await settle(runtime);
+    return prompts.at(-1);
+  };
+  assert.equal(prompts.length, 0);
+  const first = await next();
+  assert.match(first, /回信已到/);
+  assert.doesNotMatch(first, /你记挂的/);
+  assert.equal(
+    (await manage({ operation: "list" })).follows[0].followUp,
+    "next-eligible-turn",
+  );
+  const second = await next();
+  assert.doesNotMatch(second, /回信已到/);
+  assert.match(second, /你记挂的.*海风木架.*婉拒.*ocean/);
+  assert.doesNotMatch(await next(), /你记挂的|回信已到/);
+  assert.equal(prompts.length, 3);
+});
+
 test("resident postal tools list actual library entries, reject a walking dispatch, and replay a claimed card", async (t) => {
   const f = setup(t);
   const { runtime } = f;
