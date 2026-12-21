@@ -2,6 +2,7 @@
 import { GAIA_INTENTION } from "../tools/names.mjs";
 import { commissionOutcome } from "./commissions.mjs";
 import { submissionOutcome } from "./exhibitions.mjs";
+import { societyReceipt } from "./society.mjs";
 import { requireActor, state as worldState } from "./society-state.mjs";
 
 /** @typedef {{worldId:string,generation:string,requestId:string,turnId?:string}} Ref */
@@ -47,6 +48,7 @@ function scopeFor(runtime, agentId, ctx) {
     ).includes("gaia_observe");
   return {
     runtime,
+    world,
     agentId,
     memory,
     state,
@@ -65,13 +67,24 @@ function save(scope, all = scope.all) {
   scope.memory.setState("@subject", scope.state);
 }
 
-/** @param {Scope} scope @param {string} requestId */
-function receiptFor({ runtime, agentId }, requestId) {
-  try {
-    return runtime.gaia.societyStatus(agentId, requestId);
-  } catch {
-    // One lost audience must not hide unrelated receipts.
-  }
+// Apply the same location check as societyStatus once per snapshot. The
+// audience of each original receipt is still checked independently.
+/** @template T @param {Scope} scope @param {(get:(requestId:string)=>any)=>T} read @returns {T} */
+function readReceipts({ world, agentId, social }, read) {
+  return world.readSnapshot(() => {
+    try {
+      world.observe(agentId);
+    } catch {
+      return read(() => undefined);
+    }
+    return read((requestId) => {
+      try {
+        return societyReceipt(social.db, social.actor.avatar, requestId);
+      } catch {
+        // One lost audience must not hide unrelated receipts.
+      }
+    });
+  });
 }
 
 /** @param {Scope} scope @param {any} receipt
@@ -178,7 +191,7 @@ export function changeFollow(runtime, ctx, operation, requestId) {
       );
     return { requestId, following: false };
   }
-  const receipt = receiptFor(scope, requestId);
+  const receipt = readReceipts(scope, (get) => get(requestId));
   const detail = outcome(scope, receipt);
   if (!detail) {
     if (ref) return { requestId, ...unavailable(ref) };
@@ -196,18 +209,27 @@ export function changeFollow(runtime, ctx, operation, requestId) {
   return { requestId, ...choice(scope, receipt, ref, detail) };
 }
 
-/** @param {any} runtime @param {any} ctx */
-export function listFollows(runtime, ctx) {
+/** @param {any} runtime @param {any} ctx @param {string} [fromRequestId] */
+export function listFollows(runtime, ctx, fromRequestId) {
   const scope = scopeFor(runtime, ctx.agentId, ctx);
-  return scope.refs.map((ref) => {
-    const { requestId } = ref;
-    const receipt = receiptFor(scope, requestId);
-    const detail = outcome(scope, receipt);
-    return {
-      requestId,
-      ...(detail ? choice(scope, receipt, ref, detail) : unavailable(ref)),
-    };
-  });
+  if (!scope.refs.length) return [];
+  const start = fromRequestId
+    ? Math.max(
+        0,
+        scope.refs.findIndex((r) => r.requestId === fromRequestId),
+      )
+    : 0;
+  return readReceipts(scope, (get) =>
+    scope.refs.slice(start).map((ref) => {
+      const { requestId } = ref;
+      const receipt = get(requestId);
+      const detail = outcome(scope, receipt);
+      return {
+        requestId,
+        ...(detail ? choice(scope, receipt, ref, detail) : unavailable(ref)),
+      };
+    }),
+  );
 }
 
 /** @param {any} runtime @param {string} agentId @param {any} command @param {any} result */
@@ -222,15 +244,18 @@ export function forgetSubmission(runtime, agentId, command, result) {
     return;
   const scope = scopeFor(runtime, agentId);
   // Replaying a departure must not remove a newer submission after rejoining.
-  const removed = scope.refs.filter((ref) => {
-    const receipt = receiptFor(scope, ref.requestId);
-    return (
-      receipt?.action === "exhibition.contribute" &&
-      receipt.target === result.target &&
-      receipt.eventSeq < result.eventSeq &&
-      (!command.contributionId || receipt.entryId === command.contributionId)
-    );
-  });
+  if (!scope.refs.length) return;
+  const removed = readReceipts(scope, (get) =>
+    scope.refs.filter((ref) => {
+      const receipt = get(ref.requestId);
+      return (
+        receipt?.action === "exhibition.contribute" &&
+        receipt.target === result.target &&
+        receipt.eventSeq < result.eventSeq &&
+        (!command.contributionId || receipt.entryId === command.contributionId)
+      );
+    }),
+  );
   if (removed.length)
     save(
       scope,
@@ -241,38 +266,41 @@ export function forgetSubmission(runtime, agentId, command, result) {
 /** @param {any} runtime @param {any} ctx */
 export function followNotice(runtime, ctx) {
   const scope = scopeFor(runtime, ctx.agentId);
-  for (const ref of scope.refs) {
-    if (ctx.followNotice ? ref.turnId !== ctx.turnId : ref.turnId) continue;
-    const receipt = receiptFor(scope, ref.requestId);
-    const detail = outcome(scope, receipt);
-    if (!detail?.result) continue;
-    // Persist before dispatch. A crash can leave an uncertain presentation,
-    // which remains available for a manual read or cancellation.
-    if (!ref.turnId) {
-      ref.turnId = ctx.turnId;
-      save(scope);
+  if (!scope.refs.length) return;
+  return readReceipts(scope, (get) => {
+    for (const ref of scope.refs) {
+      if (ctx.followNotice ? ref.turnId !== ctx.turnId : ref.turnId) continue;
+      const receipt = get(ref.requestId);
+      const detail = outcome(scope, receipt);
+      if (!detail?.result) continue;
+      // Persist before dispatch. A crash can leave an uncertain presentation,
+      // which remains available for a manual read or cancellation.
+      if (!ref.turnId) {
+        ref.turnId = ctx.turnId;
+        save(scope);
+      }
+      ctx.followNotice = {
+        included: true,
+        worldId: receipt.worldId,
+        target: receipt.target,
+        followResult: detail.result,
+      };
+      const read = (
+        ctx.allowedTools ?? runtime.agent(ctx.agentId).tools
+      ).includes("gaia_action_status")
+        ? "用 gaia_action_status 回看"
+        : "原操作";
+      return {
+        target: receipt.target,
+        text:
+          "你记挂的" +
+          detail.result.replace(/\s+/gu, " ") +
+          read +
+          " " +
+          JSON.stringify({ requestId: ref.requestId }),
+      };
     }
-    ctx.followNotice = {
-      included: true,
-      worldId: receipt.worldId,
-      target: receipt.target,
-      followResult: detail.result,
-    };
-    const read = (
-      ctx.allowedTools ?? runtime.agent(ctx.agentId).tools
-    ).includes("gaia_action_status")
-      ? "用 gaia_action_status 回看"
-      : "原操作";
-    return {
-      target: receipt.target,
-      text:
-        "你记挂的" +
-        detail.result.replace(/\s+/gu, " ") +
-        read +
-        " " +
-        JSON.stringify({ requestId: ref.requestId }),
-    };
-  }
+  });
 }
 
 /** @param {any} runtime @param {any} ctx @param {"presented"|"not-submitted"} result */

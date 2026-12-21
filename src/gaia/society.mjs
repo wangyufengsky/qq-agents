@@ -139,15 +139,19 @@ function visibleReceipt(db, avatar, result) {
 
 /** @param {{db:import("node:sqlite").DatabaseSync}} world @param {string} agentId @param {string} requestId */
 export function societyActionStatus(world, agentId, requestId) {
-  return read(world.db, () => {
-    const avatar = requireActor(world.db, agentId).avatar;
-    const prior = priorReceipt(world.db, avatar, requestId);
-    if (!prior) return undefined;
-    const result = JSON.parse(String(prior.result));
-    return result.domain === "society"
-      ? visibleReceipt(world.db, avatar, result)
-      : undefined;
-  });
+  return read(world.db, () =>
+    societyReceipt(world.db, requireActor(world.db, agentId).avatar, requestId),
+  );
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {string} avatar @param {string} requestId */
+export function societyReceipt(db, avatar, requestId) {
+  const prior = priorReceipt(db, avatar, requestId);
+  if (!prior) return undefined;
+  const result = JSON.parse(String(prior.result));
+  return result.domain === "society"
+    ? visibleReceipt(db, avatar, result)
+    : undefined;
 }
 
 /** @param {import("./kernel.mjs").WorldKernel} world @param {string} agentId @param {unknown} input @param {{eligibleAgentIds?:string[],authorize?:()=>void,readAssets?:import("./websites.mjs").ReadAssets,webStep?:import("./web-play.mjs").Prepared,exhibit?:import("./exhibitions.mjs").Access}} [options] */

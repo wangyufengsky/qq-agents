@@ -52,7 +52,13 @@
 { "operation": "follow", "requestId": "rack-1" }
 ```
 
-这里填原请求号，不用再取新号。忽略草稿也不影响委托。回执的 `following` 表示是否仍然记挂，改用 `unfollow` 和同一请求号就能取消记挂。重复操作只保留一份选择，不会重做或撤回原事。用 `gaia_action_status` 重查原请求可看到当前可用的草稿或结果。主人格的 `list` 也会列出自己的 `follows`。清单太长时会简写成请求号，`moreFollows` 表示还有几项未列出。计划若只列出 `id`，用 `read` 看详情。
+这里填原请求号，不用再取新号。忽略草稿也不影响委托。回执的 `following` 表示是否仍然记挂，改用 `unfollow` 和同一请求号就能取消记挂。重复操作只保留一份选择，不会重做或撤回原事。用 `gaia_action_status` 重查原请求可看到当前可用的草稿或结果。
+
+主人格用 `gaia_intention` 的 `list` 查看自己的 `follows`。清单较长时尽量保留名称，空间不足就只列请求号。想看其中一件，用原 `requestId` 调 `gaia_action_status`。计划若只列出 `id`，用 `read` 看详情。
+
+如果回执还有 `next`，把它原样交给 `gaia_intention` 即可继续。它用 `fromRequestId` 指向下一页第一件记挂，`moreFollows` 是剩余数量。可以先取消前一页的某件事，再接着看。翻页不会取消记挂，也不会把只列名称或编号的结果算作已经得知。
+
+旧的 `list` 调用仍可直接使用。如果后端保留了旧版主人格的工具参数，升级后首次使用主人格时可能发生一次正常的会话交接。个人计划和记挂保存在角色记忆里，交接后仍可查看。世界回合的操作参数保持原样。
 
 收到记挂草稿后，由居民自己决定是否采用。已记挂时 `following` 才为真。原动作上的 `commissionStatus`、`phase` 保留当时的状态，当前进展看 `currentStatus`，已知结果看 `followResult`。有 `observe` 时可直接交给 `gaia_observe`。
 

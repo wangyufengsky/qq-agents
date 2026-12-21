@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { SessionPreparationFailure } from "../src/backends/turn-failure.mjs";
+import { followNotice } from "../src/gaia/follows.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { GAIA_INTENTION } from "../src/tools/names.mjs";
 import { context, settle } from "./helpers.mjs";
@@ -341,9 +342,89 @@ test("a crowded subject list keeps plans and original request IDs on the inline 
     page.follows.map((x) => x.requestId),
     ids,
   );
+  assert.ok(
+    page.follows.every((x) => x.name?.includes(runtime.agent(dragon).name)),
+  );
   const last = await status(ids.at(-1));
   assert.deepEqual(last.follow.arguments, unfollow(ids.at(-1)));
   assert.equal((await intent(last.follow.arguments)).following, false);
+});
+
+test("a compact list drops canceled requests and can reach the last follow without discarding plans", async (t) => {
+  const { runtime, write, intent, status } = setup(t);
+  const subject = () => context(runtime, fish, "@subject");
+  const [spec] = scopedCatalog(runtime, subject(), {
+    names: [GAIA_INTENTION],
+  }).tools;
+  const listSpec = spec.inputSchema.oneOf.find(
+    (s) => s.properties.operation.const === "list",
+  );
+  assert.ok(listSpec.properties.fromRequestId);
+  const plans = [];
+  for (let i = 0; i < 100; i++) {
+    const plan = await intent(
+      { operation: "create", goal: "雨后去花园看一看" + i },
+      subject(),
+    );
+    plans.unshift(plan.id);
+  }
+  const ids = [];
+  for (let i = 0; i < 40; i++) {
+    const id = ("rack-" + i + "-").padEnd(128, "b");
+    const receipt = await write(fish, order(id));
+    await intent(receipt.follow.arguments);
+    ids.push(id);
+  }
+  const page = await inlineGaia(
+    runtime,
+    subject(),
+    { operation: "list" },
+    GAIA_INTENTION,
+    () => intent(unfollow(ids.shift())),
+  );
+  const seen = page.follows.map((x) => x.requestId);
+  assert.equal(seen[0], ids[0]);
+  assert.deepEqual(
+    page.intentions.map((x) => x.id),
+    plans,
+  );
+  assert.equal(page.moreFollows, ids.length - seen.length);
+  assert.match(spec.description, /next/);
+  assert.equal(page.next.operation, "list");
+  // Removing something on the previous page must not skip a pending request.
+  await intent(unfollow(seen[0]));
+  let next = page.next;
+  while (next) {
+    const part = await intent(next, subject());
+    assert.ok(part.follows.length && seen.length < ids.length);
+    seen.push(...part.follows.map((x) => x.requestId));
+    next = part.next;
+  }
+  assert.deepEqual(seen, ids);
+  const last = await status(seen.at(-1));
+  assert.equal(
+    (await intent(last.follow.arguments, subject())).following,
+    false,
+  );
+  assert.equal(
+    (await intent({ operation: "read", id: plans[0] }, subject())).intention
+      .goal,
+    "雨后去花园看一看99",
+  );
+});
+
+test("a list and an opening each check the scene at most once for a batch of requests", async (t) => {
+  const { write, intent, world, list, runtime, role } = setup(t);
+  for (let i = 0; i < 16; i++) {
+    const receipt = await write(fish, order("rack-" + i));
+    await intent(receipt.follow.arguments);
+  }
+  const observation = t.mock.method(world(), "observeWith");
+  assert.equal((await list()).follows.length, 16);
+  assert.ok(observation.mock.callCount() <= 1);
+  observation.mock.resetCalls();
+  assert.equal(followNotice(runtime, role(fish)), undefined);
+  assert.ok(observation.mock.callCount() <= 1);
 });
 
 test("a stale suggestion never hides the encoded receipt and a disabled tool has no executable draft", async (t) => {
