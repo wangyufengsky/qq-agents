@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { SessionPreparationFailure } from "../src/backends/turn-failure.mjs";
+import { habitatClientView } from "../src/gaia/client-view.mjs";
 import { followNotice } from "../src/gaia/follows.mjs";
 import { scopedCatalog } from "../src/tools/catalog.mjs";
 import { GAIA_INTENTION } from "../src/tools/names.mjs";
@@ -797,6 +798,65 @@ test("a missing unselected work stays unknown but its reminder can be canceled i
   assert.equal((await f.status("visible")).currentStatus, "open");
 });
 
+test("only a curator gets an actionable draft for a visible unsubmitted work, even after an item moves", async (t) => {
+  const f = setup(t);
+  const work = await placed(f);
+  const invitation = await f.write(dragon, { ...show, recipient: fish });
+  const offers = async (ctx = f.role(fish)) =>
+    (
+      await inlineGaia(f.runtime, ctx, { section: "exhibitions" })
+    ).society.availableActions.filter(
+      (d) => d.action === "exhibition.contribute",
+    );
+  assert.deepEqual(await offers(), []);
+  assert.deepEqual(await offers(f.role(dragon)), []);
+  const accepted = await f.write(fish, {
+    action: "exhibition.respond",
+    ...ref(invitation),
+    decision: "accept",
+  });
+  const readOnly = f.role(fish);
+  readOnly.allowedTools = ["gaia_observe"];
+  assert.deepEqual(await offers(readOnly), []);
+  const [draft] = await offers();
+  assert.deepEqual(draft, {
+    action: "exhibition.contribute",
+    ...ref(accepted),
+    source: work,
+  });
+  const inventory = await inlineGaia(f.runtime, f.role(fish), {
+    section: "items",
+  });
+  assert.deepEqual(
+    inventory.society.availableActions.find(
+      (d) => d.action === "exhibition.contribute",
+    ),
+    draft,
+  );
+  const { view } = habitatClientView(f.runtime, fish);
+  assert.equal(view.society.exhibitions[0].id, invitation.target);
+  assert.ok(view.society.items.some((item) => item.id === work.id));
+  assert.doesNotMatch(JSON.stringify(view), /exhibition\.contribute/);
+  const sent = await f.write(fish, draft);
+  const stored = await storeWork(f, work);
+  const moved = await f.write(fish, {
+    action: "item.place",
+    ...ref(stored),
+    placement: "public",
+  });
+  assert.deepEqual(await offers(), []);
+  const removed = await f.write(fish, {
+    action: "exhibition.withdraw",
+    ...ref(sent),
+    contributionId: sent.entryId,
+  });
+  const [fresh] = await offers();
+  assert.equal(fresh.source.version, moved.version);
+  assert.equal(fresh.expectedVersion, removed.version);
+  await f.write(dragon, { action: "exhibition.close", ...ref(removed) });
+  assert.deepEqual(await offers(), []);
+});
+
 test("leaving with a contribution keeps only the right to the visible public slot", async (t) => {
   const f = setup(t);
   const work = await placed(f);
@@ -840,14 +900,30 @@ for (const selected of [false, true])
       const made = await f.write(fish, show);
       let a, b;
       await f.turn(async ({ callTool }) => {
-        a = await callTool("gaia_act", post(made, first, "entry-a"));
+        const send = async (source, requestId) => {
+          const page = await callTool("gaia_observe", {
+            section: "exhibitions",
+          });
+          const drafts = page.society.availableActions.filter(
+            (d) =>
+              d.action === "exhibition.contribute" && d.target === made.target,
+          );
+          const d = drafts.find((x) => x.source.id === source.id);
+          assert.ok(d, "the show should offer the resident's displayed work");
+          assert.deepEqual(d.source, source);
+          assert.equal(d.expectedVersion, page.society.exhibitions[0].version);
+          if (source === second)
+            assert.ok(!drafts.some((x) => x.source.id === first.id));
+          return callTool("gaia_act", { ...d, requestId });
+        };
+        a = await send(first, "entry-a");
         assert.deepEqual(a.follow.arguments, follow("entry-a"));
         assert.match(a.follow.label, /开场时有没有展出/);
         assert.equal(
           (await callTool(a.follow.tool, a.follow.arguments)).following,
           true,
         );
-        b = await callTool("gaia_act", post(a, second, "entry-b"));
+        b = await send(second, "entry-b");
         assert.ok(a.entryId && b.entryId);
         assert.notEqual(a.entryId, b.entryId);
         const again = await callTool("gaia_action_status", {
@@ -993,7 +1069,25 @@ test("old, invisible and unauthorized submissions keep the successful receipt wi
   let sent;
   await f.turn(async ({ tools, callTool }) => {
     assert.ok(!tools.some((x) => x.name === GAIA_INTENTION));
-    sent = await callTool("gaia_act", post(made, work, "old"));
+    assert.match(
+      tools.find((x) => x.name === "gaia_observe").description,
+      /exhibitions.*items.*投稿草稿/,
+    );
+    assert.match(
+      tools.find((x) => x.name === "gaia_act").description,
+      /exhibition\.contribute 草稿.*requestId/,
+    );
+    const { society } = await callTool("gaia_observe", {
+      section: "exhibitions",
+    });
+    const draft = society.availableActions.find(
+      (d) =>
+        d.action === "exhibition.contribute" &&
+        d.target === made.target &&
+        d.source.id === work.id,
+    );
+    assert.ok(draft);
+    sent = await callTool("gaia_act", { ...draft, requestId: "old" });
     assert.equal(sent.status, "succeeded");
     assert.ok(sent.entryId);
     assert.equal(sent.follow, undefined);

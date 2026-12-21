@@ -15,7 +15,7 @@ import {
   pendingGroupDecision,
   withGroupRevision,
 } from "./groups.mjs";
-import { exhibitionAction, exhibitions } from "./exhibitions.mjs";
+import { exhibitionAction, exhibitionView } from "./exhibitions.mjs";
 import { standAction, standLoans } from "./stand-loans.mjs";
 import { careAction, careRequests } from "./care-requests.mjs";
 import { appointmentAction, appointments } from "./appointments.mjs";
@@ -400,7 +400,7 @@ function recentFacts(ctx, gameRoomIds) {
   return projectFacts(page, actor);
 }
 
-/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {shelf?:ReturnType<typeof displayShelf>,groups:ReturnType<typeof groupsFor>,commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitions>}} view @param {string[]} [eligible] */
+/** @param {import("./society-state.mjs").Context & {exhibit?:import("./exhibitions.mjs").Access}} ctx @param {ReturnType<typeof activityView> & ReturnType<typeof itemsView> & {shelf?:ReturnType<typeof displayShelf>,groups:ReturnType<typeof groupsFor>,commissions:ReturnType<typeof commissions>,templates:ReturnType<typeof templatesFor>,proposals:ReturnType<typeof proposalsView>,appointments:ReturnType<typeof appointments>,careRequests:ReturnType<typeof careRequests>,standLoans:ReturnType<typeof standLoans>,exhibitions:ReturnType<typeof exhibitionView>["exhibitions"]}} view @param {string[]} [eligible] */
 function drafts(
   ctx,
   {
@@ -700,19 +700,24 @@ export function societyView(
     };
     const canAct = !current.paused && !readOnly;
     const shelf = displayShelf({ ...ctx, exhibit }, actor.place, actor.avatar);
+    const inventory = itemsView(ctx, itemAfter);
+    const { exhibitions, submissions } = exhibitionView(
+      { ...ctx, exhibit },
+      canAct ? inventory.items : [],
+    );
     const result = {
       ...(shelf && { shelf }),
       commissions: commissions({ ...ctx, exhibit }),
       games: hallGames(current.db, actor.place, actor.avatar, !canAct),
       websites: websites(current.db, actor.place, actor.avatar),
       templates: templatesFor(current.db, actor.avatar),
-      exhibitions: exhibitions({ ...ctx, exhibit }),
+      exhibitions,
       groups: groupsFor({ ...ctx, exhibit }),
       careRequests: careRequests(ctx),
       standLoans: standLoans(ctx),
       appointments: appointments(ctx),
       ...activityView(ctx),
-      ...itemsView(ctx, itemAfter),
+      ...inventory,
       proposals: proposalsView(ctx),
       history: recentFacts(ctx, gameRoomIds),
     };
@@ -723,9 +728,13 @@ export function societyView(
     const actions = canAct
       ? drafts({ ...ctx, exhibit }, result, eligibleAgentIds)
       : [];
+    // Optional submissions must leave room for all existing decisions and recipes.
+    const menu = paged ? actions : actionMenu(actions);
     return {
       ...result,
-      availableActions: paged ? actions : actionMenu(actions),
+      availableActions: menu.concat(
+        paged ? submissions : submissions.slice(0, 64 - menu.length),
+      ),
       ...(canAct &&
         eligibleAgentIds && {
           starters: [

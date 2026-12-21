@@ -348,7 +348,7 @@ test("a reschedule can wait without changing the agreed time or anyone else's de
 });
 
 test("a deferred invitation follows its own ID, including when the gathering fills up or ends", async (t) => {
-  const { read, write, act, advance } = setup(t);
+  const { runtime, role, read, write, act, advance } = setup(t);
   const invite = async () => {
     const event = await write(cat, {
       action: "activity.create",
@@ -368,19 +368,52 @@ test("a deferred invitation follows its own ID, including when the gathering fil
   const draft = defer(initial, target);
   assert.equal(draft.kind, "invitation");
   assert.equal((await act(dragon, draft)).status, "rejected");
-  await write(fish, draft);
+  const yes = initial.society.availableActions.find(
+    (d) => d.target === target && d.decision === "accept",
+  );
+  assert.ok(yes);
+  const viewer = role(fish);
+  const offered = await runtime.callTool(viewer, "gaia_observe", society, {
+    deferInput: true,
+  });
   const joined = await write(dragon, {
     action: "activity.join",
     target: activityId,
     expectedVersion: activityVersion,
   });
+  const filled = {
+    ...initial.society.invitations[0],
+    canAccept: false,
+    full: true,
+  };
+  for (const page of [
+    await runtime.directToolOutput(viewer, offered),
+    await inlineGaia(runtime, role(fish), { section: "invitations" }),
+  ]) {
+    assert.deepEqual(page.society.invitations, [filled]);
+    const choices = page.society.availableActions.filter(
+      (d) => d.target === target && d.action === "activity.respond",
+    );
+    assert.deepEqual(
+      choices.map((d) => d.decision),
+      ["decline"],
+    );
+    assert.deepEqual(defer(page, target), draft);
+  }
+  assert.equal((await act(fish, yes)).reason, "GAIA_SOCIETY_CAPACITY");
+  await write(fish, draft);
   const full = await read();
-  assert.deepEqual(full.society.invitations, [
-    { ...initial.society.invitations[0], deferred: true },
-  ]);
+  assert.deepEqual(full.society.invitations, [{ ...filled, deferred: true }]);
+  assert.ok(
+    !full.society.availableActions.some(
+      (d) => d.target === target && d.decision === "accept",
+    ),
+  );
   await write(dragon, { action: "activity.leave", ...ref(joined) });
   const free = await read();
-  assert.equal(free.society.invitations[0].deferred, true);
+  assert.deepEqual(free.society.invitations, [
+    { ...initial.society.invitations[0], deferred: true },
+  ]);
   assert.ok(
     free.society.availableActions.some(
       (d) => d.target === target && d.decision === "accept",

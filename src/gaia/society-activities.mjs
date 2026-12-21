@@ -472,13 +472,20 @@ export function activityView(ctx) {
     .map(
       (
         /** @type {{id:string,version:number,activityId:string,kind:string,placeId:string,dueMs:number}} */ entry,
-      ) => ({
-        ...entry,
-        canAccept: entry.placeId === actor.place,
-        ...(ctx.deferred?.get(entry.id) === entry.version && {
-          deferred: true,
-        }),
-      }),
+      ) => {
+        const here = activities.find(
+          (/** @type {{id:string}} */ a) => a.id === entry.activityId,
+        );
+        const full = here && here.occupied >= here.capacity;
+        return {
+          ...entry,
+          canAccept: !!here && !full,
+          ...(full && { full: true }),
+          ...(ctx.deferred?.get(entry.id) === entry.version && {
+            deferred: true,
+          }),
+        };
+      },
     );
   return { activities, invitations };
 }

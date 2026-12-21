@@ -177,6 +177,8 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
   const chosen = candidates
     .sort(
       (a, b) =>
+        // QQ continuations are attached only after choosing the two people.
+        Number(b.speech >= 0) - Number(a.speech >= 0) ||
         Number(b.hasContent) - Number(a.hasContent) ||
         b.speech - a.speech ||
         Number(b.meeting) - Number(a.meeting) ||
