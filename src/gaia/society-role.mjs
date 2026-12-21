@@ -342,14 +342,16 @@ export function societyDelivery(runtime, ctx, variant, query) {
       ...receiptChoice(runtime, ctx, output),
     });
     let sent = "";
+    let presented = output;
     return [
       {
         ...variant,
         render() {
-          const value = project();
-          sent = JSON.stringify(value);
-          return value;
+          presented = project();
+          sent = JSON.stringify(presented);
+          return presented;
         },
+        commit: () => variant.commit(false, undefined, presented),
         current: () =>
           variant.current() && (!sent || sent === JSON.stringify(project())),
       },
@@ -509,22 +511,27 @@ export function societyDelivery(runtime, ctx, variant, query) {
       mode === "inbox" ||
       (query && (mode === "single" || mode === "section"));
     const current = isolated && query ? query.current : variant.current;
-    let delivered = false;
+    let delivered = output;
     let sent = "";
     return {
       ...variant,
       overflowOnly: mode === "guide",
       render() {
         const value = project();
-        delivered = Boolean(value.game);
+        delivered = value;
         sent = JSON.stringify(value);
         return value;
       },
       current: () =>
         current(exhibits) && (!sent || sent === JSON.stringify(project())),
       commit: isolated
-        ? undefined
-        : () => variant.commit(delivered && Boolean(project().game), exhibits),
+        ? variant.recordResults && (() => variant.recordResults(delivered))
+        : () =>
+            variant.commit(
+              Boolean(delivered.game && project().game),
+              exhibits,
+              delivered,
+            ),
     };
   };
   if (query) {

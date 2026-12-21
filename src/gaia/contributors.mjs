@@ -1,6 +1,7 @@
 // @ts-check
 import { propertyGiftRef } from "./property-gift-evidence.mjs";
 import { propertyPrincipalKey } from "./property-ownership.mjs";
+import { societyEventsFor } from "./society.mjs";
 import { societyFact } from "../memory/world-experience.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -9,17 +10,54 @@ import { societyFact } from "../memory/world-experience.mjs";
 /** @typedef {"giver"|"recipient"|"requester"|"maker"} Role */
 /** @typedef {{coActors?:Resident[],workId?:string,openingSeq?:number,counterpart?:Resident & {role:Role}}} Attribution */
 
-// A group revision has many readers and request IDs are local to each actor.
-// Only a successful receipt for this very revision identifies its editor.
-/** @param {Db} db @param {Fact} fact */
-function contributors(db, fact) {
-  const edits = `SELECT m.avatar,json_extract(r.result,'$.workId') workId
+const edits = `SELECT e.seq,m.avatar,json_extract(r.result,'$.workId') workId
     FROM society_event_audiences a JOIN events e USING(seq)
     JOIN society_event_members m USING(seq)
     JOIN avatar_receipts r ON r.avatar_id=m.avatar AND r.request_id=e.request_id
     WHERE e.type='society.group.revised' AND json_valid(r.result)
     AND json_extract(r.result,'$.status')='succeeded' AND json_extract(r.result,'$.eventSeq')=e.seq
     AND json_extract(r.result,'$.action') IN ('group.share','group.edit')`;
+
+// The first private opening revision pins both organizers, even away from
+// the venue. A later handover must not turn a successor into a co-organizer.
+/** @param {{db:Db}} world @param {string} agentId @param {string[]} targets
+ * @param {{id:string,version:number}|undefined} work */
+export function presentedContributions(world, agentId, targets, work) {
+  const { db } = world;
+  const rows = targets.length
+    ? db
+        .prepare(
+          `
+ SELECT min(e.seq) AS seq FROM society_event_audiences a JOIN events e USING(seq)
+ WHERE a.target IN (SELECT value FROM json_each(?)) AND
+ ((e.type='society.commission.revised' AND json_extract(e.payload,'$.status')='fulfilled') OR
+  (e.type='society.exhibition.revised' AND json_extract(e.payload,'$.phase')='open'))
+ GROUP BY a.target`,
+        )
+        .all(JSON.stringify(targets))
+    : [];
+  if (work && work.version > 1) {
+    const edit = db
+      .prepare(
+        edits +
+          ` AND json_extract(r.result,'$.action')='group.edit'
+     AND json_extract(r.result,'$.workId')=? AND json_extract(r.result,'$.version')=?`,
+      )
+      .get(work.id, work.version);
+    if (edit) rows.push(edit);
+  }
+  return rows.flatMap(({ seq }) => {
+    const fact = societyFact(
+      societyEventsFor(world, agentId, Number(seq) - 1, 1).events[0],
+    );
+    return fact?.seq === seq && fact.relation === "participant" ? [fact] : [];
+  });
+}
+
+// A group revision has many readers and request IDs are local to each actor.
+// Only a successful receipt for this very revision identifies its editor.
+/** @param {Db} db @param {Fact} fact */
+function contributors(db, fact) {
   const change = db.prepare(edits + " AND a.seq=?").get(fact.seq);
   if (typeof change?.workId !== "string" || !change.workId) return;
   // Most group events are invitations, replies or manual changes. Look for

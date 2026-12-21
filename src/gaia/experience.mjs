@@ -1,7 +1,11 @@
 // @ts-check
 import { receiptPage } from "./long-output.mjs";
 import { societyDelivery } from "./society-role.mjs";
-import { personalContribution } from "./contributors.mjs";
+import { requireActor } from "./society-state.mjs";
+import {
+  personalContribution,
+  presentedContributions,
+} from "./contributors.mjs";
 import { legacyGardenReplay } from "./property-economy.mjs";
 import { offerGardenSurprises } from "./garden-observations.mjs";
 import {
@@ -316,7 +320,7 @@ function societyFacts(value) {
 function societyExperience(fact) {
   return {
     key: ["society", fact.seq],
-    body: `在模拟世界的社区历史中${fact.relation === "participant" ? "确认自己参与的事实" : "看到公共事实"}：${fact.type}。`,
+    body: `在模拟世界的社区中${fact.relation === "participant" ? "确认自己参与的事实" : "看到公共事实"}：${fact.type}。`,
     payload: { societyFact: fact, eventSeq: fact.seq },
   };
 }
@@ -601,6 +605,97 @@ function experienceDedupe(memory, worldId, entry, avatarId) {
   return experienceKey([...key, avatarId]);
 }
 
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {string} worldId
+ * @param {number|undefined} logicalMs @param {ExperienceEntry} entry @param {unknown} observedAvatarId @param {number} now */
+function appendExperience(
+  runtime,
+  ctx,
+  tool,
+  worldId,
+  logicalMs,
+  entry,
+  observedAvatarId,
+  now,
+) {
+  const memory = runtime.memory.bind(ctx.agentId);
+  const connectionId = runtime.agent(ctx.agentId).connectionId;
+  const source = societyFact(entry.payload.societyFact);
+  const link =
+    source &&
+    personalContribution(runtime, ctx.agentId, worldId, entry.payload);
+  memory.append({
+    dedupe: experienceDedupe(memory, worldId, entry, observedAvatarId),
+    kind: "gaia.experience",
+    direction: "internal",
+    origin: "gaia",
+    status: "observed",
+    conversation: "@gaia",
+    connectionId,
+    observedAt: new Date(now).toISOString(),
+    body: entry.body,
+    payload: {
+      worldId,
+      logicalMs,
+      tool,
+      ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
+      ...entry.payload,
+      ...link?.attribution,
+      ...((entry.payload.societyFact || entry.payload.objectSource) &&
+      typeof observedAvatarId === "string"
+        ? { observedAvatarId }
+        : {}),
+    },
+  });
+}
+
+// Resolve only facts stated on the delivered page. A pointer or a clipped
+// result never stands in for the resident seeing the underlying work.
+/** @param {any} value */
+export function presentedSources(value) {
+  if (!value) return;
+  const targets = [];
+  for (const row of value.follows ?? [value])
+    if (row.followResult && row.target) targets.push(row.target);
+  for (const row of value.society?.commissions ??
+    (value.commission ? [value.commission] : []))
+    if (row.status === "fulfilled") targets.push(row.id);
+  for (const row of value.society?.exhibitions ?? [])
+    if (row.phase === "open" || row.phase === "ended") targets.push(row.id);
+  const work =
+    value.groupWork ??
+    (value.action === "group.edit" && value.latest?.content
+      ? value.latest
+      : undefined);
+  if (targets.length || work) return { targets, work };
+}
+
+/** @param {any} runtime @param {any} ctx @param {string} tool @param {string} worldId @param {any} value */
+export function recordPresentedResults(runtime, ctx, tool, worldId, value) {
+  const sources = presentedSources(value);
+  if (!sources) return;
+  const { targets, work } = sources;
+  const world = runtime.gaia.boundWorld(ctx.agentId);
+  if (!world || world.clockState().worldId !== worldId) return;
+  const { avatar } = requireActor(world.db, ctx.agentId);
+  for (const fact of presentedContributions(
+    world,
+    ctx.agentId,
+    targets,
+    work,
+  )) {
+    appendExperience(
+      runtime,
+      ctx,
+      tool,
+      worldId,
+      fact.atMs,
+      societyExperience(fact),
+      avatar,
+      runtime.now(),
+    );
+  }
+}
+
 /** @param {any} runtime @param {any} ctx @param {string} tool @param {any} projection @param {(exhibitions?:any[])=>boolean} current
  * @param {SocietyFact[]} facts @param {ExperienceEntry[]} entries
  * @param {{worldId:string,logicalMs?:number,avatar?:{id:string},place?:{id:string},astral?:ReturnType<typeof import("./observe-compact.mjs").localAstralView>}} [scope]
@@ -658,9 +753,14 @@ function stageExperiences(
       value: projection,
       expected,
       current: authorized,
+      recordResults:
+        presentedSources(expected) &&
+        ((/** @type {any} */ shown) =>
+          recordPresentedResults(runtime, ctx, tool, worldId, shown)),
       commit(
         gameDelivered = false,
         /** @type {any[]|undefined} */ exhibitions = undefined,
+        presented = expected,
       ) {
         if (!authorized(exhibitions)) return false;
         const memory = runtime.memory.bind(ctx.agentId);
@@ -689,7 +789,7 @@ function stageExperiences(
               .get(ctx.agentId)?.entity_id
           : undefined;
         memory.store.transaction(() => {
-          const connectionId = runtime.agent(ctx.agentId).connectionId;
+          recordPresentedResults(runtime, ctx, tool, worldId, presented);
           // A replay without a live game is still a valid receipt, but not a
           // fresh experience. Solved facts are independent of the current run.
           const actions =
@@ -717,42 +817,16 @@ function stageExperiences(
                 continue;
               }
             }
-            const link =
-              source &&
-              personalContribution(
-                runtime,
-                ctx.agentId,
-                worldId,
-                entry.payload,
-              );
-            memory.append({
-              dedupe: experienceDedupe(
-                memory,
-                worldId,
-                entry,
-                observedAvatarId,
-              ),
-              kind: "gaia.experience",
-              direction: "internal",
-              origin: "gaia",
-              status: "observed",
-              conversation: "@gaia",
-              connectionId,
-              observedAt: new Date(now).toISOString(),
-              body: entry.body,
-              payload: {
-                worldId,
-                logicalMs,
-                tool,
-                ...(typeof ctx.turnId === "string" && { turnId: ctx.turnId }),
-                ...entry.payload,
-                ...link?.attribution,
-                ...((entry.payload.societyFact || entry.payload.objectSource) &&
-                typeof observedAvatarId === "string"
-                  ? { observedAvatarId }
-                  : {}),
-              },
-            });
+            appendExperience(
+              runtime,
+              ctx,
+              tool,
+              worldId,
+              logicalMs,
+              entry,
+              observedAvatarId,
+              now,
+            );
           }
           if (tool === "gaia_act" || tool === "gaia_action_status") {
             const { requestId, status, eventSeq, activityId } = expected;
@@ -784,7 +858,7 @@ function stageExperiences(
           {
             overflowOnly: true,
             current: authorized,
-            commit: () => variants[0].commit(false),
+            commit: () => variants[0].commit(false, undefined, null),
             render: () => receiptPage(expected),
           },
         ]

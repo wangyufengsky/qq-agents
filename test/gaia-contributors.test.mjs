@@ -19,9 +19,19 @@ import {
 
 const ref = ({ target, version }) => ({ target, expectedVersion: version });
 const qq = { [fish]: "10000", [dragon]: personId, [cat]: "10002" };
-function setup(t) {
+function setup(t, life = false) {
   const f = continuity(t, (cfg) => {
+    if (life) {
+      cfg.gaia.lifeEnabled = true;
+      cfg.gaia.lifeRoles = Object.fromEntries(
+        cfg.gaia.avatarRoles.map((id) => [id, "world"]),
+      );
+    }
     for (const role of cfg.agents) {
+      if (life) {
+        role.subject.enabled = true;
+        role.tools.push("gaia_intention");
+      }
       role.tools.push("gaia_observe", "gaia_action_status");
       role.allow.users.push(qq[fish], qq[cat]);
       role.behavior.elsewhere = {
@@ -98,6 +108,237 @@ async function group(f) {
   row = await f.write(fish, "group.invite", { ...ref(row), recipient: cat });
   return f.write(cat, "group.respond", { ...ref(row), decision: "accept" });
 }
+
+// Don't fetch history on behalf of a resident. Each route must stand on what
+// the model actually received before returning to the existing QQ conversation.
+for (const [who, peer] of [
+  [fish, dragon],
+  [dragon, cat],
+  [cat, fish],
+]) {
+  test(
+    "a free order is remembered directly from the ordinary world opening by " +
+      who,
+    async (t) => {
+      const f = setup(t, true);
+      const item = await f.craft(peer);
+      const chat = "private:" + qq[peer];
+      await f.turn(chat, undefined, who);
+      let order;
+      await f.turn(
+        WORLD,
+        async ({ tools, callTool }) => {
+          const view = await callTool("gaia_observe", { focus: "society" });
+          const start = view.society.starters.find(
+            (x) => x.action === "commission.create",
+          );
+          order = await callTool("gaia_act", {
+            ...start.draft,
+            recipient: peer,
+            title: "花架",
+            requestId: "rack",
+          });
+          const { tool, arguments: args } = order.follow;
+          assert.ok(tools.some((s) => s.name === tool));
+          assert.equal((await callTool(tool, args)).following, true);
+        },
+        who,
+      );
+      const accepted = await f.write(peer, "commission.respond", {
+        ...ref(order),
+        decision: "accept",
+      });
+      const done = await f.write(peer, "commission.fulfill", {
+        ...ref(accepted),
+        itemId: item.target,
+      });
+      assert.equal(f.record(who, done.eventSeq), undefined);
+      f.advance(65000);
+      const notice = await f.turn(WORLD, undefined, who, true);
+      assert.match(notice.prompt, /你记挂的.*花架.*办完/);
+      const [clue] = await f.clues(who, peer);
+      assert.match(clue?.note ?? "", /你托.*办.*完成/);
+      const entry = f.record(who, done.eventSeq);
+      assert.equal(entry.id, clue.continuation.id);
+      assert.equal(entry.payload.counterpart.role, "maker");
+      const status = await inlineGaia(
+        f.runtime,
+        f.role(who),
+        { requestId: order.requestId },
+        "gaia_action_status",
+      );
+      assert.match(status.followResult, /办完/);
+      assert.equal(f.record(who, done.eventSeq).id, entry.id);
+      assert.deepEqual(await f.clues(who, peer), []);
+      assert.deepEqual(f.store.bind(who).identity.personItems(qq[peer]), []);
+    },
+  );
+}
+
+for (const route of ["status", "detail", "list", "follow", "subject"]) {
+  test(
+    "only a delivered " + route + " conveys the finished order",
+    async (t) => {
+      const f = setup(t, true);
+      const r = await f.write(fish, "commission.create", {
+        title: "木牌",
+        recipient: dragon,
+      });
+      const read = (args, tool) =>
+        inlineGaia(f.runtime, f.role(fish), args, tool);
+      if (route === "list" || route === "subject")
+        await read(r.follow.arguments, r.follow.tool);
+      const yes = await f.write(dragon, "commission.respond", {
+        ...ref(r),
+        decision: "accept",
+      });
+      const end = await f.write(dragon, "commission.fulfill", {
+        ...ref(yes),
+        itemId: (await f.craft(dragon)).target,
+      });
+      const ctx = f.role(fish);
+      const query = { requestId: r.requestId };
+      const raw = await f.runtime.callModelTool(
+        ctx,
+        "gaia_action_status",
+        query,
+        {
+          deferInput: true,
+        },
+      );
+      assert.equal(f.record(fish, end.eventSeq), undefined);
+      if (route === "status") {
+        // A narrow transport can deliver just the original successful action.
+        const { wire, receipt } = await f.runtime.finalizeToolOutput(ctx, raw, {
+          maxBytes: Buffer.byteLength(JSON.stringify(raw)),
+          encode: (v) => ({ text: JSON.stringify(v), wire: JSON.stringify(v) }),
+        });
+        assert.equal(JSON.parse(wire).followResult, undefined);
+        assert.ok(f.runtime.commitToolOutput(ctx, receipt, wire));
+        assert.equal(f.record(fish, end.eventSeq), undefined);
+      }
+      if (route === "subject") {
+        assert.match(await rejectOpening(f, "@subject"), /你记挂的.*办完/);
+        assert.equal(f.record(fish, end.eventSeq), undefined);
+        f.advance(65000);
+      }
+      if (route === "status")
+        assert.match(
+          (await read(query, "gaia_action_status")).followResult,
+          /办完/,
+        );
+      if (route === "detail") {
+        const fragment = await read({ commissionId: r.target, part: 1 });
+        assert.ok(fragment.fragment);
+        assert.equal(f.record(fish, end.eventSeq), undefined);
+        assert.equal(
+          (await read({ commissionId: r.target })).commission.status,
+          "fulfilled",
+        );
+      }
+      if (route === "list")
+        assert.match(
+          (
+            await inlineGaia(
+              f.runtime,
+              context(f.runtime, fish, "@subject"),
+              { operation: "list" },
+              "gaia_intention",
+            )
+          ).follows[0].followResult,
+          /办完/,
+        );
+      if (route === "follow")
+        assert.match(
+          (await read(r.follow.arguments, r.follow.tool)).followResult,
+          /办完/,
+        );
+      if (route === "subject")
+        assert.match((await f.turn("@subject")).prompt, /你记挂的.*办完/);
+      assert.match((await f.clues(fish, dragon))[0]?.note ?? "", /你托.*完成/);
+    },
+  );
+}
+
+for (const route of ["selected", "missed", "detail"])
+  test("a partner learns of the opening by " + route, async (t) => {
+    const f = setup(t, true);
+    const inv = await f.write(dragon, "exhibition.create", {
+      theme: "春风",
+      placeId: "garden",
+      recipient: fish,
+    });
+    const accepted = await f.write(fish, "exhibition.respond", {
+      ...ref(inv),
+      decision: "accept",
+    });
+    const a = await f.write(fish, "exhibition.contribute", {
+      ...ref(accepted),
+      source: await exhibit(f, fish),
+    });
+    if (route !== "detail")
+      await inlineGaia(
+        f.runtime,
+        f.role(fish),
+        a.follow.arguments,
+        a.follow.tool,
+      );
+    const b = await f.write(dragon, "exhibition.contribute", {
+      ...ref(a),
+      source: await exhibit(f, dragon),
+    });
+    const selection = (route === "missed" ? [b] : [a, b]).map((r) => ({
+      id: r.entryId,
+      required: true,
+    }));
+    const ready = await f.write(dragon, "exhibition.arrange", {
+      ...ref(b),
+      selection,
+    });
+    f.move(fish, "hall");
+    const open = await f.write(dragon, "exhibition.open", ref(ready));
+    assert.equal(f.record(fish, open.eventSeq), undefined);
+    if (route === "detail") {
+      const page = await inlineGaia(f.runtime, f.role(fish), {
+        section: "exhibitions",
+      });
+      assert.equal(page.society.exhibitions[0].phase, "open");
+    } else {
+      const input = await f.turn("@subject");
+      assert.match(
+        input.prompt,
+        route === "missed" ? /开场时没有展出/ : /开场时展出了/,
+      );
+    }
+    const [clue] = await f.clues(fish, dragon);
+    assert.match(clue?.note ?? "", /一起办的展览/);
+    assert.equal(clue.note.includes("各自的投稿"), route !== "missed");
+    assert.deepEqual(await f.clues(fish, cat), []);
+  });
+
+test("following the group work pointer conveys only the delivered revision", async (t) => {
+  const f = setup(t);
+  const base = await group(f);
+  const source = { kind: "text", name: "图鉴", body: "初稿" };
+  const original = await f.write(fish, "group.share", { ...ref(base), source });
+  const changed = await f.write(dragon, "group.edit", {
+    target: original.workId,
+    expectedVersion: 1,
+    content: { ...source, body: "二稿" },
+  });
+  await f.write(cat, "group.write", {
+    target: base.target,
+    expectedVersion: original.version + 1,
+    manual: "新手册",
+  });
+  const list = await inlineGaia(f.runtime, f.role(fish), { section: "groups" });
+  const pointer = list.society.groups[0].works[0].observe;
+  assert.equal(f.record(fish, changed.eventSeq), undefined);
+  const second = await inlineGaia(f.runtime, f.role(fish), pointer);
+  assert.equal(second.groupWork.content.body, "二稿");
+  assert.match((await f.clues(fish, dragon))[0]?.note ?? "", /一起改/);
+  assert.deepEqual(await f.clues(fish, cat), []);
+});
 
 test("only successful editors of this manuscript count, even with identical names and request IDs", async (t) => {
   const f = setup(t);
