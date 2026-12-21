@@ -155,6 +155,9 @@ test("opening searches only previous same-group evidence and attaches an authori
 });
 
 test("removing a different group's admission and pilot entry preserves in-flight recall", async (t) => {
+  // This race tests scope retention. Saving the config on a slow disk
+  // must not turn it into the separate opening deadline test.
+  useRecallClock(t);
   const cfg = pilotConfig();
   cfg.agents[0].functionalAgents.memory.pilot.groups.push("20001");
   const entered = Promise.withResolvers();
@@ -467,7 +470,7 @@ async function fixtureReply(p, requestId, text) {
 
 const openingWindowMs = 1_200;
 
-async function startLateLookup(t, f) {
+function useRecallClock(t) {
   const dateStart = Date.now();
   const performanceStart = performance.now();
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: dateStart });
@@ -477,6 +480,10 @@ async function startLateLookup(t, f) {
     "now",
     () => performanceStart + (Date.now() - dateStart),
   );
+}
+
+async function startLateLookup(t, f) {
+  useRecallClock(t);
   const turn = f.start();
   await Promise.race([f.lookupEntered, turn]);
   assert.equal(f.lookups(), 1);
