@@ -1251,6 +1251,18 @@ test("native and compatible gifts archive once after receipt and export only pro
     receiverRows().map((row) => JSON.parse(row.payload).propertyGift.id),
     [native.target, compatibility.transferId, batch.giftId],
   );
+  assert.deepEqual(
+    receiverRows().map((row) => JSON.parse(row.payload).counterpart),
+    [
+      {
+        agentId: sender.agentId,
+        generation: runtime.home.generation(sender.agentId),
+        role: "giver",
+      },
+      undefined,
+      undefined,
+    ],
+  );
   assert.doesNotMatch(
     JSON.stringify(receiverRows()),
     /private-fixture-paper-note/,
