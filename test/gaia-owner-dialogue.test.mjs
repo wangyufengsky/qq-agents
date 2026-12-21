@@ -37,7 +37,7 @@ function setup(t) {
     for (const a of cfg.agents) {
       a.ownerIds = [owner];
       a.tools.push("world_dialogue_read", "gaia_observe");
-      a.allow.users.push("30001");
+      a.allow.users.push("10002", "30001");
       a.behavior.elsewhere.enabled = true;
     }
   });
@@ -100,6 +100,34 @@ function noPublicLink(f, receipt) {
     /administratorQq|"30000"/,
   );
 }
+
+test("the person speaking now keeps their QQ continuation when two silent residents have notes", async (t) => {
+  const f = setup(t);
+  for (const peer of ["10001", "10002"]) {
+    const note = f.incoming("画好后一起看看", peer);
+    await f.turn("private:" + peer, ({ callTool }) =>
+      callTool("person_item", {
+        kind: "shared",
+        body: "一起看画",
+        personId: peer,
+        evidence: [note.id],
+      }),
+    );
+  }
+  const chatNote = message(f, "那张画呢？", chat, {}, owner);
+  await f.turn(chat, ({ callTool }) =>
+    callTool("qq_mark_read", { throughSeq: chatNote.seq }),
+  );
+  f.ask();
+  const { prompt } = await f.turn(WORLD);
+  const { heard, people } = scene(prompt);
+  assert.ok(heard.some((x) => x.speaker.administrator));
+  assert.equal(people.length, 2);
+  assert.equal(person(prompt)?.recent?.continuation.id, chatNote.id);
+  assert.ok(
+    people.some((p) => p.items?.some((item) => item.kind === "shared")),
+  );
+});
 
 for (const placeId of ["garden", ADMIN_ROOM]) {
   test(

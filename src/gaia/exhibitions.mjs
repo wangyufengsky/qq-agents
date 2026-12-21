@@ -252,7 +252,7 @@ export function creatorName(ctx, avatar) {
   )
     return agent.name;
 }
-/** @param {Sources} ctx @param {Pick<Show,"placeId">} show @param {Entry} entry */
+/** @param {Sources} ctx @param {Pick<Show,"placeId">} show @param {Pick<Entry,"source"|"by"|"placementSeq"|"authorName">} entry */
 function resolve(ctx, show, { source, by, placementSeq, authorName: signed }) {
   const author = current(ctx, by);
   if (
@@ -439,6 +439,13 @@ function withdraw(show, by, id) {
   }
 }
 
+/** @param {Show} show @param {Source} source */
+function submitted(show, source) {
+  return show.entries.some(
+    (e) => e.source.kind === source.kind && e.source.id === source.id,
+  );
+}
+
 /** @param {Context} ctx @param {any} args */
 export function exhibitionAction(ctx, args) {
   const me = ctx.actor.avatar;
@@ -448,7 +455,9 @@ export function exhibitionAction(ctx, args) {
   let root;
   let previous;
   if (args.action === "exhibition.defer") {
-    const row = exhibitions(ctx).find((s) => s.id === args.target);
+    const row = exhibitionView(ctx).exhibitions.find(
+      (s) => s.id === args.target,
+    );
     if (!row) deny();
     expected(row, args.expectedVersion);
     if (!row.canRespond) deny();
@@ -677,12 +686,7 @@ export function exhibitionAction(ctx, args) {
         if (!preparing) deny();
         const source = args.source;
         const entry = makeExhibit(ctx, source, show.placeId);
-        if (
-          show.entries.some(
-            (e) => e.source.kind === source.kind && e.source.id === source.id,
-          )
-        )
-          deny("GAIA_SOCIETY_CONFLICT");
+        if (submitted(show, source)) deny("GAIA_SOCIETY_CONFLICT");
         show.entries.push(entry);
         entryId = entry.id;
         break;
@@ -841,8 +845,8 @@ export function submissionOutcome(ctx, id, entryId) {
   };
 }
 
-/** @param {Context} ctx */
-export function exhibitions(ctx) {
+/** @param {Context} ctx @param {ReturnType<typeof import("./society-items.mjs").itemsView>["items"]} [items] */
+export function exhibitionView(ctx, items = []) {
   const deferred = ctx.deferred ?? deferredVersions(ctx.db, ctx.actor.avatar);
   const visible = new Map(
     publicExhibitions(ctx.db, ctx.exhibit?.runtime, ctx.eligible).map((s) => [
@@ -852,11 +856,45 @@ export function exhibitions(ctx) {
   );
   const all = shows(ctx);
   const groups = seriesIndex(ctx, all);
-  return all.flatMap((show) => {
+  /** @type {Record<string,unknown>[]} */
+  const submissions = [];
+  const exhibitions = all.flatMap((show) => {
     const me = ctx.actor.avatar;
     const member = me === show.owner || me === show.partner;
     const invited = me === show.invite;
     const expired = me === show.expired?.peer || (member && !!show.expired);
+    // Use the same placement and ownership facts as submission, including
+    // original sources whose contents are no longer shown in the entry list.
+    if (
+      member &&
+      !expired &&
+      (show.phase === "preparing" || show.phase === "arranged")
+    ) {
+      for (const item of items) {
+        if (!item.owned || item.placeId !== show.placeId) continue;
+        /** @type {Source} */
+        const source = {
+          kind: "item",
+          id: item.id,
+          version: item.version,
+        };
+        if (
+          submitted(show, source) ||
+          !resolve(ctx, show, {
+            by: me,
+            source,
+            placementSeq: placementFact(ctx.db, item.id),
+          })
+        )
+          continue;
+        submissions.push({
+          action: "exhibition.contribute",
+          target: show.id,
+          expectedVersion: show.version,
+          source,
+        });
+      }
+    }
     const summary = visible.get(show.id);
     const response = !!show.pending && show.pending.by !== me;
     const group = groups.get(show.id);
@@ -1018,6 +1056,7 @@ export function exhibitions(ctx) {
       },
     ];
   });
+  return { exhibitions, submissions };
 }
 
 /** @param {Context} ctx @param {Show} show @param {any} args */

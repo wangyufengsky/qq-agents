@@ -317,7 +317,7 @@ function showCommunity(view, element, content) {
       (entry) =>
         communityName(entry.kind) +
         " · " +
-        (entry.canAccept ? "待回应" : "到场后可接受"),
+        (entry.full ? "暂时满员" : entry.canAccept ? "待回应" : "到场后可接受"),
     ),
   );
   section(

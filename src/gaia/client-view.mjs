@@ -51,7 +51,7 @@ export function habitatClientView(runtime, agentId, itemAfter) {
     if (!value || typeof value !== "object") return value;
     if (
       typeof value.action === "string" &&
-      /^(commission\.|exhibition\.series_)/.test(value.action)
+      /^(commission\.|exhibition\.(series_|contribute$))/.test(value.action)
     )
       return undefined;
     return Object.fromEntries(

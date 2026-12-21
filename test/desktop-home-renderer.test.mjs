@@ -2769,7 +2769,10 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
                 : [],
             invitations:
               resident === "a"
-                ? [{ kind: "care-circle", canAccept: false }]
+                ? [
+                    { kind: "care-circle", canAccept: false },
+                    { kind: "gathering", canAccept: false, full: true },
+                  ]
                 : [],
             gifts:
               resident === "a"
@@ -2893,6 +2896,7 @@ test("the shared Habitat renderer shows only the selected resident's Society lis
   const panel = page.locator("#society-renderer-test");
   await panel.getByText("收到的活动邀请").waitFor();
   assert.equal(await panel.getByText("共同照料 · 到场后可接受").count(), 1);
+  assert.equal(await panel.getByText("邻里聚会 · 暂时满员").count(), 1);
   assert.equal(await panel.getByText("<img src=x> 花展 · 受邀").count(), 1);
   assert.equal(
     await panel.getByText("投稿记录 · 我的投稿", { exact: true }).count(),

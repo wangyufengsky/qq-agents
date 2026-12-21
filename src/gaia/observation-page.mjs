@@ -104,7 +104,10 @@ export function societyPage(
         availableActions: actions
           ? s.availableActions.filter(
               (/** @type {any} */ a) =>
-                ids.has(a.target ?? a.source?.id) && !isCommissionDraft(a),
+                !isCommissionDraft(a) &&
+                (ids.has(a.target ?? a.source?.id) ||
+                  (a.action === "exhibition.contribute" &&
+                    ids.has(a.source.id))),
             )
           : [],
         [section]:
@@ -267,6 +270,8 @@ export function societyGuide(value) {
           "reason",
           "placeId",
           "canRespond",
+          "canAccept",
+          "full",
           "invited",
           "pending",
           "invitationHint",

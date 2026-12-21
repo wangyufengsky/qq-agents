@@ -265,11 +265,11 @@ function projectCommissions(latest, value, limit, compact, trimCraft) {
   }
 }
 
-// Refresh only the suggestion and its private flag. Manual responses, deadlines
-// and all source checks still apply to the original observation.
+// A gathering's last seat can go away without revising the invitation.
 /** @param {any} value @param {any} latest */
 function refreshDecisions(value, latest) {
   const deferred = new Map();
+  const full = new Set();
   for (const key of [
     "groups",
     "invitations",
@@ -277,18 +277,34 @@ function refreshDecisions(value, latest) {
     "commissions",
     "exhibitions",
   ]) {
-    for (const row of latest[key])
+    for (const row of latest[key]) {
       if (row.deferred) deferred.set(row.id, row.version);
-    for (const row of value.society?.[key] ?? [])
+      if (key === "invitations" && row.full) full.add(row.id);
+    }
+    for (const row of value.society?.[key] ?? []) {
       if (deferred.get(row.id) === row.version) row.deferred = true;
+      if (full.has(row.id)) {
+        row.full = true;
+        row.canAccept = false;
+        const gathering = value.society.activities?.find(
+          (/** @type {any} */ a) => a.id === row.activityId,
+        );
+        if (gathering) gathering.occupied = gathering.capacity;
+      }
+    }
   }
-  if (!deferred.size) return;
+  if (!deferred.size && !full.size) return;
   for (const section of [value, value.society]) {
     if (section?.availableActions)
       section.availableActions = section.availableActions.filter(
         (/** @type {any} */ d) =>
-          !d.action.endsWith(".defer") ||
-          deferred.get(d.target) !== d.expectedVersion,
+          !(
+            d.action === "activity.respond" &&
+            d.decision === "accept" &&
+            full.has(d.target)
+          ) &&
+          (!d.action.endsWith(".defer") ||
+            deferred.get(d.target) !== d.expectedVersion),
       );
   }
   if (value.my?.groupDecisions) {
