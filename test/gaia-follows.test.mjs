@@ -89,7 +89,10 @@ test("a resident can take one of two same-title receipt drafts in the garden, de
   let one, two;
   await turn(async ({ callTool, tools }) => {
     const spec = tools.find((x) => x.name === GAIA_INTENTION);
-    assert.match(spec.description, /委托.*投稿.*follow.*unfollow/);
+    assert.match(
+      spec.description,
+      /委托.*投稿.*follow.*unfollow.*currentStatus.*unavailable/,
+    );
     assert.deepEqual(spec.inputSchema.properties.operation.enum, [
       "follow",
       "unfollow",
@@ -111,7 +114,7 @@ test("a resident can take one of two same-title receipt drafts in the garden, de
     );
     assert.match(
       tools.find((x) => x.name === "gaia_action_status").description,
-      /followResult/,
+      /currentStatus.*followResult.*entryId.*slot.*unavailable/,
     );
     one = await callTool("gaia_act", first);
     two = await callTool("gaia_act", order("rack-2", cat));
@@ -207,7 +210,7 @@ test("a resident can take one of two same-title receipt drafts in the garden, de
   const notice = await next(async ({ callTool, prompt }) => {
     assert.match(
       prompt,
-      /你记挂的「花架」委托办完了。.*gaia_action_status.*rack-1/,
+      /你记挂的「花架」委托（角色1）办完了。.*gaia_action_status.*rack-1/,
     );
     assert.doesNotMatch(prompt, /你记挂的.*rack-2/);
     const full = await callTool("gaia_action_status", { requestId: "rack-1" });
@@ -246,7 +249,10 @@ test("world scope cannot manage plans, and the subject can follow, cancel twice 
   const [spec] = scopedCatalog(runtime, subject, {
     names: [GAIA_INTENTION],
   }).tools;
-  assert.match(spec.description, /follow.*unfollow.*calendar/);
+  assert.match(
+    spec.description,
+    /follow.*unfollow.*currentStatus.*unavailable.*calendar/,
+  );
   const plan = await intent(goal, subject);
   const revise = {
     operation: "revise",
@@ -390,7 +396,7 @@ test("a free order adds no wake, model call or send compared with ignoring the s
       (x) => x.source.type,
     );
     const prompt = await f.next();
-    assert.equal(prompt.includes("你记挂的「花架」委托办完了"), watch);
+    assert.equal(prompt.includes("你记挂的「花架」委托（角色1）办完了"), watch);
     assert.doesNotMatch(await f.next(), /你记挂的/);
     return {
       count,
@@ -524,7 +530,7 @@ test("a lost source skips just one result and another role's request with the sa
     1,
   );
   await turn(async ({ prompt, callTool }) => {
-    assert.match(prompt, /你记挂的「灯笼」委托已取消/);
+    assert.match(prompt, /你记挂的「灯笼」委托（角色1）已取消/);
     assert.doesNotMatch(prompt, /隔壁的纸鸢|花架/);
     await assert.rejects(
       callTool("gaia_action_status", { requestId: "same" }),
@@ -547,10 +553,12 @@ test("a lost source skips just one result and another role's request with the sa
       "succeeded",
     );
   });
-  assert.deepEqual((await list()).follows, [
-    { requestId: "same", followUp: "unavailable" },
-  ]);
-  assert.equal((await intent(unfollow("same"))).following, false);
+  const [lost] = (await list()).follows;
+  assert.equal(lost.requestId, "same");
+  assert.equal(lost.followUp, "unavailable");
+  assert.equal(lost.name, undefined);
+  assert.deepEqual(lost.follow.arguments, unfollow("same"));
+  assert.equal((await intent(lost.follow.arguments)).following, false);
   assert.equal(
     runtime.gaia.societyStatus(cat, "same").commissionStatus,
     "requested",
@@ -577,6 +585,167 @@ const arrange = (row, ...ids) => ({
   action: "exhibition.arrange",
   ...ref(row),
   selection: ids.map((id) => ({ id, required: true })),
+});
+
+test("a suggestion does not promise a reminder and two orders point to the right people", async (t) => {
+  const f = setup(t);
+  const a = await f.write(fish, order("sun", dragon));
+  const b = await f.write(fish, order("rain", cat));
+  assert.equal(a.following, false);
+  assert.equal(a.followUp, undefined);
+  assert.equal(b.followUp, undefined);
+  assert.deepEqual(a.observe, { commissionId: a.target });
+  for (const ticket of [a, b]) await f.intent(ticket.follow.arguments);
+  const rows = (await f.list()).follows;
+  assert.equal(rows.length, 2);
+  for (const [i, peer] of [dragon, cat].entries()) {
+    assert.ok(rows[i].name.includes(f.runtime.agent(peer).name));
+    const detail = await inlineGaia(f.runtime, f.role(fish), rows[i].observe);
+    assert.equal(detail.commission.peer, peer);
+  }
+  const accepted = await f.accept(cat, b);
+  const latest = await f.status("rain");
+  assert.equal(latest.commissionStatus, "requested");
+  assert.equal(latest.currentStatus, "accepted");
+  const restricted = f.role(fish);
+  restricted.allowedTools = ["gaia_action_status", "gaia_intention"];
+  assert.equal((await f.status("rain", restricted)).observe, undefined);
+  await f.deliver(cat, accepted, (await f.craft(cat)).target);
+  const msg = await f.next();
+  assert.match(msg, /你记挂的.*角色2.*办完.*rain/);
+  assert.doesNotMatch(msg, /你记挂的.*角色1/);
+  const checked = await f.status("rain");
+  assert.equal(checked.currentStatus, "fulfilled");
+  assert.equal(checked.commissionStatus, "requested");
+  assert.equal(
+    f.runtime.gaia.societyStatus(fish, "rain").currentStatus,
+    undefined,
+  );
+  assert.equal((await f.list()).follows[0].requestId, "sun");
+});
+
+const storeWork = (f, work) =>
+  f.write(fish, {
+    action: "item.place",
+    target: work.id,
+    expectedVersion: work.version,
+    placement: "stored",
+  });
+
+for (const change of ["stored", "replaced", "canceled"]) {
+  test(
+    "an author's visible opening slot or cancellation survives the work being " +
+      change,
+    async (t) => {
+      const f = setup(t);
+      const work = await placed(f);
+      const a = await f.write(
+        fish,
+        post(await f.write(fish, show), work, "my-post"),
+      );
+      await f.intent(a.follow.arguments);
+      const canceled = change === "canceled";
+      if (canceled)
+        await f.write(fish, { action: "exhibition.close", ...ref(a) });
+      else {
+        const ready = await f.write(fish, arrange(a, a.entryId));
+        await f.write(fish, { action: "exhibition.open", ...ref(ready) });
+      }
+      const stored = await storeWork(f, work);
+      if (change === "replaced")
+        await f.write(fish, {
+          action: "item.place",
+          ...ref(stored),
+          placement: "public",
+        });
+      f.runtime.gaia.close();
+      f.runtime.syncGaia();
+      const result = await f.status("my-post");
+      const phrase = canceled ? /已取消/ : /开场时展出了/;
+      assert.match(result.followResult, phrase);
+      assert.equal(result.phase, "preparing");
+      assert.equal(result.currentStatus, canceled ? "canceled" : "open");
+      assert.doesNotMatch(JSON.stringify(result), /同名木牌/);
+      const [row] = (await f.list()).follows;
+      assert.equal(row.entryId, a.entryId);
+      assert.equal(row.target, a.target);
+      assert.equal(row.slot, canceled ? undefined : 1);
+      assert.doesNotMatch(JSON.stringify(row), /同名木牌/);
+      assert.deepEqual(row.observe, { section: "exhibitions" });
+      const page = await inlineGaia(f.runtime, f.role(fish), row.observe);
+      const entry = page.society.exhibitions
+        .find((s) => s.id === row.target)
+        .entries.find((e) => e.id === row.entryId);
+      assert.equal(entry.available, false);
+      assert.equal(entry.mine, true);
+      const msg = await f.next();
+      assert.match(msg, phrase);
+      assert.doesNotMatch(
+        msg.split("\n").find((line) => line.includes("你记挂的")),
+        /同名木牌|没有展出/,
+      );
+      assert.doesNotMatch(await f.next(), /你记挂的/);
+      assert.equal((await f.list()).follows, undefined);
+    },
+  );
+}
+
+test("a missing unselected work stays unknown but its reminder can be canceled in place", async (t) => {
+  const f = setup(t);
+  const work = await placed(f);
+  const a = await f.write(
+    fish,
+    post(await f.write(fish, show), work, "missing"),
+  );
+  await f.intent(a.follow.arguments);
+  const b = await f.write(fish, post(a, await placed(f), "visible"));
+  const ready = await f.write(fish, arrange(b, b.entryId));
+  await f.write(fish, { action: "exhibition.open", ...ref(ready) });
+  await storeWork(f, work);
+  assert.doesNotMatch(await f.next(), /你记挂的/);
+  const [row] = (await f.list()).follows;
+  assert.equal(row.followUp, "unavailable");
+  assert.equal(row.following, true);
+  assert.equal(row.followResult, undefined);
+  assert.equal(row.name, undefined);
+  assert.deepEqual(row.follow.arguments, unfollow("missing"));
+  const ticket = await f.status("missing");
+  assert.deepEqual(ticket.follow.arguments, unfollow("missing"));
+  assert.equal((await f.intent(row.follow.arguments)).following, false);
+  assert.equal((await f.list()).follows, undefined);
+  assert.equal((await f.status("visible")).currentStatus, "open");
+});
+
+test("leaving with a contribution keeps only the right to the visible public slot", async (t) => {
+  const f = setup(t);
+  const work = await placed(f);
+  const invite = await f.write(dragon, { ...show, recipient: fish });
+  const yes = await f.write(fish, {
+    action: "exhibition.respond",
+    decision: "accept",
+    ...ref(invite),
+  });
+  const a = await f.write(fish, post(yes, work, "mine"));
+  await f.intent(a.follow.arguments);
+  const ready = await f.write(dragon, arrange(a, a.entryId));
+  const open = await f.write(dragon, {
+    action: "exhibition.open",
+    ...ref(ready),
+  });
+  await f.write(fish, {
+    action: "exhibition.leave",
+    keepContributions: true,
+    ...ref(open),
+  });
+  const visible = await f.status("mine");
+  assert.match(visible.followResult, /开场时展出了/);
+  await storeWork(f, work);
+  const hidden = await f.status("mine");
+  assert.equal(hidden.followResult, undefined);
+  assert.equal(hidden.followUp, "unavailable");
+  assert.equal(hidden.name, undefined);
+  assert.doesNotMatch(await f.next(), /你记挂的/);
+  assert.equal((await f.intent(hidden.follow.arguments)).following, false);
 });
 
 for (const selected of [false, true])
@@ -783,9 +952,11 @@ test("old, invisible and unauthorized submissions keep the successful receipt wi
     GAIA_INTENTION,
     () => assert.equal(update.run(null, placedSeq).changes, 1),
   );
-  assert.deepEqual(stale.follows, [
-    { requestId: "hidden", followUp: "unavailable" },
-  ]);
+  assert.equal(stale.follows.length, 1);
+  assert.equal(stale.follows[0].requestId, "hidden");
+  assert.equal(stale.follows[0].followUp, "unavailable");
+  assert.deepEqual(stale.follows[0].follow.arguments, unfollow("hidden"));
+  assert.doesNotMatch(JSON.stringify(stale.follows), /同名木牌|没有展出/);
   const unavailable = await f.status("hidden");
   assert.equal(unavailable.status, "succeeded");
   assert.equal(unavailable.followResult, undefined);
