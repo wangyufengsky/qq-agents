@@ -9,6 +9,7 @@ import {
   societyGuide,
 } from "./observation-page.mjs";
 import { societyView } from "./society.mjs";
+import { receiptChoice } from "./follows.mjs";
 
 /** @typedef {import("./kernel.mjs").WorldKernel} WorldKernel */
 
@@ -330,6 +331,31 @@ function compactExhibition(show) {
 /** @param {any} runtime @param {any} ctx @param {any} variant @param {{current:()=>boolean,part?:number,chunk?:number}} [query] */
 export function societyDelivery(runtime, ctx, variant, query) {
   const output = variant.expected;
+  if (
+    output.status === "succeeded" &&
+    (output.action === "commission.create" ||
+      output.action === "exhibition.contribute")
+  ) {
+    // A stale suggestion may fall away without withholding the successful action.
+    const project = () => ({
+      ...output,
+      ...receiptChoice(runtime, ctx, output),
+    });
+    let sent = "";
+    return [
+      {
+        ...variant,
+        render() {
+          const value = project();
+          sent = JSON.stringify(value);
+          return value;
+        },
+        current: () =>
+          variant.current() && (!sent || sent === JSON.stringify(project())),
+      },
+      variant,
+    ];
+  }
   const orders = output.society?.commissions?.length;
   const games =
     output.game || output.seen?.games?.length || output.society?.games?.length;

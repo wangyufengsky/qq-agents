@@ -1,5 +1,6 @@
 // @ts-check
 import { commissions } from "./commissions.mjs";
+import { canFollow, followNotice } from "./follows.mjs";
 import { templatesFor } from "./forge.mjs";
 import { residentExhibitionTodos } from "./exhibitions.mjs";
 import { duePlans, planProgress } from "./plans.mjs";
@@ -301,6 +302,8 @@ export class GaiaLife {
   // admitted turn, after sleep and stamina checks, without starting a wake.
   /** @param {any} ctx */
   personalOpening(ctx) {
+    // A backend can rebuild the input after a source or an admission changed.
+    if (ctx.followNotice) ctx.followNotice.included = false;
     if (
       !ctx.turnId ||
       (ctx.conversation !== "@subject" &&
@@ -320,7 +323,7 @@ export class GaiaLife {
       return "";
     const scope = this.#scope(agent, true);
     if (!scope) return "";
-    const { memory, generation, worldId, world } = scope;
+    const { memory, worldId, world } = scope;
     const plans = agent.tools.includes(GAIA_INTENTION)
       ? activeWorldPlans(memory, worldId)
       : [];
@@ -370,6 +373,23 @@ export class GaiaLife {
         share.name +
         "」的做法。有空想试着做一件时随时能用，先放着也没关系。";
     }
+    const follows = state.worldFollows?.length && canFollow(r, ctx);
+    const personal =
+      (plans.length || follows) &&
+      r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false });
+    const postcard =
+      personal &&
+      plans.length &&
+      !ctx.followNotice &&
+      this.#offerPostcard(ctx, scope, state, plans, now);
+    const notice =
+      personal && follows && !postcard && !ctx.postcardNotice
+        ? followNotice(r, ctx)
+        : undefined;
+    // Pending inspections and finished orders are disjoint. A transfer can
+    // still be on the same show's agenda when a piece goes on display.
+    const sameShow = notice && todos.find((t) => t.target === notice.target);
+    if (sameShow) sameShow.text += " " + notice.text;
     const exhibitions =
       requests
         .map(
@@ -417,11 +437,7 @@ export class GaiaLife {
             .join("\n") +
           "\n想先歇着也可以先不管。"
         : "");
-    if (
-      !plans.length ||
-      !r.subject.lifeHasPriority(agent, ctx, { persistRhythm: false })
-    )
-      return exhibitions;
+    if (!personal) return exhibitions;
     const due =
       ctx.conversation === "@subject"
         ? duePlans(plans, world.db, now, state.planNotices)
@@ -449,11 +465,23 @@ export class GaiaLife {
           JSON.stringify(due) +
           upcoming
         : upcoming);
+    if (postcard) return hints + "\n\n你关注的一封回信已到灯塔邮局，尚未领取。";
+    return notice && !sameShow ? hints + "\n\n" + notice.text : hints;
+  }
+
+  /** @param {any} ctx @param {Scope} scope @param {any} state @param {ReturnType<typeof activeWorldPlans>} plans @param {number} now */
+  #offerPostcard(
+    ctx,
+    { memory, generation, worldId, world },
+    state,
+    plans,
+    now,
+  ) {
     const bottle = outstandingPostcard(world.db, generation);
-    if (bottle?.status !== "ready") return hints;
+    if (bottle?.status !== "ready") return false;
     const prior = state.postcardNotice;
     if (prior?.worldId === worldId && prior.bottleId === bottle.id)
-      return hints;
+      return prior.turnId === ctx.turnId && prior.status === "unknown";
     if (
       !plans.some(
         (p) =>
@@ -463,7 +491,7 @@ export class GaiaLife {
           (!p.plan || planProgress(world.db, p, now).state === "available"),
       )
     )
-      return hints;
+      return false;
     // Persist before dispatch. After a crash an unacknowledged submission
     // stays unknown, while a proven preflight failure can release the slot.
     state.postcardNotice = {
@@ -474,7 +502,7 @@ export class GaiaLife {
     };
     memory.setState("@subject", state);
     ctx.postcardNotice = true;
-    return hints + "\n\n你关注的一封回信已到灯塔邮局，尚未领取。";
+    return true;
   }
 
   /** @param {any} ctx @param {"presented"|"not-submitted"} result */

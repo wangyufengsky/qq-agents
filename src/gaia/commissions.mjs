@@ -301,6 +301,18 @@ export function commissionAction(ctx, args) {
   };
 }
 
+// Inspection is a decision for the requester, not the end of an exchange.
+/** @param {Context} ctx @param {string} id */
+export function commissionOutcome(ctx, id) {
+  const c = latest(ctx, id)[0]?.c;
+  if (!c || c.requester.avatar !== ctx.actor.avatar) return;
+  const name = "「" + c.title + "」委托";
+  if (open.has(c.status)) return { name };
+  if (c.status === "fulfilled") return { name, result: name + "办完了。" };
+  if (c.status === "declined") return { name, result: name + "被婉拒了。" };
+  if (c.status === "canceled") return { name, result: name + "已取消。" };
+}
+
 /** @param {Context} ctx @param {string} [id] */
 export function commissions(ctx, id) {
   return latest(ctx, id)
