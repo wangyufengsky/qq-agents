@@ -179,6 +179,9 @@ function prepareProfile(config, base, purpose, scope) {
   if (apiKey) env.QQ_MODEL_KEY = apiKey;
   env.OPENCODE_DISABLE_PROJECT_CONFIG = "1";
   env.OPENCODE_DISABLE_AUTOUPDATE = "1";
+  // Watcher registration can stall ACP startup. Only project work uses a live
+  // directory; isolated workers read fresh configuration on each launch.
+  if (purpose !== "work") env.OPENCODE_FILEWATCHER_DISABLE = "1";
   // A unique config directory prevents concurrent launches racing the policy file.
   const dir = fs.mkdtempSync(path.join(base, "config-"));
   const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });

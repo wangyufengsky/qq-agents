@@ -175,6 +175,7 @@ for (const type of ["opencode2", "claude"]) {
         assert.equal(open.method, "session/new");
         const { env } = open.options;
         assert.equal(env.QQ_AGENTS_ADMIN_TOKEN, undefined);
+        assert.equal(env.OPENCODE_FILEWATCHER_DISABLE, oc ? "1" : undefined);
         assert.equal(env.ANTHROPIC_API_KEY, undefined);
         if (oc) {
           assert.equal(env.QQ_MODEL_KEY, "go-fixture");
@@ -359,6 +360,24 @@ for (const type of ["opencode2", "claude"]) {
     },
   );
 }
+test("only isolated OpenCode ACP workers disable file watching", (t) => {
+  const { root, cfg } = setup(t, "opencode2");
+  env(t, "OPENCODE_FILEWATCHER_DISABLE", "0");
+  for (const purpose of ["probe", "role", "memory", "npc", "work"]) {
+    const profile = acpProfile(cfg, root, "sample", purpose, root);
+    try {
+      assert.equal(
+        profile.env.OPENCODE_FILEWATCHER_DISABLE,
+        purpose === "work" ? undefined : "1",
+        purpose,
+      );
+    } finally {
+      profile.cleanup();
+    }
+  }
+  assert.equal(process.env.OPENCODE_FILEWATCHER_DISABLE, "0");
+});
+
 test("OpenCode takes only the selected active API key, never a stale file or another provider", (t) => {
   const { root, cfg } = setup(t, "opencode2");
   delete process.env.OPENCODE_GO_API_KEY;
