@@ -164,7 +164,7 @@ OneBot 令牌填写环境变量名 `tokenEnv`，配置里只保存变量名，�
 ]
 ```
 
-- **OpenCode 2**。用运行服务的系统用户安装 2.x CLI 并完成对应提供方的 API 登录。已验证 2.4.6。命令填实际可执行文件名或绝对路径，桥接自动添加 `acp` 参数。模型必填，格式为 `提供方/模型`。Go 优先使用服务的 `OPENCODE_GO_API_KEY`。否则只读 OpenCode 数据库中该提供方唯一启用的 API 凭据。没有凭据表的旧安装可读 `auth.json` 中对应的 API 条目。验证失败不会改用别的登录或模型。此入口不支持依赖自定义插件或交互式 OAuth 的提供方。
+- **OpenCode 2**。用运行服务的系统用户安装 2.x CLI 并完成对应提供方的 API 登录。已验证 2.4.6。命令填实际可执行文件名或绝对路径，桥接自动添加 `acp` 参数。模型必填，格式为 `提供方/模型`。Go 优先使用服务的 `OPENCODE_GO_API_KEY`。否则只读 OpenCode 数据库中该提供方唯一启用的 API 凭据。没有凭据表的旧安装可读 `auth.json` 中对应的 API 条目。验证失败不会改用别的登录或模型。此入口不支持依赖自定义插件或交互式 OAuth 的提供方。桥接自动关闭独立子进程的文件监听，个人项目除外，详见[后端恢复](BACKEND-RECOVERY.md#opencode-2-与-claude-code)。
 - **Claude Code**。安装 ACP 适配器，例如 `npm install -g @agentclientprotocol/claude-agent-acp@0.118.1`。在 `command` 填 `claude-agent-acp`，可用服务环境的 `CLAUDE_CODE_EXECUTABLE` 指定 Claude Code 可执行文件。上例使用 DeepSeek 的 Anthropic 兼容接口，需要 `DEEPSEEK_API_KEY` 和明确的 DeepSeek 模型。只使用 Anthropic 时省略 `provider`，改填对应 Claude 模型或留空，设置 `ANTHROPIC_API_KEY` 或 `CLAUDE_CODE_OAUTH_TOKEN`。两条路线不自动互换。
 - **服务环境**。命令不带参数，不执行交互式 shell 函数。通过服务环境或本机私有密钥文件提供所需变量，不在后端 JSON 中填写密钥。两者均省略 `home`、`env`、`baseUrl`、`dshMode` 及桌面实例。思考强度默认留空，指定时需由客户端目录确认。客户端和所选模型都支持图片时可启用角色自动附图。
 
