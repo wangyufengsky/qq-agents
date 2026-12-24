@@ -463,14 +463,25 @@ export class AntigravityBackend {
     const configuration = privateDirectory(path.join(this.profile, "config"));
     // These directories are exclusively bridge-owned; personal customizations
     // would make an agent inherit tools or executable hooks outside its contract.
-    for (const name of fs.readdirSync(configuration))
+    for (const name of fs.readdirSync(configuration)) {
+      const entry = path.join(configuration, name);
+      const stat = fs.lstatSync(entry);
+      if (stat.isSymbolicLink()) throw Error("ANTIGRAVITY_PROFILE_UNSAFE");
+      // CLI 1.6.4 creates this directory even with plugins disabled.
+      // Recheck on every launch so adding any content still blocks the CLI.
+      if (
+        name === "plugins" &&
+        stat.isDirectory() &&
+        fs.readdirSync(entry).length === 0
+      )
+        continue;
       if (
         !["mcp_config.json", "projects", ".migrated", "config.json"].includes(
           name,
-        ) ||
-        fs.lstatSync(path.join(configuration, name)).isSymbolicLink()
+        )
       )
         throw Error("ANTIGRAVITY_PROFILE_UNSAFE");
+    }
     for (const name of ["GEMINI.md", "AGENTS.md", "skills", "hooks.json"])
       if (fs.existsSync(path.join(this.profile, name)))
         throw Error("ANTIGRAVITY_PROFILE_UNSAFE");

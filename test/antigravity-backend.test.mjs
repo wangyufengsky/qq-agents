@@ -2237,6 +2237,36 @@ for (const cliProtocol of ["headless", null]) {
   });
 }
 
+test("Antigravity rechecks an empty config/plugins directory on every launch", async (t) => {
+  const { backend, params, launches } = setup(t);
+  await backend.health();
+  const plugins = path.join(backend.profile, "config", "plugins");
+  fs.mkdirSync(plugins);
+  await backend.health();
+  assert.deepEqual(fs.readdirSync(plugins), []);
+  fs.writeFileSync(path.join(plugins, ".hidden"), "{}");
+  await assert.rejects(backend.run(params), /ANTIGRAVITY_PROFILE_UNSAFE/);
+  assert.equal(launches.length, 2);
+});
+
+test("Antigravity rejects a file or directory link at config/plugins", async (t) => {
+  const { backend, root, launches } = setup(t);
+  backend.checkProfile();
+  const plugins = path.join(backend.profile, "config", "plugins");
+  fs.writeFileSync(plugins, "");
+  await assert.rejects(backend.health(), /ANTIGRAVITY_PROFILE_UNSAFE/);
+  fs.unlinkSync(plugins);
+  const outside = path.join(root, "empty");
+  fs.mkdirSync(outside);
+  fs.symlinkSync(
+    outside,
+    plugins,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await assert.rejects(backend.health(), /ANTIGRAVITY_PROFILE_UNSAFE/);
+  assert.equal(launches.length, 0);
+});
+
 test("Antigravity pins the auto-created swarm plugin off and rejects modified profile settings", (t) => {
   const { backend } = setup(t);
   backend.checkProfile();

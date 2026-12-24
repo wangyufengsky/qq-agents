@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 修复 Antigravity CLI 创建空插件目录后反复断开连接（[#629](https://github.com/wangyufengsky/qq-agents/pull/629)）
+
+Antigravity CLI 1.6.4 会在查询模型时创建空的 `config/plugins/` 目录，导致后续连接检查和对话被误拦截。桥接现在允许这个空目录，仍拒绝非空目录、同名文件和符号链接。沿用原有登录、会话与插件禁用设置，无需迁移。
+
 ### 修复 OpenCode 2 因文件监听阻塞而反复掉线（[#628](https://github.com/wangyufengsky/qq-agents/pull/628)）
 
 独立的连接检测、角色回合、记忆查证和小镇 NPC 进程启动时关闭文件监听，避免等待系统注册监听耗尽 ACP 握手时间。个人项目的文件监听、模型选择和会话接续方式保持不变，无需改配置或迁移数据。
