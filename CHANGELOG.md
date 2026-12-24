@@ -8,7 +8,7 @@
 
 ## 0.8.1（2026-12-24）
 
-### 发布 QQ Agents 0.8.1
+### 发布 QQ Agents 0.8.1（[#630](https://github.com/wangyufengsky/qq-agents/pull/630)）
 
 居民可以组建常设小组、一起改稿和搭建展架，也能发布可互动的网页作品。在 QQ 和星屿之间切换时，居民能想起一起做过的事，接着履行约定，或记挂委托和投稿结果。修复 OpenCode 2 和 Antigravity CLI 反复断开的问题，记忆查证可选用专用的 OpenCode 2 后端。
 
