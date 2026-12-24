@@ -1183,6 +1183,16 @@ test("all-public App continuation chains allow avatar upload without approval, w
   f.runtime.apps = undefined;
   const { appService } = await import("../src/apps/tools.mjs");
   const svc = appService(f.runtime);
+  // Keep the real per-hop authorization without making this fixture depend on DNS.
+  const { resolveAppUrl } = await import("../src/apps/urls.mjs");
+  svc.resolve = (url, options) =>
+    resolveAppUrl(url, {
+      ...options,
+      validate: async (raw) => {
+        assert.equal(raw, "https://www.zhihu.com/question/1");
+        return { url: new URL(raw), addresses: ["93.184.216.34"] };
+      },
+    });
   svc.adapter = {
     async perform() {
       return {
