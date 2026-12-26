@@ -831,7 +831,13 @@ export function createAstralPlace({
     const isRealPlace = data.current.places.has(place.id);
     const publicDialogues = place.npcDialogues ?? [];
     const summary = place.chatSummary;
-    const showPanel = isRealPlace || publicDialogues.length > 0;
+    const showPanel = Boolean(
+      summary?.preview ||
+      (place.npcs?.length ?? 0) > 0 ||
+      publicDialogues.length > 0 ||
+      placeDialogues.length > 0 ||
+      visitDialogues.length > 0,
+    );
     placeView.liveFeed.hidden = !showPanel;
     if (!showPanel) return;
 

@@ -2645,10 +2645,8 @@ body:has(#astral-home:not([hidden])) {
   top: 0;
   z-index: 10;
   min-height: 64px;
-  background: rgba(15, 18, 33, 0.78);
+  background: rgba(15, 18, 33, 0.94);
   border-bottom: 1px solid var(--astral-line);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
   box-shadow: 0 8px 28px rgba(5, 7, 18, 0.28);
 }
 
@@ -2730,7 +2728,6 @@ body:has(#astral-home:not([hidden])) {
   background: rgba(19, 22, 38, 0.96);
   border-color: var(--astral-line-strong);
   box-shadow: var(--astral-shadow);
-  backdrop-filter: blur(18px);
 }
 
 #astral-home-directory button {
@@ -2912,10 +2909,8 @@ body:has(#astral-home:not([hidden])) {
 
 .astral-map-toolbar {
   padding: 10px var(--astral-gutter) 16px;
-  background: rgba(14, 17, 32, 0.62);
+  background: rgba(14, 17, 32, 0.9);
   border-top: 1px solid var(--astral-line);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
 .astral-sidebar,
@@ -2992,17 +2987,17 @@ body:has(#astral-home:not([hidden])) {
   );
 }
 
-.astral-place-aside section {
+.astral-place-aside > section {
   padding-bottom: 18px;
   border-bottom: 1px solid rgba(226, 212, 250, 0.09);
 }
 
-.astral-place-aside section:last-child {
+.astral-place-aside > section:last-child {
   border-bottom: 0;
   padding-bottom: 0;
 }
 
-.astral-place-aside section + section,
+.astral-place-aside > section + section,
 #astral-residents > section {
   margin-top: 18px;
 }
@@ -3051,9 +3046,8 @@ body:has(#astral-home:not([hidden])) {
 
 .astral-pixel-bubbles span[data-bubble-kind="resident"] {
   color: var(--astral-ink);
-  background: rgba(23, 26, 46, 0.94);
+  background: rgba(23, 26, 46, 0.96);
   border: 1px solid rgba(201, 184, 247, 0.52);
-  backdrop-filter: blur(10px);
 }
 
 .astral-pixel-bubbles span[data-bubble-kind="resident"]::after {
@@ -3247,10 +3241,8 @@ body:has(#astral-home:not([hidden])) {
   width: min(430px, 44vw);
   height: min(600px, calc(100svh - 90px));
   border-radius: 18px;
-  background: rgba(17, 20, 36, 0.92);
+  background: rgba(17, 20, 36, 0.96);
   border: 1px solid var(--astral-line-strong);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
   box-shadow: 0 22px 54px rgba(5, 7, 18, 0.62);
   z-index: 35;
 }
