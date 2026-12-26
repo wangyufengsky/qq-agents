@@ -283,11 +283,17 @@ export function configImpact(before, after) {
       agentBackend(after, id),
     );
     const nativeAuthorityChanged =
-      globalChanged || identityConnections.has(a.connectionId) || nativeChanged;
+      globalChanged ||
+      (a.connectionId && identityConnections.has(a.connectionId)) ||
+      nativeChanged;
     if (nativeAuthorityChanged) {
       agentIds.add(id);
       backendAgentIds.add(id);
-    } else if (!agentIds.has(id) && connectionIds.has(a.connectionId)) {
+    } else if (
+      !agentIds.has(id) &&
+      a.connectionId &&
+      connectionIds.has(a.connectionId)
+    ) {
       agentIds.add(id);
       drainAgentIds.add(id);
     }

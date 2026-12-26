@@ -11,6 +11,7 @@ import {
 export function recordedInput(runtime, agentId, conversation, id) {
   const a = runtime.agent(agentId),
     db = runtime.memory.bind(a.id).db;
+  if (!a.connectionId) return null;
   const row = db
     .prepare(
       "SELECT * FROM events WHERE agent_id=? AND id=? AND conversation=? AND connection_id=?",

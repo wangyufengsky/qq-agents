@@ -1,4 +1,5 @@
 // @ts-check
+import { qqAccountId } from "./config.mjs";
 import { identityAnchors } from "./prompts.mjs";
 import {
   administratorSpeaker,
@@ -64,9 +65,7 @@ export function worldPeopleForTurn(runtime, ctx, venue, heard) {
   const state = ctx.initialSession ? {} : memory.state(WORLD);
   const now = runtime.now();
   const { allowed } = recallBoundary(runtime, ctx);
-  const accountId = runtime.connection(
-    runtime.agent(ctx.agentId).connectionId,
-  ).accountId;
+  const accountId = qqAccountId(runtime.config, runtime.agent(ctx.agentId));
   const peers = worldPeers(runtime, ctx.agentId);
   const encounters = Object.fromEntries(
     peers.flatMap(({ agentId, generation }) => {

@@ -2,7 +2,14 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture, config, raw, relayEnvironment } from "./helpers.mjs";
+import {
+  fixture,
+  config,
+  raw,
+  relayEnvironment,
+  FakeTransport,
+  settle,
+} from "./helpers.mjs";
 import { createServer } from "../src/server.mjs";
 import { Runtime } from "../src/core/runtime.mjs";
 import { waitForDrain } from "../src/updates/drain.mjs";
@@ -48,8 +55,14 @@ function managed(t, runtime) {
   return {
     replies,
     stops,
-    command: (action) =>
-      handler({ channel: updateChannel, type: "command", id: action, action }),
+    command: (action, checkpoint) =>
+      handler({
+        channel: updateChannel,
+        type: "command",
+        id: action,
+        action,
+        checkpoint,
+      }),
   };
 }
 
@@ -343,4 +356,51 @@ test("supervisor waits before stop and an explicit shutdown interrupts waiting",
     name: "AbortError",
   });
   assert.deepEqual(calls, ["drain"]);
+});
+
+test("managed restart restores activity despite QQ outage and checks model readiness", async (t) => {
+  const cfg = config(2);
+  cfg.globalPaused = true;
+  cfg.agents[1].paused = true;
+  delete cfg.agents[1].connectionId;
+  cfg.connections.length = 1;
+  const { runtime } = fixture(t, { cfg });
+  runtime.transports.clear();
+  const channel = new FakeTransport();
+  channel.connected = false;
+  channel.connect = async () => {
+    throw Error("QQ_OFFLINE");
+  };
+  runtime.transportFactory = () => channel;
+  const probes = [];
+  let ready = false;
+  runtime.backendConnections.adapter = (agent) => ({
+    health: async () => {
+      probes.push(agent.id);
+      return { models: ready ? ["mock"] : null };
+    },
+  });
+  const bridge = managed(t, runtime);
+  const checkpoint = { globalPaused: false, connections: ["qq-0"] };
+  await bridge.command("health", { ...checkpoint, connections: ["removed"] });
+  assert.equal(bridge.replies.at(-1).error, "UPDATE_HEALTH_FAILED");
+  await bridge.command("health", checkpoint);
+  await settle(runtime);
+  assert.equal(bridge.replies.at(-1).error, "UPDATE_HEALTH_FAILED");
+  assert.equal(runtime.config.globalPaused, true);
+  ready = true;
+  await bridge.command("health", checkpoint);
+  await settle(runtime);
+  assert.equal(bridge.replies.at(-1).error, undefined);
+  assert.equal(runtime.config.globalPaused, true);
+  assert.deepEqual(probes, ["agent-0", "agent-0"]);
+  await bridge.command("resume", checkpoint);
+  assert.equal(bridge.replies.at(-1).error, undefined);
+  assert.equal(runtime.config.globalPaused, false);
+  const [first, second] = runtime.status().agents;
+  assert.deepEqual(first.blockers, []);
+  assert.deepEqual(first.qqBlockers, ["QQ_NOT_CONNECTED"]);
+  assert.deepEqual(second.blockers, ["AGENT_PAUSED"]);
+  assert.deepEqual(second.qqBlockers, []);
+  assert.deepEqual(channel.sent, []);
 });

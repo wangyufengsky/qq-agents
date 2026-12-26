@@ -92,9 +92,7 @@ export function attachManagedUpdates({ runtime, lifecycle, installed, port }) {
               (c) => c.id === id && c.enabled,
             );
             if (!connection) throw Error("UPDATE_HEALTH_FAILED");
-            await runtime.startConnection(id);
-            if (!runtime.transports.get(id)?.connected)
-              throw Error("UPDATE_HEALTH_FAILED");
+            runtime.connectionRecovery.start(id);
           }
           if (!message.checkpoint.globalPaused) {
             for (const agent of runtime.config.agents.filter(

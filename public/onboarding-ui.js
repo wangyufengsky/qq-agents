@@ -27,7 +27,7 @@ function onboardingStep(s, r, liveReady) {
       "以 --live 启动服务",
       s.done
         ? "本次服务带 --live 启动，允许真实接入。"
-        : "当前进程没有带 --live，不能连接 QQ。请停止服务，加上 --live 重新启动（例如 node src/main.mjs --data 数据目录 --live）。",
+        : "当前进程没有带 --live，无法启用角色活动。请停止服务，加上 --live 重新启动（例如 node src/main.mjs --data 数据目录 --live）。",
       "",
     ],
     mode: () => [
@@ -140,8 +140,8 @@ function onboardingMarkup() {
       ? `<label class="onboarding-agent">目标角色<select id="onboarding-agent">${config.agents.map((x) => `<option value="${esc(x.id)}" ${x.id === onboardingAgentId ? "selected" : ""}>${esc(x.name)}${r.placeholders.agents.includes(x.id) ? "（示例占位）" : ""}${r.agents.find((y) => y.agentId === x.id)?.ready ? " · 已就绪" : ""}</option>`).join("")}</select></label>`
       : "";
   if (entry?.ready && !onboardingExpanded)
-    return `<section class="card onboarding ready" id="onboarding"><div class="row">${tag("已就绪", "live")}<span class="onboarding-summary">${esc(a?.name)} 已通过全部上线检查，可在白名单会话中发言。</span><button class="ghost" data-onboard="expand">查看清单</button></div></section>`;
-  return `<section class="card onboarding" id="onboarding"><div class="row"><h2>上线清单 ${tag(`${done}/${steps.length}`, entry?.ready ? "live" : "accent")}</h2>${picker}</div><p class="hint">按顺序完成以下各项，${a ? `「${esc(a.name)}」` : "角色"}才会在 QQ 中发言。每一步都可单独撤回，启动后总是先回到全局暂停。</p>${agentPlaceholder ? `<p class="hint">${placeholderPill()} 该角色的名称或人格仍是安装时的示例，建议在“配置角色”中改成自己的设定。</p>` : ""}<ol class="checklist">${steps.map((s) => onboardingStep(s, r, liveReady)).join("")}</ol>${entry?.ready ? '<div class="card-actions"><button class="ghost" data-onboard="collapse">收起</button></div>' : ""}</section>`;
+    return `<section class="card onboarding ready" id="onboarding"><div class="row">${tag("已就绪", "live")}<span class="onboarding-summary">${esc(a?.name)} ${a?.connectionId ? "已通过全部上线检查，可在白名单会话中发言。" : "已就绪，可按设置自主活动。未绑定 QQ。"}</span><button class="ghost" data-onboard="expand">查看清单</button></div></section>`;
+  return `<section class="card onboarding" id="onboarding"><div class="row"><h2>上线清单 ${tag(`${done}/${steps.length}`, entry?.ready ? "live" : "accent")}</h2>${picker}</div><p class="hint">${a?.connectionId ? (entry?.activityReady && !entry.qqReady ? "角色已就绪，QQ 渠道还有待检查项。其他活动可照常进行。" : "QQ 账号、连接和白名单只影响 QQ 聊天。QQ 离线时，角色仍能自主活动。") : "无需绑定 QQ。完成运行模式、暂停和后端检查后，角色就能按设置活动。"}每一步都可单独撤回，启动后总是先回到全局暂停。</p>${agentPlaceholder ? `<p class="hint">${placeholderPill()} 该角色的名称或人格仍是安装时的示例，建议在“配置角色”中改成自己的设定。</p>` : ""}<ol class="checklist">${steps.map((s) => onboardingStep(s, r, liveReady)).join("")}</ol>${entry?.ready ? '<div class="card-actions"><button class="ghost" data-onboard="collapse">收起</button></div>' : ""}</section>`;
 }
 async function switchMode(mode) {
   const message =

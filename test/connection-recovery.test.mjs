@@ -48,7 +48,7 @@ test("a dropped connection reconnects after backoff and records the gap", async 
   const first = runtime.transports.get("qq-0");
   drop();
   assert.equal(recovery(runtime).state, "retrying");
-  assert.equal(runtime.faults.get("qq-0"), "CONNECTION_LOST");
+  assert.equal(runtime.connectionFaults.get("qq-0"), "CONNECTION_LOST");
   await advance(1999);
   assert.equal(runtime.transports.get("qq-0"), first, "no attempt before due");
   await advance(1);
@@ -59,7 +59,7 @@ test("a dropped connection reconnects after backoff and records the gap", async 
   assert.equal(r.state, "connected");
   assert.equal(r.attempts, 0);
   assert.equal(r.lastGap.recoveredAt - r.lastGap.lostAt, 2000);
-  assert.equal(runtime.faults.has("qq-0"), false);
+  assert.equal(runtime.connectionFaults.has("qq-0"), false);
   // Recovery is repeatable after a later drop.
   drop("ONEBOT_WS_ERROR");
   assert.equal(recovery(runtime).state, "retrying");
@@ -82,7 +82,10 @@ test("failed attempts back off exponentially and stop at the attempt limit", asy
   const r = recovery(runtime);
   assert.equal(r.state, "exhausted");
   assert.equal(r.attempts, 3);
-  assert.equal(runtime.faults.get("qq-0"), "QQ_AUTO_RECONNECT_EXHAUSTED");
+  assert.equal(
+    runtime.connectionFaults.get("qq-0"),
+    "QQ_AUTO_RECONNECT_EXHAUSTED",
+  );
   await advance(600000);
   assert.equal(recovery(runtime).attempts, 3, "no attempts after exhaustion");
 });
@@ -175,7 +178,7 @@ test("an account mismatch on the socket is not retried", async (t) => {
   await runtime.startConnection("qq-0");
   drop("QQ_ACCOUNT_MISMATCH");
   assert.equal(recovery(runtime).state, "connected", "not a lost socket");
-  assert.equal(runtime.faults.get("qq-0"), "QQ_ACCOUNT_MISMATCH");
+  assert.equal(runtime.connectionFaults.get("qq-0"), "QQ_ACCOUNT_MISMATCH");
 });
 
 test("the heartbeat timeout is optional and bounded", () => {
@@ -200,7 +203,7 @@ test("a QQ that logged out is reconnected once it is online again", async (t) =>
   drop("QQ_OFFLINE");
   assert.equal(recovery(runtime).state, "retrying");
   assert.equal(recovery(runtime).error, "QQ_OFFLINE");
-  assert.equal(runtime.faults.get("qq-0"), "QQ_OFFLINE");
+  assert.equal(runtime.connectionFaults.get("qq-0"), "QQ_OFFLINE");
   failWith("QQ_OFFLINE");
   await advance(2000);
   assert.equal(recovery(runtime).state, "retrying");
@@ -216,4 +219,30 @@ test("a QQ that logged out is reconnected once it is online again", async (t) =>
   assert.equal(r.attemptError, null);
   assert.equal(r.lastGap.recoveredAt - r.lastGap.lostAt, 14000);
   assert.equal(runtime.transports.get("qq-0").connected, true);
+});
+
+test("a channel with the same ID as its agent cannot mask or clear model faults", async (t) => {
+  const cfg = config(1);
+  const id = cfg.agents[0].id;
+  cfg.connections[0].id = cfg.agents[0].connectionId = id;
+  cfg.connections[0].recovery.autoReconnect = false;
+  const { runtime } = fixture(t, { cfg });
+  runtime.transports.clear();
+  runtime.faults.set(id, "BACKEND_TURN_FAILED");
+  const original = runtime.transportFactory;
+  runtime.transportFactory = () =>
+    Object.assign(new FakeTransport(), {
+      connected: false,
+      connect: async () => {
+        throw Error("QQ_OFFLINE");
+      },
+    });
+  runtime.connectionRecovery.start(id);
+  await settle(runtime);
+  assert.equal(runtime.status().agents[0].error, "BACKEND_TURN_FAILED");
+  assert.equal(runtime.status().connections[0].error, "QQ_OFFLINE");
+  runtime.transportFactory = original;
+  await runtime.startConnection(id);
+  assert.equal(runtime.status().connections[0].error, null);
+  assert.equal(runtime.status().agents[0].error, "BACKEND_TURN_FAILED");
 });

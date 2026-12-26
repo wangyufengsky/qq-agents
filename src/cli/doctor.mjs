@@ -10,12 +10,12 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { validatePersistedConfig } from "../core/config.mjs";
+import { isPlaceholderConnection } from "../core/readiness.mjs";
 import { readLocalSecrets } from "../core/local-secrets.mjs";
 import { OneBot } from "../transport/onebot.mjs";
 import { BackendRegistry } from "../backends/index.mjs";
 import { inspectDesktopDependencies } from "../home/desktop-dependency-installer.mjs";
 
-const PLACEHOLDER_ACCOUNTS = new Set(["10001", "10002"]);
 const withTimeout = (promise, ms, code) => {
   let timer;
   return Promise.race([
@@ -33,9 +33,11 @@ const codeOf = (error) =>
     : error?.cause?.code || error?.code || "CHECK_FAILED";
 
 /** Environment variable names the config refers to (never their values). */
-export function referencedSecrets(config) {
+export function referencedSecrets(config, { includeCapabilities = true } = {}) {
   const names = new Set();
   for (const c of config.connections) {
+    if (!c.enabled && !config.agents.some((a) => a.connectionId === c.id))
+      continue;
     if (c.tokenEnv) names.add(c.tokenEnv);
     for (const v of Object.values(c.process?.env || {})) names.add(v);
   }
@@ -49,6 +51,7 @@ export function referencedSecrets(config) {
       ])
         names.add(v);
   }
+  if (!includeCapabilities) return [...names];
   for (const a of config.agents) {
     if (a.github?.enabled && a.github.auth === "token" && a.github.tokenEnv)
       names.add(a.github.tokenEnv);
@@ -161,7 +164,7 @@ export async function runDoctor({
     );
   }
   for (const c of config.connections)
-    if (PLACEHOLDER_ACCOUNTS.has(c.accountId))
+    if (isPlaceholderConnection(c))
       add(
         "config.placeholder",
         "warn",
@@ -183,7 +186,9 @@ export async function runDoctor({
   const lookup = { ...secrets, ...env };
   // Optional capabilities are enabled on new roles before their services are
   // configured. Missing capability credentials should not fail chat setup.
-  const chatSecrets = new Set(referencedSecrets({ ...config, agents: [] }));
+  const chatSecrets = new Set(
+    referencedSecrets(config, { includeCapabilities: false }),
+  );
   for (const name of referencedSecrets(config))
     add(
       "secret:" + name,
@@ -218,17 +223,23 @@ export async function runDoctor({
       "ok",
       `running on 127.0.0.1:${config.port}, mode ${running.mode}, ${running.globalPaused ? "globally paused" : "not paused"}`,
     );
-    for (const a of running.agents || [])
+    for (const a of running.agents || []) {
+      const bound = !!config.agents.find((role) => role.id === a.id)
+        ?.connectionId;
+      const issues = [...(a.blockers ?? []), ...(a.qqBlockers ?? [])];
       add(
         "agent:" + a.id,
-        a.blockers?.length ? "warn" : "ok",
-        a.blockers?.length
-          ? "cannot speak: " + a.blockers.join(", ")
-          : "can speak in allowlisted conversations",
-        a.blockers?.length
-          ? "对照 docs/TROUBLESHOOTING.md#机器人不说话 逐项解除"
+        issues.length ? "warn" : "ok",
+        issues.length
+          ? "restrictions: " + issues.join(", ")
+          : bound
+            ? "QQ channel connected, check chat permissions"
+            : "local role, QQ not configured",
+        issues.length
+          ? "对照 docs/TROUBLESHOOTING.md#机器人不说话 检查对应限制"
           : undefined,
       );
+    }
   } else
     add(
       "console",

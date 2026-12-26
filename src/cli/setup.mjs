@@ -75,7 +75,8 @@ export const answersSchema = z
         // Docker service names such as http://napcat:3000 need this.
         allowPrivateNetwork: z.boolean().default(false),
       })
-      .strict(),
+      .strict()
+      .optional(),
     backend: backendAnswers,
     agent: z
       .object({
@@ -159,26 +160,28 @@ export function buildConfig(answers) {
     ...base,
     mode: "isolated",
     globalPaused: true,
-    connections: [
-      {
-        id: "qq-main",
-        label: "QQ " + a.qq.accountId,
-        accountId: a.qq.accountId,
-        httpUrl: a.qq.httpUrl,
-        wsUrl: a.qq.wsUrl,
-        tokenEnv: a.qq.tokenEnv,
-        enabled: false,
-        deployment: "external",
-        ...(a.qq.allowPrivateNetwork ? { allowPrivateNetwork: true } : {}),
-      },
-    ],
+    connections: a.qq
+      ? [
+          {
+            id: "qq-main",
+            label: "QQ " + a.qq.accountId,
+            accountId: a.qq.accountId,
+            httpUrl: a.qq.httpUrl,
+            wsUrl: a.qq.wsUrl,
+            tokenEnv: a.qq.tokenEnv,
+            enabled: false,
+            deployment: "external",
+            ...(a.qq.allowPrivateNetwork ? { allowPrivateNetwork: true } : {}),
+          },
+        ]
+      : [],
     backends: [backend],
     agents: [
       {
         ...template,
         id: a.agent.id,
         name: a.agent.name,
-        connectionId: "qq-main",
+        connectionId: a.qq ? "qq-main" : undefined,
         backendId,
         paused: true,
         persona: a.agent.persona || template.persona,
@@ -248,6 +251,8 @@ export function init({
   const configFile = selectedWorldPaths(root).config;
   if (fs.existsSync(configFile) && !force) throw Error("CONFIG_EXISTS");
   const config = buildConfig(answers);
+  if (napcatConfig && !config.connections.length)
+    throw Error("CONFIG_SCHEMA_INVALID");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const wrote = [];
   const backedUp = [backup(configFile)].filter(Boolean);
@@ -257,8 +262,8 @@ export function init({
   // Same precedence as applyLocalSecrets at startup: a variable the shell or
   // a Docker env file already sets wins over secrets.json, so NapCat must be
   // given that value or the console and NapCat would disagree.
-  let tokenSource = "environment";
-  if (!env[connection.tokenEnv]) {
+  let tokenSource = connection ? "environment" : null;
+  if (connection && !env[connection.tokenEnv]) {
     tokenSource = "secrets.json";
     if (!readLocalSecrets(root)[connection.tokenEnv]) {
       writeLocalSecret(
@@ -270,9 +275,9 @@ export function init({
     }
     wrote.push(path.join(root, "secrets.json"));
   }
-  const onebotToken =
-    env[connection.tokenEnv] || readLocalSecrets(root)[connection.tokenEnv];
   if (napcatConfig) {
+    const onebotToken =
+      env[connection.tokenEnv] || readLocalSecrets(root)[connection.tokenEnv];
     const file = path.join(
       napcatConfig,
       `onebot11_${connection.accountId}.json`,
@@ -316,9 +321,13 @@ export function init({
     missingSecrets: missing,
     next: [
       ...missing.map((name) => `npm run setup -- secret ${name}`),
-      napcatConfig
-        ? "Restart NapCat so it loads the new OneBot settings"
-        : "Copy the OneBot token into NapCat by running setup with --napcat-config, or set it in the NapCat WebUI",
+      ...(connection
+        ? [
+            napcatConfig
+              ? "Restart NapCat so it loads the new OneBot settings"
+              : "Copy the OneBot token into NapCat by running setup with --napcat-config, or set it in the NapCat WebUI",
+          ]
+        : []),
       "npm run doctor",
     ],
   };
@@ -330,7 +339,9 @@ export function goLive({ root }) {
   const config = validatePersistedConfig(
     JSON.parse(fs.readFileSync(file, "utf8")),
   );
-  const used = new Set(config.agents.map((a) => a.connectionId));
+  const used = new Set(
+    config.agents.map((a) => a.connectionId).filter(Boolean),
+  );
   const next = validateConfig({
     ...config,
     mode: "live",
@@ -353,7 +364,7 @@ export function goLive({ root }) {
   };
 }
 
-export async function unpause({ root, fetchImpl = fetch, wait = 30000 }) {
+export async function unpause({ root, fetchImpl = fetch }) {
   const config = JSON.parse(
     fs.readFileSync(selectedWorldPaths(root).config, "utf8"),
   );
@@ -376,25 +387,36 @@ export async function unpause({ root, fetchImpl = fetch, wait = 30000 }) {
   };
   let status = await api("status");
   if (status.mode !== "live") throw Error("RESTART_WITH_LIVE_FLAG_REQUIRED");
-  for (const c of config.connections.filter((c) => c.enabled))
-    if (!status.connections.find((x) => x.id === c.id)?.connected)
-      await api("connection", { id: c.id, action: "connect" });
-  const deadline = Date.now() + wait;
-  for (;;) {
-    status = await api("status");
-    const ready = config.connections
-      .filter((c) => c.enabled)
-      .every((c) => status.connections.find((x) => x.id === c.id)?.connected);
-    if (ready) break;
-    if (Date.now() > deadline) throw Error("QQ_NOT_READY");
-    await new Promise((r) => setTimeout(r, 1000));
+  for (const a of config.agents.filter((a) => !a.paused))
+    await api("models", { agentId: a.id });
+  const unavailable = [];
+  for (const c of config.connections ?? []) {
+    if (
+      !c.enabled ||
+      status.connections.some((x) => x.id === c.id && x.connected)
+    )
+      continue;
+    try {
+      await api("connection", {
+        id: c.id,
+        action: "connect",
+        background: true,
+      });
+    } catch {
+      unavailable.push(c.id);
+    }
   }
   await api("pause", { paused: false });
   status = await api("status");
   return {
     ok: true,
     globalPaused: status.globalPaused,
-    agents: status.agents.map((a) => ({ id: a.id, blockers: a.blockers })),
+    ...(unavailable.length && { unavailableConnections: unavailable }),
+    agents: status.agents.map((a) => ({
+      id: a.id,
+      blockers: a.blockers,
+      ...(a.qqBlockers && { qqBlockers: a.qqBlockers }),
+    })),
   };
 }
 

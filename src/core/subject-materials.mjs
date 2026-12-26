@@ -201,10 +201,9 @@ export function subjectMaterials(runtime, ctx) {
       "SELECT observed_at AS at FROM events WHERE agent_id=? AND conversation=? AND kind=? ORDER BY seq DESC LIMIT 1",
     );
   const reach = {
-    contactsLeftToday: Math.max(
-      0,
-      a.subject.maxContactsPerDay - contactsToday.length,
-    ),
+    contactsLeftToday: !a.connectionId
+      ? 0
+      : Math.max(0, a.subject.maxContactsPerDay - contactsToday.length),
     nextContactAt: iso(
       (subject.lastContactAt || 0) + a.subject.contactCooldownMs,
     ),
@@ -266,7 +265,10 @@ export function subjectMaterials(runtime, ctx) {
   const withheldNotes = allNotes.length - visibleNotes.length;
   const openNotes = {
     notice:
-      "各聊天还没完成的工作笔记，最近更新的在前。笔记归记下它的聊天，只有那个聊天能更新或结束它，空闲时间只看不改。想就某条去找对方，用 intent_create：evidence 填这条笔记的 evidence（笔记 id 本身不能当 evidence），background 里写上笔记 id，方便那个聊天对上。" +
+      "各聊天还没完成的工作笔记，最近更新的在前。笔记归记下它的聊天，只有那个聊天能更新或结束它，空闲时间只看不改。" +
+      (a.connectionId
+        ? "想就某条去找对方，用 intent_create：evidence 填这条笔记的 evidence（笔记 id 本身不能当 evidence），background 里写上笔记 id，方便那个聊天对上。"
+        : "") +
       (withheldNotes
         ? "protectedNotListed 条带保护标记的笔记没有列出，不要推测内容。"
         : ""),
@@ -426,8 +428,9 @@ export function subjectMaterials(runtime, ctx) {
     ...(owed.length
       ? {
           owed: {
-            notice:
-              "你答应别人、还没交代的事，等得最久的在前。空闲时间可以去做（查资料、写东西）；做完或确定做不成，用 intent_create 交给对方所在的聊天去交代：evidence 填这条的 evidence，background 写上它的 id。在聊天或世界里向本人交代后，用 person_item 关掉。不必每次都处理，也不用为凑数去找人。",
+            notice: a.connectionId
+              ? "你答应别人、还没交代的事，等得最久的在前。空闲时间可以去做（查资料、写东西）；做完或确定做不成，用 intent_create 交给对方所在的聊天去交代：evidence 填这条的 evidence，background 写上它的 id。在聊天或世界里向本人交代后，用 person_item 关掉。不必每次都处理，也不用为凑数去找人。"
+              : "你答应别人、还没交代的事，等得最久的在前。可以继续查资料或写东西。只有在世界里向本人交代后，才用 person_item 关掉。",
             items: owed
               .slice(0, OWED)
               .map((x) => owedBrief(m, x, boundary.allowed)),

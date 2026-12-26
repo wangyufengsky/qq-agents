@@ -108,7 +108,7 @@ export function groupRecall(runtime, ctx, history, focus, accountId) {
     .filter(visible);
   const peers = new Set(
     runtime.config.agents
-      .filter((peer) => peer.id !== ctx.agentId)
+      .filter((peer) => peer.id !== ctx.agentId && peer.connectionId)
       .map((peer) => runtime.connection(peer.connectionId).accountId),
   );
   const people = new Map();

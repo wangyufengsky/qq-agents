@@ -168,8 +168,9 @@ export class NativeQQ {
       webUrl: `http://127.0.0.1:${p.webPort}`,
     };
   }
-  async start() {
+  async start(ids) {
     for (const p of this.profiles) {
+      if (ids && !ids.includes(p.id)) continue;
       const r = this.record(p),
         i = this.identity(r?.pid);
       if (i) {

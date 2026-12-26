@@ -559,7 +559,6 @@ test("home shows the stamina recovery deadline and each operational state", asyn
   const a = f.runtime.config.agents[0];
   Object.assign(a.subject, {
     enabled: true,
-    offlineReview: true,
     staminaTier: "balanced",
   });
   const memory = f.store.bind(a.id);
@@ -605,7 +604,6 @@ test("home shows the stamina recovery deadline and each operational state", asyn
     resting: "自主休息恢复中",
     paused: "已暂停自主活动",
     disabled: "自主思考未开启",
-    offline: "离线",
     silenced: "勿扰中",
     waiting: "下次空闲时间",
     recovering: "后端恢复中",

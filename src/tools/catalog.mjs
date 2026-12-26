@@ -292,6 +292,12 @@ export function toolAvailable(
   unifiedDesktop = false,
 ) {
   if (conversation.startsWith("@project-work:")) return false;
+  // Unbinding keeps past records accessible but cannot authorize new QQ work.
+  if (
+    !agent.connectionId &&
+    (/^(qq_|qzone_|app_share_)/.test(name) || name === "intent_create")
+  )
+    return false;
   if (name === "project_work")
     return (
       agent.files.enabled &&

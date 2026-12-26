@@ -296,7 +296,7 @@ test("native start isolates environment and persists verified account ownership"
   assert.equal(env.DEEPSEEK_API_KEY, undefined);
   assert.equal(env.QQ_UNIFIED_TOKEN, undefined);
 });
-test("launcher resume checks connections first, preserves agent pauses and never sends QQ", async (t) => {
+test("launcher resume checks active models, preserves agent pauses and never sends QQ", async (t) => {
   const root = temp(t),
     calls = [];
   const server = http.createServer(async (req, res) => {
@@ -308,7 +308,14 @@ test("launcher resume checks connections first, preserves agent pauses and never
     res.end(
       JSON.stringify(
         req.url === "/api/status"
-          ? { connections: [{ id: "a", connected: true }], agents: [] }
+          ? {
+              mode: "live",
+              connections: [
+                { id: "a", connected: true },
+                { id: "b", connected: false },
+              ],
+              agents: [],
+            }
           : { ok: true },
       ),
     );
@@ -317,7 +324,11 @@ test("launcher resume checks connections first, preserves agent pauses and never
   t.after(() => server.close());
   writeJson(path.join(root, "config.json"), {
     port: server.address().port,
-    connections: [{ id: "a", enabled: true }],
+    connections: [
+      { id: "a", enabled: true },
+      { id: "b", enabled: true },
+      { id: "c", enabled: false },
+    ],
     agents: [
       { id: "active", paused: false },
       { id: "paused", paused: true },
@@ -338,6 +349,10 @@ test("launcher resume checks connections first, preserves agent pauses and never
   assert.deepEqual(
     calls.filter((x) => x.path === "/api/pause").map((x) => x.body),
     [{ paused: false }],
+  );
+  assert.deepEqual(
+    calls.filter((x) => x.path === "/api/connection").map((x) => x.body),
+    [{ id: "b", action: "connect", background: true }],
   );
   assert.equal(
     calls.some((x) => x.path.includes("send")),
@@ -567,3 +582,59 @@ test(
     });
   },
 );
+
+test("missing or invalid native QQ never blocks a local launcher, failed models do", async (t) => {
+  const root = temp(t);
+  const calls = [];
+  let modelsOk = true;
+  const server = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    calls.push(req.url);
+    if (req.url === "/api/models" && !modelsOk) res.statusCode = 503;
+    res.end(
+      JSON.stringify(
+        req.url === "/api/status"
+          ? { mode: "live", agents: [], connections: [] }
+          : { ok: true },
+      ),
+    );
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  fs.writeFileSync(path.join(root, "admin-token"), "fixture");
+  const file = path.join(root, "config.json"),
+    cfg = {
+      port: server.address().port,
+      agents: [{ id: "active", paused: false }],
+    };
+  writeJson(file, cfg);
+  const launch = () =>
+    exec(process.execPath, [
+      "scripts/robots.mjs",
+      "start",
+      "--data",
+      root,
+      "--resume",
+    ]);
+  await launch();
+  assert.deepEqual(
+    calls.filter((x) => !x.endsWith("status")),
+    ["/api/models", "/api/pause"],
+  );
+  calls.length = 0;
+  writeJson(file, { ...cfg, connections: [{ id: "a", enabled: true }] });
+  writeJson(path.join(root, "native-profiles.json"), {
+    profiles: [{ id: "a", accountId: "invalid", workdir: root }],
+  });
+  const { stdout } = await launch();
+  assert.equal(JSON.parse(stdout).warnings[0].code, "INVALID_NATIVE_PROFILE");
+  assert.deepEqual(
+    calls.filter((x) => !x.endsWith("status")),
+    ["/api/models", "/api/pause"],
+  );
+  calls.length = 0;
+  modelsOk = false;
+  await assert.rejects(launch(), /CONSOLE_HTTP_503/);
+  assert.ok(!calls.includes("/api/pause"));
+  assert.ok(!calls.includes("/api/connection"));
+});

@@ -63,7 +63,8 @@ export const subjectPolicySchema = z
     // Fresh mode remains an explicit option with a new source boundary.
     sessionMode: z.enum(["fresh", "continuous"]).default("continuous"),
     maxToolCallsPerTurn: ms(1, 30, 8),
-    offlineReview: z.boolean().default(false),
+    // Validate the former setting on import, then retire the transport gate.
+    offlineReview: z.boolean().optional(),
     reviewInSilence: z.boolean().default(true),
     groups: ids,
     users: ids,
@@ -101,14 +102,20 @@ export const subjectPolicySchema = z
       .default([]),
   })
   .strict()
-  .transform(({ maxChecksPerDay = 24, ...subject }) => ({
-    ...subject,
-    staminaTier:
-      subject.staminaTier ??
-      (maxChecksPerDay < 12
-        ? "relaxed"
-        : maxChecksPerDay <= 24
-          ? "balanced"
-          : "energetic"),
-  }))
+  .transform(
+    ({
+      maxChecksPerDay = 24,
+      offlineReview: _legacyOfflineReview,
+      ...subject
+    }) => ({
+      ...subject,
+      staminaTier:
+        subject.staminaTier ??
+        (maxChecksPerDay < 12
+          ? "relaxed"
+          : maxChecksPerDay <= 24
+            ? "balanced"
+            : "energetic"),
+    }),
+  )
   .prefault({});

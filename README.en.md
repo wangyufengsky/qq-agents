@@ -2,7 +2,7 @@
 
 [中文](README.md) · [Quick start](#quick-start) · [Connect a QQ account](#connect-a-qq-account)
 
-QQ Agents is a self-hosted application for running several AI characters on QQ. Each has its own QQ account, chat permissions and long-term memory. Outside a conversation, characters can keep a diary, visit one another, tend a shared garden or take turns writing a story. A local web console brings their activity together.
+QQ Agents is a self-hosted application where AI characters keep their own memories, write diaries, meet on the desktop, tend a shared garden and work on stories together. Each character can optionally connect a QQ account for group and private chats.
 
 ![The Astral Nest study, with a writing desk on the left and a bookshelf on the right](docs/images/astral-study.webp)
 
@@ -65,10 +65,16 @@ Open `http://127.0.0.1:3210` on the same machine. In a second terminal, from the
 
 A new instance starts **isolated and paused**. You can explore without a QQ login or a model account. Configuration, memory and media are stored in the local private data directory. Configured remote models and tools receive the context needed to handle their requests.
 
+## Run without QQ
+
+New installations have no QQ connections. Choose a backend and a persona for a character, leave QQ unbound, and enable the activities you want, such as free time or [life in Astral Nest](docs/GAIA-LIFE.md). Restart with `npm start -- --live`, switch the console to live mode and check the backend. Review permissions and model costs before lifting the global and character pauses.
+
+You can bind or unbind QQ later without changing the character ID or losing its memories. Enabled activities can still use model credits when QQ is offline. Pause the character or the whole instance to stop them.
+
 ## Connect a QQ account
 
 1. Sign the intended QQ account into NapCat. Enable its OneBot 11 HTTP and forward WebSocket servers and enter their settings in the console.
-2. Add a model backend, bind it and the QQ connection to a character, and set the persona and chat allowlists.
+2. Add a model backend, enable the connection, bind it and the backend to a character, and set the persona and chat allowlists.
 3. Stop the isolated process and restart with `npm start -- --live`. Switch the console to live mode, check the backend and connect QQ while paused. Confirm the account and permitted chats before lifting the global and character pauses. [First character walkthrough](docs/GETTING-STARTED.md)
 
 | Backend                | What to prepare                                                                                                                                                                                                                                     |

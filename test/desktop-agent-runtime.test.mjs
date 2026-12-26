@@ -35,8 +35,13 @@ function desktop(t, { memoryTools = true, configure = () => {}, clock } = {}) {
 }
 
 test("desktop dialogue records the current Self and effective role model without QQ", async (t) => {
-  const { runtime, memory, backend, run } = desktop(t);
-  runtime.transports.get("qq-0").close();
+  const { runtime, memory, backend, run } = desktop(t, {
+    configure(cfg) {
+      cfg.connections = [];
+      delete cfg.agents[0].connectionId;
+    },
+  });
+  assert.equal(runtime.transports.size, 0);
   const seen = [];
   let nextSession = 0;
   backend.run = async (params) => {

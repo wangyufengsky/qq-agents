@@ -2,10 +2,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { knownErrorCodes } from "./error-codes.mjs";
 
-// Opt-in `--resume` (with `--live`): every boot still starts globally paused,
-// and the barrier is lifted only after each enabled QQ connection is connected
-// and the backend of every unpaused agent answers, as scripts/robots.mjs
-// `start --resume` does. Agent, conversation and quiet-hour pauses are kept.
+// Explicit resume checks each active role's backend. QQ recovery runs
+// independently and cannot delay the first local turn.
 // An administrator's own pause or resume request ends the automatic attempt.
 export class AutoResume {
   /**
@@ -86,18 +84,9 @@ export class AutoResume {
   }
   async attempt() {
     const r = this.runtime;
-    const enabled = r.config.connections.filter(
-      (/** @type {any} */ c) => c.enabled,
-    );
-    for (const c of enabled)
-      if (!r.transports.get(c.id)?.connected && !r.connecting.has(c.id))
-        await r.startConnection(c.id);
-    if (
-      !enabled.every(
-        (/** @type {any} */ c) => r.transports.get(c.id)?.connected,
-      )
-    )
-      throw Error("QQ_NOT_READY");
+    if (this.status.attempts === 1)
+      for (const connection of r.config.connections)
+        if (connection.enabled) r.connectionRecovery.start(connection.id);
     // Probe each unpaused agent's own backend: a backend check covers every
     // agent on it, so a deliberately paused role could hold the others back.
     for (const a of r.config.agents.filter(

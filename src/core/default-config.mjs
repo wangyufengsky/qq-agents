@@ -75,28 +75,7 @@ export function defaultConfig() {
       tags: ["日常", "分享", "求助", "提议", "通知"],
       timezone: "Asia/Shanghai",
     },
-    connections: [
-      {
-        id: "napcat-a",
-        label: "QQ 实例 A",
-        accountId: "10001",
-        httpUrl: "http://127.0.0.1:23010",
-        wsUrl: "ws://127.0.0.1:23011",
-        tokenEnv: "QQ_UNIFIED_ONEBOT_A",
-        enabled: false,
-        deployment: "external",
-      },
-      {
-        id: "napcat-b",
-        label: "QQ 实例 B",
-        accountId: "10002",
-        httpUrl: "http://127.0.0.1:23020",
-        wsUrl: "ws://127.0.0.1:23021",
-        tokenEnv: "QQ_UNIFIED_ONEBOT_B",
-        enabled: false,
-        deployment: "external",
-      },
-    ],
+    connections: [],
     backends: [
       {
         id: "dsh-desktop",
@@ -119,7 +98,6 @@ export function defaultConfig() {
       {
         id: "agent-a",
         name: "角色 A",
-        connectionId: "napcat-a",
         backendId: "dsh-desktop",
         dream: dreamConfigSchema.parse({}),
         memoryRecall: "auto",
@@ -229,7 +207,6 @@ export function defaultConfig() {
       {
         id: "agent-b",
         name: "角色 B",
-        connectionId: "napcat-b",
         backendId: "codex-cli",
         dream: dreamConfigSchema.parse({}),
         memoryRecall: "auto",

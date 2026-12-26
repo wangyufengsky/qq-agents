@@ -19,7 +19,7 @@ export function runtimeStatus(runtime) {
       id: c.id,
       connected: !!runtime.transports.get(c.id)?.connected,
       process: runtime.lifecycle?.status(c.id),
-      error: runtime.faults.get(c.id) || null,
+      error: runtime.connectionFaults.get(c.id) || null,
       recovery: runtime.connectionRecovery.snapshot(c.id),
     })),
     agents: runtime.config.agents.map((/** @type {any} */ a) => {
@@ -55,14 +55,11 @@ export function runtimeStatus(runtime) {
           (c) => c.agentId === a.id,
         ).length,
         error: runtime.faults.get(a.id) || null,
-        blockers: [
-          ...runtime.blockers(a),
-          ...(!c?.enabled
-            ? ["CONNECTION_DISABLED"]
-            : runtime.transports.get(c.id)?.connected
-              ? []
-              : ["QQ_NOT_CONNECTED"]),
-        ],
+        blockers: runtime.blockers(a),
+        qqBlockers:
+          !c || (c.enabled && runtime.transports.get(c.id)?.connected)
+            ? []
+            : [c.enabled ? "QQ_NOT_CONNECTED" : "CONNECTION_DISABLED"],
         unresolvedDeliveries: runtime.memory
           .bind(a.id)
           .unresolvedDeliveryCount(),

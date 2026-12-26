@@ -187,6 +187,8 @@ export class Runtime {
     this.pending = new Map();
     this.capabilities = new Map();
     this.faults = new Map();
+    // Connection IDs and role IDs are independent and may have the same value.
+    this.connectionFaults = new Map();
     this.jobs = new Set();
     this.work = new Set();
     this.retiredResources = new Set();
@@ -559,6 +561,7 @@ export class Runtime {
     return c;
   }
   toolsFor(a, conversation) {
+    if (!a.connectionId && /^(group|private):/.test(conversation)) return [];
     if (conversation === WORLD) {
       if (!this.worldResidents.enabled(a.id)) return [];
       return WORLD_SESSION_TOOLS.filter(
@@ -774,7 +777,7 @@ export class Runtime {
           (this.updateMaintenance && !this.maintenance.allows(ctx))
         : conversation === WORLD
           ? !this.worldResidents.enabled(a.id)
-          : !allowed(a, conversation, this.config)
+          : !a.connectionId || !allowed(a, conversation, this.config)
     )
       codes.push("NOT_ALLOWED");
     const state = this.memory.bind(a.id).state(conversation);
@@ -857,7 +860,8 @@ export class Runtime {
       )
         return;
       const job = this.ingest(id, raw).catch((cause) => {
-        this.faults.set(id, "EVENT_PROCESSING_FAILED");
+        if (this.transports.get(id) === t)
+          this.connectionFaults.set(id, "EVENT_PROCESSING_FAILED");
         if (!this.closed)
           this.diagnostics.report(Error("EVENT_PROCESSING_FAILED", { cause }), {
             component: "transport",
@@ -868,21 +872,23 @@ export class Runtime {
     });
     t.on("fault", (code) => {
       if (this.transports.get(id) !== t || this.closed) return;
-      this.faults.set(id, code);
+      this.connectionFaults.set(id, code);
       this.connectionRecovery.lost(id, code);
     });
     try {
       await t.connect();
       if (this.closed || this.transports.get(id) !== t)
         throw Error("CONNECTION_CANCELLED");
-      this.faults.delete(id);
+      this.connectionFaults.delete(id);
       this.connectionRecovery.armed(id);
       for (const a of this.config.agents.filter((a) => a.connectionId === id))
         this.memory.due.rebuild(a.id);
     } catch (e) {
       t.close();
-      if (this.transports.get(id) === t) this.transports.delete(id);
-      this.faults.set(id, "CONNECTION_FAILED");
+      if (this.transports.get(id) === t) {
+        this.transports.delete(id);
+        this.connectionFaults.set(id, "CONNECTION_FAILED");
+      }
       throw e;
     } finally {
       this.connecting.delete(id);
@@ -890,12 +896,34 @@ export class Runtime {
     return { connected: true };
   }
   async stopConnection(id) {
+    this.connection(id);
     // An administrator disconnect is final until the next manual connect.
     this.connectionRecovery.disarm(id);
     this.transports.get(id)?.close();
     this.transports.delete(id);
-    for (const a of this.config.agents.filter((a) => a.connectionId === id))
-      await this.cancel(a.id, "connection-disconnect");
+    // A channel disconnect revokes QQ work only. In particular, the same
+    // backend may still be working on a world, desktop or free-time turn.
+    for (const a of this.config.agents.filter((a) => a.connectionId === id)) {
+      const chats = new Set();
+      for (const ctx of [
+        ...this.capabilities.values(),
+        ...this.running.values(),
+      ])
+        if (ctx.agentId === a.id && /^(group|private):/.test(ctx.conversation))
+          chats.add(ctx.conversation);
+      for (const key of this.pending.keys()) {
+        const [agentId, conversation] = key.split("|");
+        if (agentId === a.id && /^(group|private):/.test(conversation))
+          chats.add(conversation);
+      }
+      this.transcripts.cancel(a.id);
+      this.operations.revoke(a.id, false);
+      await Promise.all(
+        [...chats].map((chat) =>
+          this.cancelConversation(a.id, chat, "connection-disconnect"),
+        ),
+      );
+    }
   }
   abortContext(ctx, source, changes = []) {
     try {
@@ -1038,6 +1066,7 @@ export class Runtime {
       e.kind === "message.received"
         ? this.config.agents.filter(
             (role) =>
+              role.connectionId &&
               this.connection(role.connectionId).accountId === e.senderId,
           )
         : [];

@@ -110,7 +110,7 @@ import { withExport, streamExport } from "./memory/export.mjs";
 import { fileURLToPath } from "node:url";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { configSchema } from "./core/config.mjs";
+import { qqAccountId, configSchema } from "./core/config.mjs";
 import { mcpResult, TOOL_NAMES } from "./tools/index.mjs";
 import { readiness } from "./core/readiness.mjs";
 import {
@@ -1502,11 +1502,7 @@ export function createServer({
         // A mood is about the people whose messages it cites; the card and the
         // timeline show each other by reference, nothing is copied.
         const moods = m.identity.moodHistory(500),
-          about = m.identity.moodPeople(
-            moods,
-            runtime.config.connections.find((c) => c.id === a.connectionId)
-              ?.accountId,
-          ),
+          about = m.identity.moodPeople(moods, qqAccountId(runtime.config, a)),
           cards = m.identity
             .personCards()
             .map((card) =>
@@ -1514,7 +1510,7 @@ export function createServer({
                 m,
                 card,
                 runtime.now(),
-                runtime.connection(a.connectionId).accountId,
+                qqAccountId(runtime.config, a),
               ),
             ),
           cardOf = new Map(cards.map((c) => [c.personId, c])),
@@ -2454,6 +2450,10 @@ export function createServer({
           throw Error("INVALID_ACTION");
         if (data.action === "connect") {
           if (!allowLive) throw Error("ISOLATED_MODE");
+          if (data.background === true) {
+            runtime.connectionRecovery.start(data.id);
+            return send({ accepted: true });
+          }
           return send(await runtime.startConnection(data.id));
         }
         await runtime.stopConnection(data.id);

@@ -55,13 +55,15 @@ function configuredScopes(file) {
     throw Error("INPUT_BASELINE_CONFIG_INVALID");
   }
   return new Map(
-    config.agents.map(({ id, connectionId }) => {
-      const c = config.connections.find((item) => item.id === connectionId);
-      return [
-        id,
-        [id, connectionId, c.accountId, c.messageIdNamespace || "onebot"],
-      ];
-    }),
+    config.agents
+      .filter((a) => a.connectionId)
+      .map(({ id, connectionId }) => {
+        const c = config.connections.find((item) => item.id === connectionId);
+        return [
+          id,
+          [id, connectionId, c.accountId, c.messageIdNamespace || "onebot"],
+        ];
+      }),
   );
 }
 

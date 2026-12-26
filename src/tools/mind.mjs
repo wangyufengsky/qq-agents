@@ -1,3 +1,4 @@
+import { qqAccountId } from "../core/config.mjs";
 import { CREATIVE_INTENTION, DESKTOP_ROLE_MAIL } from "./names.mjs";
 import {
   adoptCreativeIntention,
@@ -675,7 +676,7 @@ function executeMindTool(runtime, ctx, name, args) {
       m,
       identity.personCard(saved.personId),
       now,
-      runtime.connection(a.connectionId).accountId,
+      qqAccountId(runtime.config, a),
     );
     markPersonCardShown(m, ctx.conversation, card);
     return visibleHistory(card, recallBoundary(runtime, ctx).allowed);
@@ -687,7 +688,7 @@ function executeMindTool(runtime, ctx, name, args) {
         m,
         visibleHistory(card, boundary.allowed),
         now,
-        runtime.connection(a.connectionId).accountId,
+        qqAccountId(runtime.config, a),
       ),
       ...m.corrections.annotation("person", card.id, card.revision),
     });

@@ -172,6 +172,7 @@ export class GameHost {
       const wanted =
         this.runtime.config.mode === "live" &&
         a.games?.enabled &&
+        a.connectionId &&
         a.games.avatar === "qq";
       const cached = this.avatars.get(a.id);
       if (!wanted) {
@@ -239,6 +240,7 @@ export class GameHost {
     if (
       !this.policy.enabled ||
       !a?.games.enabled ||
+      !a.connectionId ||
       a.connectionId !== source.connectionId ||
       (source.accountId &&
         this.runtime.connection(a.connectionId).accountId !==

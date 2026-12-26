@@ -98,12 +98,10 @@ export class HomeService {
       )
       .digest("hex");
   }
-  /** @param {{paused:boolean,connectionId:string}} agent */
+  /** @param {{paused:boolean,connectionId?:string}} agent */
   residentState(agent) {
     if (agent.paused || this.runtime.config.globalPaused) return "paused";
-    return this.runtime.transports.get(agent.connectionId)?.connected
-      ? "online"
-      : "offline";
+    return this.runtime.config.mode === "live" ? "online" : "offline";
   }
   /** @param {string} [viewerAgentId] */
   overview(viewerAgentId) {

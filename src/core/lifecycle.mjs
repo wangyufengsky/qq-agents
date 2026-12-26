@@ -1,3 +1,4 @@
+import { qqAccountId } from "./config.mjs";
 import { DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
 import { WORLD } from "./world-scope.mjs";
 import { imagePreviewLimits } from "../multimodal/limits.mjs";
@@ -768,7 +769,7 @@ export class ContextLifecycle {
           ),
         );
     const focus = this.focusedOpening(ctx, m, reasons, history.items);
-    const accountId = r.connection(a.connectionId).accountId;
+    const accountId = qqAccountId(r.config, a);
     const relationship = groupRecall(r, ctx, history, focus, accountId);
     captureRecallOpening(r, ctx, {
       history,
@@ -881,12 +882,7 @@ export class ContextLifecycle {
         between.items.map(({ id }) => m.identity.personItem(id)),
         "person-item",
       );
-    const floor = floorForTurn(
-      m,
-      ctx.conversation,
-      history.items,
-      r.connection(a.connectionId).accountId,
-    );
+    const floor = floorForTurn(m, ctx.conversation, history.items, accountId);
     const schedule =
       ctx.conversation === SUBJECT
         ? null

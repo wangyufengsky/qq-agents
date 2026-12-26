@@ -63,7 +63,7 @@ export const appDefinitions = {
     z.object({ platform: z.literal("heybox"), requestEventId }).strict(),
   ],
   app_capabilities: [
-    "发现五个平台实际入口、分页限制、权限和最近探测结果；配置不等于已经登录。contextGate 是一般操作限制，fixedPublicReads 单独说明受保护回忆后仍可用的固定公开读取路径。App 正文与评论工具返回视频的标题/简介/评论；真正读取画面需使用已授权的 video_read。",
+    "发现五个平台实际入口、分页限制、权限和最近探测结果；配置不等于已经登录。未绑定 QQ 时 sharing 为 false，仍可按权限浏览。contextGate 是一般操作限制，fixedPublicReads 单独说明受保护回忆后仍可用的固定公开读取路径。App 正文与评论工具返回视频的标题/简介/评论；真正读取画面需使用已授权的 video_read。",
     z.object({}).strict(),
   ],
   app_browse: [

@@ -60,7 +60,7 @@ test("an eligible world wake reaches the existing subject while QQ is offline", 
     submitted.push(params.prompt);
   });
   f.runtime.transports.get(f.agent.connectionId).close();
-  assert.equal(f.agent.subject.offlineReview, false);
+  assert.equal(f.agent.subject.offlineReview, undefined);
   f.advance(1000);
   const candidateId = f.offer();
   assert.ok(candidateId);

@@ -164,7 +164,7 @@ test("nothing is sent and only a diagnostic is kept when no other agent can spea
   await alone.runtime.startConnection("qq-0");
   await alone.drop("QQ_OFFLINE");
   assert.deepEqual(alone.sent("qq-0"), []);
-  assert.equal(alone.runtime.faults.get("qq-0"), "QQ_OFFLINE");
+  assert.equal(alone.runtime.connectionFaults.get("qq-0"), "QQ_OFFLINE");
   // One diagnostic per outage, however many retries still find QQ offline.
   alone.failWith("QQ_OFFLINE");
   await alone.advance(2000);

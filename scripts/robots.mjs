@@ -35,19 +35,53 @@ const consoleUrl = base + "/?view=overview";
 const tokenFile = path.join(root, "admin-token");
 const recordFile = path.join(root, "launcher-process.json");
 const nativeFile = path.join(root, "native-profiles.json");
-const native = new NativeQQ(
-  fs.existsSync(nativeFile) ? readJson(nativeFile).profiles : [],
-);
-for (const p of native.profiles) {
-  const c = config.connections.find((c) => c.id === p.id);
-  if (
-    !c ||
-    c.accountId !== p.accountId ||
-    c.httpUrl !== p.httpUrl ||
-    c.wsUrl !== p.wsUrl
-  )
-    throw Error("NATIVE_CONNECTION_MISMATCH");
+const connections = config.connections ?? [];
+const warnings = [];
+const unavailable = new Set();
+function warn(id, error) {
+  const code = /^(NATIVE_[A-Z_]+|INVALID_NATIVE_PROFILE)$/.test(error?.message)
+    ? error.message
+    : "QQ_START_FAILED";
+  warnings.push({ id, code });
 }
+// A stale native profile must never authorize starting, attaching to, or
+// stopping an unverified process. Local life can still start independently.
+function nativeProfiles() {
+  let entries;
+  try {
+    entries = fs.existsSync(nativeFile) ? readJson(nativeFile).profiles : [];
+    if (!Array.isArray(entries)) throw Error("INVALID_NATIVE_PROFILE");
+    const selected =
+      command === "qq-stop" || command === "status"
+        ? entries
+        : entries.filter((p) =>
+            connections.some((c) => c.enabled && c.id === p.id),
+          );
+    const manager = new NativeQQ(selected);
+    for (const p of manager.profiles) {
+      const c = connections.find((c) => c.id === p.id);
+      if (
+        !c ||
+        c.accountId !== p.accountId ||
+        c.httpUrl !== p.httpUrl ||
+        c.wsUrl !== p.wsUrl
+      ) {
+        if (command === "qq-stop") throw Error("NATIVE_CONNECTION_MISMATCH");
+        unavailable.add(p.id);
+        warn(p.id, Error("NATIVE_CONNECTION_MISMATCH"));
+      }
+    }
+    return manager;
+  } catch (error) {
+    if (command === "qq-stop") throw error;
+    warn(null, error);
+    for (const c of connections)
+      if (!Array.isArray(entries) || entries.some((p) => p?.id === c.id))
+        unavailable.add(c.id);
+    return new NativeQQ([]);
+  }
+}
+const native = nativeProfiles();
 async function api(route, body) {
   const response = await fetch(base + "/api/" + route, {
     method: body === undefined ? "GET" : "POST",
@@ -85,26 +119,51 @@ async function status() {
           pendingDisclosureCount: live.disclosureRequests?.length || 0,
         }
       : { running: false },
-    native: native.profiles.map((p) => native.status(p)),
+    native: native.profiles.map((p) => {
+      try {
+        return native.status(p);
+      } catch (error) {
+        warn(p.id, error);
+        return { id: p.id, owned: false };
+      }
+    }),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 async function connectAndResume() {
   const current = await api("status");
-  for (const c of config.connections.filter((c) => c.enabled))
-    if (!current.connections.some((x) => x.id === c.id && x.connected))
-      await api("connection", { id: c.id, action: "connect" });
-  if (args.includes("--resume")) {
-    // Preserve per-agent and per-conversation pause preferences. Only lift the boot barrier.
-    for (const a of config.agents.filter((a) => !a.paused))
-      await api("models", { agentId: a.id });
-    const s = await api("status");
-    if (
-      !config.connections
-        .filter((c) => c.enabled)
-        .every((c) => s.connections.some((x) => x.id === c.id && x.connected))
-    )
-      throw Error("QQ_NOT_READY");
-    await api("pause", { paused: false });
+  if (current.mode === "isolated") {
+    if (args.includes("--resume")) throw Error("ISOLATED_MODE");
+    return;
+  }
+  // Start each enabled channel separately. Native readiness can take a
+  // minute and is only a prerequisite for that channel's own attachment.
+  const channels = connections
+    .filter((c) => c.enabled && !unavailable.has(c.id))
+    .map(async (c) => {
+      try {
+        if (current.connections.some((x) => x.id === c.id && x.connected))
+          return;
+        await native.start([c.id]);
+        await native.waitReady([c.id]);
+        await api("connection", {
+          id: c.id,
+          action: "connect",
+          background: true,
+        });
+      } catch (error) {
+        warn(c.id, error);
+      }
+    });
+  try {
+    if (args.includes("--resume")) {
+      // Preserve per-agent and per-conversation pause preferences. Only lift the boot barrier.
+      for (const a of config.agents.filter((a) => !a.paused))
+        await api("models", { agentId: a.id });
+      await api("pause", { paused: false });
+    }
+  } finally {
+    await Promise.all(channels);
   }
 }
 function checkGames() {
@@ -128,10 +187,6 @@ function checkGames() {
 }
 async function start() {
   checkGames();
-  await native.start();
-  await native.waitReady(
-    config.connections.filter((c) => c.enabled).map((c) => c.id),
-  );
   if (await portBusy(config.port)) {
     await api("status");
     await connectAndResume();
