@@ -296,6 +296,14 @@ test("Chromium shows atmosphere HUD, island whispers, live feed, hover-pinnable 
     `toolbar buttons misaligned: ${toolbarCenters.join(", ")}`,
   );
 
+  // Stage bubble appears for NPC talk and exposes npc kind styling (check before 7.5s TTL expires on slow CI runners).
+  const npcBubble = page.locator(
+    '.astral-pixel-bubbles span[data-bubble-kind="npc"]',
+  );
+  await npcBubble.waitFor();
+  await npcBubble.hover();
+  assert.ok(await npcBubble.isVisible());
+
   // Live dialogue feed shows resident <-> NPC talk and filters properly.
   const feed = page.locator(".astral-live-feed");
   await feed.waitFor();
@@ -305,14 +313,6 @@ test("Chromium shows atmosphere HUD, island whispers, live feed, hover-pinnable 
   assert.equal(await feed.locator(".astral-chat-preview-card").count(), 0);
   await feed.getByText("早上好掌柜！").waitFor();
   await feed.getByRole("button", { name: "全部" }).click();
-
-  // Stage bubble appears for NPC talk and exposes npc kind styling.
-  const npcBubble = page.locator(
-    '.astral-pixel-bubbles span[data-bubble-kind="npc"]',
-  );
-  await npcBubble.waitFor();
-  await npcBubble.hover();
-  assert.ok(await npcBubble.isVisible());
 
   assert.deepEqual(errors, []);
 });
