@@ -615,3 +615,63 @@ test("workshop catalogs and tool discovery expose archipelago assets and actions
   assert.match(specs.gaia_act.description, /low-tide/);
   assert.match(specs.gaia_intention.description, /low-tide/);
 });
+
+test("installing archipelago preserves active wish slot meaning and completion state", (t) => {
+  const f = setup(t, { withArchipelago: false });
+  saveAstralTopology(f.runtime, { action: "install-post", preview: false });
+  const street = astralWorld(f.runtime).townExpansion.street;
+
+  // Day 15 opens slot (cycle=3, slot=0), which is the `sign` wish on the base pool.
+  f.advance(15 * DAY);
+  const before = astralWishes(f.db(), 15 * DAY);
+  assert.equal(before.length, 1);
+  assert.equal(before[0].target, street);
+  assert.equal(before[0].label, "星灯宿街");
+
+  // Install archipelago while slot (3, 0) is still active (before day 18 expiry).
+  const expansion = saveAstralTopology(f.runtime, {
+    action: "install-archipelago",
+    preview: false,
+  });
+  assert.equal(expansion.status, "installed");
+  const after = astralWishes(f.db(), 15 * DAY + HOUR);
+  assert.equal(after.length, 1);
+  assert.equal(after[0].target, street);
+  assert.equal(after[0].label, "星灯宿街");
+  assert.notEqual(after[0].target, expansion.cove);
+
+  // If slot (3, 0) was already completed as `sign`, installing archipelago keeps it hidden
+  // rather than hiding an unstarted `cove` wish under the same key.
+  f.db()
+    .prepare("INSERT INTO astral_wish_completions VALUES('wish:3:0','c1',?)")
+    .run(a);
+  assert.deepEqual(astralWishes(f.db(), 16 * DAY), []);
+
+  // Later slots starting strictly after install rotate through the expanded pool.
+  const springSlot = astralWishes(f.db(), 27 * DAY + HOUR);
+  assert.ok(springSlot.some((w) => w.target === expansion.hotspring));
+});
+
+test("shell-elder departs before high tide and attends the winter lighthouse gathering", (t) => {
+  const f = setup(t);
+  const post = astralWorld(f.runtime).postOffice;
+  const winterStart = 42 * DAY;
+  const gathering = astralGatheringWindow(f.db(), winterStart + 19 * HOUR);
+  assert.equal(gathering.season, "星光冬");
+  assert.equal(gathering.place, post);
+  assert.ok(gathering.hosts.includes("shell-elder"));
+
+  // Advance across the afternoon and into the 18:00-22:00 high-tide gathering window.
+  f.advance(winterStart + 15 * HOUR);
+  f.advance(winterStart + 17 * HOUR + 5 * 60_000);
+  f.advance(winterStart + 19 * HOUR);
+  const elder = f
+    .db()
+    .prepare(
+      "SELECT place_id,anchor,journey FROM astral_npcs WHERE id='shell-elder'",
+    )
+    .get();
+  assert.equal(elder.place_id, post);
+  assert.equal(elder.anchor, "lighthouse");
+  assert.equal(elder.journey, null);
+});

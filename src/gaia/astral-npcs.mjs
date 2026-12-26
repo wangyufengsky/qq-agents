@@ -1283,12 +1283,18 @@ export function settleAstralNpc({ db, now }, id) {
       : "听见雨珠打在石阶上，往遮雨处走去。";
   const gathering = !custom && !visit && astralGatheringWindow(db, now);
   if (gathering && gathering.hosts.includes(id)) {
-    if (now < gathering.start) due = Math.min(due, gathering.start);
+    // shell-elder must leave before high tide closes the tidal-cove causeway at 18:00.
+    const depart =
+      id === "shell-elder" ? gathering.start - HOUR : gathering.start;
+    if (now < depart) due = Math.min(due, depart);
     else if (now < gathering.end) {
       place = gathering.place;
       anchor = gathering.anchor;
       activity = "strolling";
-      deviation = "沿着灯光，往" + gathering.label + "走。";
+      deviation =
+        now < gathering.start
+          ? "趁退潮前先往" + gathering.label + "走。"
+          : "沿着灯光，往" + gathering.label + "走。";
       due = gathering.end;
     }
   }

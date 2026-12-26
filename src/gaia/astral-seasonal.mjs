@@ -146,12 +146,20 @@ function activeWishes(db, at) {
   const street = townExpansion(db)?.street;
   const archipelago = archipelagoExpansion(db);
   /** @type {readonly WishEntry[]} */
-  const pool = archipelago ? [...wishes, ...archipelagoWishes] : wishes;
+  const expandedPool = [...wishes, ...archipelagoWishes];
   return [0, 2].flatMap((offset, slot) => {
     // Stagger two three-day slots so each expires two days before its own renewal.
     const elapsed = at - enabled - offset * DAY;
     if (elapsed < 0 || elapsed % (5 * DAY) >= 3 * DAY) return [];
     const cycle = Math.floor(elapsed / (5 * DAY));
+    const slotStart = enabled + offset * DAY + cycle * 5 * DAY;
+    // Keep already-started slots on the base pool so installing archipelago
+    // never reinterprets an existing wish ID or completion record.
+    const useArchipelago = Boolean(
+      archipelago &&
+      (archipelago.installed <= enabled || slotStart > archipelago.installed),
+    );
+    const pool = useArchipelago ? expandedPool : wishes;
     const wish = pool[(cycle * 2 + slot) % pool.length];
     const target =
       wish.kind === "snack"
