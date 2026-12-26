@@ -1,7 +1,10 @@
 // @ts-check
 import { addPage, astralSeason } from "./astral-town.mjs";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
-import { postExpansion } from "./astral-topology-store.mjs";
+import {
+  archipelagoExpansion,
+  postExpansion,
+} from "./astral-topology-store.mjs";
 
 export const astralVisitorSchema = `
 CREATE TABLE IF NOT EXISTS astral_visitor_clock(
@@ -35,11 +38,14 @@ const idle = Number.MAX_SAFE_INTEGER;
 const ferryMs = 180_000;
 const interval = 6 * DAY;
 const guests = ["sea-poet", "sea-merchant", "sea-botanist"];
+const archipelagoGuests = [...guests, "sea-musician", "sea-cartographer"];
 /** @type {Record<string,string>} */
 const plaques = {
   "sea-poet": "一位唱潮的诗人住在这里，留了一行晚风。",
   "sea-merchant": "外海商人住在这里，门边晾着湿帆。",
   "sea-botanist": "寻花客住在这里，窗边躺着一片叶子。",
+  "sea-musician": "手风琴手住在这里，廊下还飘着半段小调。",
+  "sea-cartographer": "绘海师住在这里，桌上摊着未干的潮汐草图。",
 };
 
 /** @param {Db} db @param {string} place @param {number} at */
@@ -102,7 +108,8 @@ export function settleAstralVisitor({ db, now }) {
   const visit = astralVisit(db);
   if (!visit) {
     const cycle = Number(clock.cycle) + 1;
-    const id = guests[(cycle - 1) % guests.length];
+    const rotation = archipelagoExpansion(db) ? archipelagoGuests : guests;
+    const id = rotation[(cycle - 1) % rotation.length];
     db.prepare(
       "INSERT INTO astral_visitor_visits(cycle,npc_id,phase,sailed_ms,arrive_ms,return_ms) VALUES(?,?,'inbound',?,?,?)",
     ).run(cycle, id, now, now + ferryMs, now + ferryMs + 2 * DAY);

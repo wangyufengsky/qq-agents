@@ -307,6 +307,12 @@ body:has(#astral-home:not([hidden])) {
 .astral-routes[data-ferry-open="false"] [data-open-when="night"] {
   opacity: 0.38;
 }
+.astral-routes[data-tide="high"] [data-open-when="low-tide"] {
+  opacity: 0.28;
+}
+.astral-routes[data-tide="low"] [data-open-when="low-tide"] .astral-route {
+  stroke: #a3d3ca;
+}
 .astral-home-aura {
   fill: #aa93dd12;
   filter: blur(40px);

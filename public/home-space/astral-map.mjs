@@ -84,6 +84,7 @@ function topologyOf(value) {
     value.marketId,
     value.townExpansion,
     value.postOffice,
+    value.archipelagoExpansion,
     value.places.map((place) => [
       place.id,
       place.kind,
@@ -155,6 +156,12 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     }
     if (places.has(world.marketId)) regions.push(["潮汐生活带", 359, -183]);
     if (places.has(world.townExpansion?.reef)) regions.push(["外海", 497, 219]);
+    if (
+      Object.values(world.archipelagoExpansion ?? {}).some(
+        (id) => typeof id === "string" && places.has(id),
+      )
+    )
+      regions.push(["风屿远湾", 1070, -280]);
     for (const [title, x, y] of regions) {
       const text = svg("text");
       text.setAttribute("class", "astral-region");
@@ -432,6 +439,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     camera.setLayout(mapPlaces, visibleIslands, {
       marketId: world.marketId,
       town: { ...world.townExpansion, post: world.postOffice },
+      archipelago: world.archipelagoExpansion,
     });
     updateMapActivity(current);
     updateTravel(world);
@@ -536,6 +544,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
     travelLayer.parentElement.dataset.ferryOpen = String(
       world.atmosphere?.nightFerryOpen,
     );
+    travelLayer.parentElement.dataset.tide = world.atmosphere?.tide ?? "";
     plane.parentElement.dataset.season = world.atmosphere?.season?.id ?? "";
     plane.dataset.lighthouse = String(
       world.atmosphere?.dayPhase === "night" ||
@@ -672,6 +681,7 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
         if (action === "connect") announce("已新增双向航路。");
         if (action === "install-town") announce("星灯宿街和夜航观星礁已开放。");
         if (action === "install-post") announce("流光灯塔邮局已开放。");
+        if (action === "install-archipelago") announce("风屿五岛已开放。");
         if (
           blueprintTemplateId &&
           !worldPage.hidden &&

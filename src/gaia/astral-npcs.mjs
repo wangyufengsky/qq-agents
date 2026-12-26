@@ -12,6 +12,7 @@ import {
 } from "./astral-workshop-npcs.mjs";
 import { npcStandingPixels } from "../../public/home-space/astral-workshop-npc-rules.mjs";
 import {
+  archipelagoExpansion,
   postExpansion,
   publicBlueprintKey,
   townExpansion,
@@ -215,6 +216,9 @@ export const npcInteraction = z
       "feed",
       "taste",
       "donate",
+      "soak",
+      "browse",
+      "listen",
     ]),
     harvestIds: z.array(z.uuid()).length(3).optional(),
     text: z.string().trim().min(1).max(160).optional(),
@@ -253,7 +257,10 @@ const visitingNpc = (id) =>
   staticContent().characters.some((entry) => entry.id === id && entry.visitor);
 function roster() {
   return staticContent().characters.flatMap((entry) =>
-    entry.routine && !visitingNpc(entry.id) && entry.id !== "post-keeper"
+    entry.routine &&
+    !visitingNpc(entry.id) &&
+    !entry.expansion &&
+    entry.id !== "post-keeper"
       ? [{ ...entry, routine: entry.routine }]
       : [],
   );
@@ -278,11 +285,40 @@ export function bindTownWatcher(db, place, at) {
   ).run(place, at);
 }
 
+/** @param {Db} db @param {{hotspring:string,bookshop:string,kiln:string,cove:string,windmill:string}} places @param {number} at */
+export function bindArchipelagoNpcs(db, places, at) {
+  /** @type {Record<string,string>} */
+  const islandMap = {
+    "mist-hotspring": places.hotspring,
+    "driftwood-bookshop": places.bookshop,
+    "sea-glass-kiln": places.kiln,
+    "tidal-cove": places.cove,
+    "windmill-meadow": places.windmill,
+  };
+  for (const entry of staticContent().characters) {
+    if (entry.expansion !== "archipelago" || entry.visitor || !entry.routine)
+      continue;
+    const [islandId, anchor] = entry.routine[0].anchor.split("/");
+    const place = islandMap[islandId];
+    if (!place || !anchor) throw Error("GAIA_RULE_STATE_INVALID");
+    db.prepare(
+      "INSERT OR IGNORE INTO astral_npcs(id,place_id,anchor,activity,due_ms) VALUES(?,?,?,'closed',?)",
+    ).run(entry.id, place, anchor, at);
+    if (entry.trade)
+      db.prepare("INSERT OR IGNORE INTO astral_npc_stock VALUES(?,?,0)").run(
+        entry.id,
+        entry.trade.cropId,
+      );
+    settleAstralNpc({ db, now: at }, entry.id);
+  }
+}
+
 /** @param {Db} db @param {string} place */
 export function townScheduleAnchors(db, place) {
   const town = townExpansion(db);
   if (!town) return [];
   const post = postExpansion(db);
+  const archipelago = archipelagoExpansion(db);
   const island =
     place === post?.place
       ? "lighthouse-post"
@@ -292,7 +328,17 @@ export function townScheduleAnchors(db, place) {
           ? "stargazing-reef"
           : place === marketPlace(db)
             ? "tide-market"
-            : undefined;
+            : place === archipelago?.hotspring
+              ? "mist-hotspring"
+              : place === archipelago?.bookshop
+                ? "driftwood-bookshop"
+                : place === archipelago?.kiln
+                  ? "sea-glass-kiln"
+                  : place === archipelago?.cove
+                    ? "tidal-cove"
+                    : place === archipelago?.windmill
+                      ? "windmill-meadow"
+                      : undefined;
   if (!island) return [];
   const required = new Set();
   const known = new Set(
@@ -1036,6 +1082,16 @@ const arrivalAtAnchor = {
   "old-elm": "到了老榆树下，枝影在脚边慢慢摇晃。",
   shallow: "在退潮浅滩停住，低头寻找浪间的小点心。",
   handoff: "停在街口抖落衣襟的海气，小亭留着一点暖意。",
+  "spring-pool": "走到青石汤池边，山雾轻轻扑上面颊。",
+  "spring-house": "撩开汤屋门帘，廊下还留着姜茶热气。",
+  "book-counter": "登上旧书木船，纸页间透着淡淡木香。",
+  "drying-rack": "停在晾书架旁，把吹卷的页角轻轻压平。",
+  "kiln-counter": "站回玻璃窑炉台前，火光映亮桌上的海玻璃。",
+  "chime-rack": "停在风铃长架下，海风碰得玻璃轻响。",
+  "conch-gazebo": "走进听潮海螺亭，远浪正一阵阵拍着礁石。",
+  "tide-pool": "蹲到浅湾潮池边，水里映着一点淡海蓝。",
+  "windmill-door": "回到晚风风车磨坊前，风叶在头顶慢慢转动。",
+  "flower-shed": "走入晒花凉棚，檐下垂着晒干的薄荷花束。",
 };
 
 /** @param {NpcRow} npc @param {NpcJourney["segment"]} segment */
@@ -1126,7 +1182,11 @@ export function settleAstralNpc({ db, now }, id) {
         phrase:
           id === "pastry-chef"
             ? "揭开烤盘，草莓甜香贴着暖炉转了一圈。"
-            : "理齐纸包，花籽在柜台边轻轻窸窣。",
+            : id === "glass-artisan"
+              ? "把刚出窑的月光夜来香花籽清点整齐，贴上价签。"
+              : id === "meadow-farmer"
+                ? "把晒干的薄荷籽装进纸包，轻轻抖掉叶屑。"
+                : "理齐纸包，花籽在柜台边轻轻窸窣。",
       });
     }
     confirmWaitingHolds(db, id, stock.cropId, now);
@@ -1194,6 +1254,7 @@ export function settleAstralNpc({ db, now }, id) {
       deviation = "合上暖炉绕去老榆树，围裙还留着甜香。";
     }
   }
+  const archipelago = archipelagoExpansion(db);
   let place = custom
     ? (custom.target?.placeId ?? state.place_id)
     : island === "garden"
@@ -1204,7 +1265,17 @@ export function settleAstralNpc({ db, now }, id) {
           ? expansion?.reef
           : island === "lighthouse-post"
             ? postExpansion(db)?.place
-            : market;
+            : island === "mist-hotspring"
+              ? archipelago?.hotspring
+              : island === "driftwood-bookshop"
+                ? archipelago?.bookshop
+                : island === "sea-glass-kiln"
+                  ? archipelago?.kiln
+                  : island === "tidal-cove"
+                    ? archipelago?.cove
+                    : island === "windmill-meadow"
+                      ? archipelago?.windmill
+                      : market;
   if (custom) anchor = custom.target?.anchorId ?? state.anchor;
   if (custom?.shelter)
     deviation = fog
@@ -1379,7 +1450,9 @@ export function settleAstralNpc({ db, now }, id) {
         segment.kind === "wait"
           ? custom
             ? "扶着码头栏杆等开航，听见潮水拍上石阶。"
-            : "扶着码头栏杆等风，日间夜船停航，入夜亮灯开船。"
+            : segment.edge?.openWhen === "low-tide"
+              ? "在岸边看潮水慢慢退去，等礁石小路露出来。"
+              : "扶着码头栏杆等风，日间夜船停航，入夜亮灯开船。"
           : segment.kind === "cross" && segment.edge?.requiresBoat
             ? "解开缆绳借星光摇橹，提灯在船舷边轻晃。"
             : state.activity === "home" && id === "night-watcher"
@@ -1638,14 +1711,62 @@ function npcCanTalk(db, npc) {
   return !npc.journey;
 }
 
-/** @param {Pick<NpcRow,"id"|"activity"|"journey"|"anchor"|"place_id">} npc */
-function npcCanFeed(npc) {
-  return (
-    npc.id === "tail-bird" &&
-    npc.activity === "forage" &&
-    !npc.journey &&
-    (npc.place_id === "garden" || npc.anchor === "shallow")
-  );
+/** @param {Db} db @param {Pick<NpcRow,"id"|"activity"|"journey"|"anchor"|"place_id">} npc */
+function npcCanFeed(db, npc) {
+  const entry = definition(db, npc.id);
+  if (
+    entry.kind !== "animal" ||
+    !entry.forage ||
+    npc.activity !== "forage" ||
+    npc.journey
+  )
+    return false;
+  if (npc.id === "tail-bird")
+    return npc.place_id === "garden" || npc.anchor === "shallow";
+  return true;
+}
+
+/** @param {Db} db @param {string} place @param {string|undefined|null} owner @param {number} at */
+function astralSpringSoak(db, place, owner, at) {
+  if (archipelagoExpansion(db)?.hotspring !== place) return undefined;
+  const done =
+    owner &&
+    db
+      .prepare(
+        `SELECT 1 FROM astral_npc_trades WHERE npc_id='spring-keeper' AND owner=?
+          AND action='soak' AND at_ms>=? LIMIT 1`,
+      )
+      .get(owner, at - (at % DAY));
+  return { available: !done };
+}
+
+/** @param {Db} db @param {string} place @param {string|undefined|null} owner @param {number} at */
+function astralBookBrowse(db, place, owner, at) {
+  if (archipelagoExpansion(db)?.bookshop !== place) return undefined;
+  const done =
+    owner &&
+    db
+      .prepare(
+        `SELECT 1 FROM astral_npc_trades WHERE npc_id='book-mender' AND owner=?
+          AND action='browse' AND at_ms>=? LIMIT 1`,
+      )
+      .get(owner, at - (at % DAY));
+  return { available: !done };
+}
+
+/** @param {Db} db @param {string} place @param {string|undefined|null} owner @param {number} at */
+function astralCoveListen(db, place, owner, at) {
+  if (archipelagoExpansion(db)?.cove !== place) return undefined;
+  const cycleStart = at - (at % (12 * HOUR));
+  const done =
+    owner &&
+    db
+      .prepare(
+        `SELECT 1 FROM astral_npc_trades WHERE npc_id='shell-elder' AND owner=?
+          AND action='listen' AND at_ms>=? LIMIT 1`,
+      )
+      .get(owner, cycleStart);
+  return { available: !done };
 }
 
 /** @param {PixelBlueprint|undefined} board @param {string} anchor
@@ -1879,6 +2000,29 @@ export function astralNpcViews(db, place, owner) {
       !journey
         ? astralSnack(db, place, owner, clock)
         : undefined;
+    const soak =
+      id === "spring-keeper" &&
+      ["hosting", "brewing"].includes(activity) &&
+      !journey
+        ? astralSpringSoak(db, place, owner, clock)
+        : undefined;
+    const browse =
+      id === "book-mender" && activity === "hosting" && !journey
+        ? astralBookBrowse(db, place, owner, clock)
+        : undefined;
+    const listen =
+      id === "shell-elder" &&
+      ["hosting", "watching"].includes(activity) &&
+      !journey
+        ? astralCoveListen(db, place, owner, clock)
+        : undefined;
+    const feedCrop =
+      entry.kind === "animal" && entry.forage
+        ? {
+            cropId: entry.forage.food,
+            name: settings?.crops[entry.forage.food]?.name ?? entry.forage.food,
+          }
+        : undefined;
     return [
       {
         id,
@@ -1903,13 +2047,14 @@ export function astralNpcViews(db, place, owner) {
         state: activity,
         talkable: npcCanTalk(db, { id, place_id: place, activity, journey }),
         ...(entry.kind === "animal" && {
-          feedable: npcCanFeed({
+          feedable: npcCanFeed(db, {
             id,
             place_id: place,
             activity,
             journey,
             anchor,
           }),
+          ...(feedCrop && { feedFood: feedCrop }),
         }),
         ...(!entry.workshop &&
           entry.sprite &&
@@ -1936,6 +2081,9 @@ export function astralNpcViews(db, place, owner) {
           },
         }),
         ...(snack && { snack }),
+        ...(soak && { soak }),
+        ...(browse && { browse }),
+        ...(listen && { listen }),
         ...(holds && { holds }),
         ...(bubble && { bubble }),
         ...(relationship && { relationship }),
@@ -2107,19 +2255,33 @@ export function astralShopSigns(
 ) {
   if (
     !board ||
-    !db
-      .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_market'")
-      .get() ||
-    marketPlace(db) !== place
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_market'").get()
   )
     return [];
+  const archipelago = archipelagoExpansion(db);
+  const traders =
+    marketPlace(db) === place
+      ? roster()
+      : staticContent().characters.flatMap((entry) => {
+          if (
+            !entry.routine ||
+            !entry.trade ||
+            entry.expansion !== "archipelago"
+          )
+            return [];
+          const home =
+            (entry.id === "glass-artisan" && archipelago?.kiln) ||
+            (entry.id === "meadow-farmer" && archipelago?.windmill);
+          return home === place ? [{ ...entry, routine: entry.routine }] : [];
+        });
+  if (!traders.length) return [];
   const byId = new Map(
     db
       .prepare("SELECT id,place_id,anchor,activity FROM astral_npcs")
       .all()
       .map((npc) => [npc.id, npc]),
   );
-  return roster().flatMap((entry) => {
+  return traders.flatMap((entry) => {
     const npc = byId.get(entry.id);
     if (!entry.trade || !npc) return [];
     const anchorId = entry.routine[0].anchor.split("/")[1];
@@ -2255,15 +2417,24 @@ export function npcInteractionResult(
     );
     const { offer, holds, relationship, news } =
       astralNpcViews(db, place, owner).find(({ id }) => id === target) ?? {};
+    const openers = /** @type {Record<string,string>} */ ({
+      "night-watcher": "来看看星台吧，石上的星光还亮着。",
+      "tea-host": "来坐，壶里的茶还热着。",
+      "post-keeper": "慢声坐会儿吧，远海的信件都替你收好了。",
+      "spring-keeper": "天凉风大，我就怕没人来……快坐下喝口姜茶，池水刚换暖呢。",
+      "book-mender": "嘿，刚晾干几本旧页，顺便有没有听见哪座岛的新鲜事？",
+      "glass-artisan": "先说好，海玻璃和花籽都明码标价，讲规矩不赊账。",
+      "shell-elder": "别急，听海声得趁退潮慢慢听，海螺里藏着潮汐的节拍。",
+      "meadow-farmer": "看这风向怕是要变天……幸好这批薄荷籽都扎紧收好了。",
+      "sea-musician": "刚下船，正想给泉声配一段轻快的手风琴小调。",
+      "sea-cartographer": "潮汐时刻表刚校对好，待会儿再去翻翻旧书船的航记。",
+    });
     const opener = entry.workshop
       ? "来坐坐，一起听会儿海风吧。"
-      : target === "night-watcher"
-        ? "来看看星台吧，石上的星光还亮着。"
-        : target === "tea-host"
-          ? "来坐，壶里的茶还热着。"
-          : steadyTraits(entry).includes("quiet")
-            ? "嗯，慢慢看，炉边暖和。"
-            : "来啦，慢慢挑。";
+      : (openers[target] ??
+        (steadyTraits(entry).includes("quiet")
+          ? "嗯，慢慢看，炉边暖和。"
+          : "来啦，慢慢挑。"));
     const held = holds?.find(
       ({ status, expiresAt }) => status === "held" && expiresAt > at,
     );
@@ -2361,6 +2532,172 @@ export function npcInteractionResult(
     };
   }
   if (entry.workshop) return reject("GAIA_TARGET_UNAVAILABLE");
+  if (operation === "soak") {
+    if (
+      target !== "spring-keeper" ||
+      !["hosting", "brewing"].includes(npc.activity)
+    )
+      return reject("GAIA_TARGET_UNAVAILABLE");
+    const status = astralSpringSoak(db, place, owner, at);
+    if (!status?.available) return reject("GAIA_TARGET_UNAVAILABLE");
+    db.prepare("INSERT INTO astral_npc_trades VALUES(?,?,?,?,?,?)").run(
+      target,
+      owner,
+      requestId,
+      operation,
+      "spring",
+      at,
+    );
+    const eventSeq = npcEvent(db, at, "astral.spring-soaked", place, {
+      npcId: target,
+    });
+    recordNpcMemory(
+      db,
+      target,
+      owner,
+      at,
+      eventSeq,
+      "在青石汤池泡了会儿温水，喝下一盏热姜茶。",
+    );
+    recordAstralGrowth(db, place, "yuzu-tub", eventSeq, at);
+    fulfillAstralWish(db, {
+      kind: "spring",
+      agentId,
+      place,
+      at,
+      cause: "npc:" + eventSeq,
+      note: "在雾林汤池泡了会儿泉，喝下热姜茶。",
+    });
+    return {
+      status: /** @type {const} */ ("succeeded"),
+      eventSeq,
+      ...(turnId && { npcTurn: turnId }),
+      message: "泡在青石汤池里暖透了肩背，阿婆顺手递来一盏热姜茶。",
+    };
+  }
+  if (operation === "browse") {
+    if (target !== "book-mender" || npc.activity !== "hosting")
+      return reject("GAIA_TARGET_UNAVAILABLE");
+    const status = astralBookBrowse(db, place, owner, at);
+    if (!status?.available) return reject("GAIA_TARGET_UNAVAILABLE");
+    const hasBooks = Boolean(
+      db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='habitat_story_books'")
+        .get(),
+    );
+    const rows = hasBooks
+      ? db
+          .prepare(
+            `SELECT id, json_extract(document,'$.title') AS title
+             FROM habitat_story_books WHERE shelf='library' ORDER BY id`,
+          )
+          .all()
+          .filter((row) => typeof row.title === "string")
+      : [];
+    const day = Math.floor(at / DAY);
+    const interactions = Number(
+      db
+        .prepare(
+          "SELECT interactions FROM astral_npc_kinship WHERE npc_id=? AND owner=?",
+        )
+        .get(target, owner)?.interactions ?? 0,
+    );
+    const picked = rows.length
+      ? rows[(day + interactions) % rows.length]
+      : undefined;
+    const book = picked
+      ? { id: String(picked.id), title: String(picked.title) }
+      : undefined;
+    db.prepare("INSERT INTO astral_npc_trades VALUES(?,?,?,?,?,?)").run(
+      target,
+      owner,
+      requestId,
+      operation,
+      "book",
+      at,
+    );
+    const eventSeq = npcEvent(db, at, "astral.book-browsed", place, {
+      npcId: target,
+      ...(book && { bookId: book.id }),
+    });
+    recordNpcMemory(
+      db,
+      target,
+      owner,
+      at,
+      eventSeq,
+      book
+        ? "在旧书船翻到《" + book.title + "》的书签。"
+        : "在旧书船翻到一枚旧航海书签。",
+    );
+    recordAstralGrowth(db, place, "book-chime", eventSeq, at);
+    fulfillAstralWish(db, {
+      kind: "book",
+      agentId,
+      place,
+      at,
+      cause: "npc:" + eventSeq,
+      note: "在旧书船翻了一枚漂木书签。",
+    });
+    return {
+      status: /** @type {const} */ ("succeeded"),
+      eventSeq,
+      ...(turnId && { npcTurn: turnId }),
+      ...(book && { book }),
+      message: book
+        ? "修补匠从晾书架里抽出一枚漂木书签，顺口推荐书房馆藏《" +
+          book.title +
+          "》。"
+        : "修补匠递来一枚带着木香的漂木书签，说等书房上新书再来翻。",
+    };
+  }
+  if (operation === "listen") {
+    if (
+      target !== "shell-elder" ||
+      !["hosting", "watching"].includes(npc.activity)
+    )
+      return reject("GAIA_TARGET_UNAVAILABLE");
+    const status = astralCoveListen(db, place, owner, at);
+    if (!status?.available) return reject("GAIA_TARGET_UNAVAILABLE");
+    db.prepare("INSERT INTO astral_npc_trades VALUES(?,?,?,?,?,?)").run(
+      target,
+      owner,
+      requestId,
+      operation,
+      "shell",
+      at,
+    );
+    const tide = astralTide(at);
+    const season = astralSeason(at).label;
+    const sky = astralSky(db, at, astralWeather(db, at));
+    const soundLine =
+      sky === "meteors"
+        ? "海螺里除了细浪，还仿佛落着星夜的风。"
+        : tide === "low"
+          ? "退潮后的螺壳里传来清浅均匀的波纹声。"
+          : "涨潮时分，螺壳深处嗡嗡响着远海的低鸣。";
+    const eventSeq = npcEvent(db, at, "astral.cove-listened", place, {
+      npcId: target,
+      tide,
+    });
+    recordNpcMemory(db, target, owner, at, eventSeq, "在海螺亭听过一阵潮音。");
+    recordAstralGrowth(db, place, "shell-cairn", eventSeq, at);
+    fulfillAstralWish(db, {
+      kind: "cove",
+      agentId,
+      place,
+      at,
+      cause: "npc:" + eventSeq,
+      note: "退潮时在海螺亭听了一阵晚潮。",
+    });
+    return {
+      status: /** @type {const} */ ("succeeded"),
+      eventSeq,
+      ...(turnId && { npcTurn: turnId }),
+      tide,
+      message: season + "里贴耳细听，" + soundLine,
+    };
+  }
   if (!settings || !authorized) return reject("GARDEN_ROLE_UNAVAILABLE");
   if (
     !db.prepare("SELECT enabled FROM ecology_garden WHERE id=1").get()?.enabled
@@ -2393,7 +2730,8 @@ export function npcInteractionResult(
   }
   if (operation === "feed") {
     const forage = entry.forage;
-    if (!forage || !npcCanFeed(npc)) return reject("GAIA_TARGET_UNAVAILABLE");
+    if (!forage || !npcCanFeed(db, npc))
+      return reject("GAIA_TARGET_UNAVAILABLE");
     const food = db
       .prepare(
         "SELECT id FROM property_garden_harvests WHERE crop_id=? AND quantity>0 ORDER BY harvested_at,id LIMIT 1",
@@ -2401,37 +2739,54 @@ export function npcInteractionResult(
       .get(forage.food);
     if (!food) return reject("GARDEN_STOCK_UNAVAILABLE");
     const day = Math.floor(at / DAY);
+    const isBird = target === "tail-bird";
     consumeGardenHarvest(db, {
       id: String(food.id),
       quantity: 1,
-      use: "bird-feed",
+      use: isBird ? "bird-feed" : "animal-feed",
     });
-    const fed = succeed("astral.bird-fed", {});
-    recordAstralGrowth(db, marketPlace(db), "flowers", fed.eventSeq, at);
-    if (npc.anchor === "shallow" && astralTide(at) === "low")
-      fulfillAstralWish(db, {
-        kind: "tide",
-        agentId,
-        place,
-        at,
-        cause: "npc:" + fed.eventSeq,
-        note: "退潮浅滩喂过小鸟，海风轻轻吹。",
-      });
-    const feedingPlace = place === "garden" ? "花园" : "浅滩";
+    const fed = succeed(isBird ? "astral.bird-fed" : "astral.animal-fed", {});
+    const archipelago = archipelagoExpansion(db);
+    if (isBird) {
+      recordAstralGrowth(db, marketPlace(db), "flowers", fed.eventSeq, at);
+      if (npc.anchor === "shallow" && astralTide(at) === "low")
+        fulfillAstralWish(db, {
+          kind: "tide",
+          agentId,
+          place,
+          at,
+          cause: "npc:" + fed.eventSeq,
+          note: "退潮浅滩喂过小鸟，海风轻轻吹。",
+        });
+    } else if (target === "warm-cat" && place === archipelago?.hotspring) {
+      recordAstralGrowth(db, place, "yuzu-tub", fed.eventSeq, at);
+    } else if (target === "tide-crab" && place === archipelago?.cove) {
+      recordAstralGrowth(db, place, "shell-cairn", fed.eventSeq, at);
+    }
+    const foodName = settings.crops[forage.food]?.name ?? forage.food;
+    const feedingPlace = isBird
+      ? place === "garden"
+        ? "花园"
+        : "浅滩"
+      : (astralBlueprintAt(db, place)?.anchors.find(
+          ({ id }) => id === npc.anchor,
+        )?.label ?? "岛上");
     const familiar = recordNpcMemory(
       db,
       target,
       owner,
       at,
       fed.eventSeq,
-      "在" + feedingPlace + "一起分过一颗草莓。",
+      isBird
+        ? "在" + feedingPlace + "一起分过一颗草莓。"
+        : "在" + feedingPlace + "分过一份" + foodName + "。",
     );
     recordNpcNews(
       db,
       fed.eventSeq,
       place,
       feedingPlace + "投喂",
-      "有人在" + feedingPlace + "喂了缺半根尾羽的小鸟。",
+      "有人在" + feedingPlace + "喂了" + entry.label + "。",
       astralNpcWitnesses(
         db,
         place,
@@ -2454,6 +2809,9 @@ export function npcInteractionResult(
       ...(turnId && { npcTurn: turnId }),
       familiar: familiar.interactions >= 2,
       ...(gift && { gift: forage.reward }),
+      ...(!isBird && {
+        message: "喂了" + entry.label + "一份" + foodName + "，它蹭了蹭鞋边。",
+      }),
     };
   }
   if (
@@ -2665,6 +3023,10 @@ export function npcInteractionResult(
       owner,
     );
   if (target === "pastry-chef") settleAstralGrowth(db, place, at, "basket");
+  if (target === "glass-artisan")
+    recordAstralGrowth(db, place, "glass-lantern", traded.eventSeq, at);
+  if (target === "meadow-farmer")
+    recordAstralGrowth(db, place, "wind-pennant", traded.eventSeq, at);
   recordNpcMemory(
     db,
     target,

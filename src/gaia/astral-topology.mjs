@@ -13,6 +13,7 @@ import { loadAstralContent } from "./astral-content.mjs";
 import { savePublicBlueprint } from "./astral-world.mjs";
 import { readWorkshopTemplate } from "./astral-workshop.mjs";
 import {
+  archipelagoExpansion,
   postExpansion,
   publicBlueprintKey,
   townExpansion,
@@ -21,6 +22,7 @@ import { bindAstralPost } from "./astral-visitors.mjs";
 import { addPage, wakeAstralNpcs } from "./astral-town.mjs";
 import {
   astralBlueprintAt,
+  bindArchipelagoNpcs,
   bindTownWatcher,
   marketPlace,
 } from "./astral-npcs.mjs";
@@ -42,7 +44,7 @@ const routeSchema = z
     toPort: z.enum(["n", "ne", "e", "se", "s", "sw", "w", "nw"]).optional(),
     travelSeconds: z.number().int().min(0).max(86400).default(0),
     requiresBoat: z.boolean().default(false),
-    openWhen: z.enum(["day", "night"]).optional(),
+    openWhen: z.enum(["day", "night", "low-tide"]).optional(),
   })
   .refine(({ kind, requiresBoat }) => !requiresBoat || kind === "sea-route");
 const operation = {
@@ -70,7 +72,7 @@ const topology = z.discriminatedUnion("action", [
   }),
 ]);
 const townAction = z.strictObject({
-  action: z.enum(["install-town", "install-post"]),
+  action: z.enum(["install-town", "install-post", "install-archipelago"]),
   preview: z.boolean(),
 });
 const townIslands = [
@@ -104,6 +106,14 @@ const townIslands = [
   },
 ];
 
+const archipelagoNames = [
+  "雾林温泉屿",
+  "晚风风车坡",
+  "海风玻璃窑",
+  "听潮旧书坞",
+  "潮隙秘湾",
+];
+
 /** @param {any} runtime @param {unknown} input */
 export function saveAstralTopology(runtime, input) {
   if (
@@ -119,7 +129,9 @@ export function saveAstralTopology(runtime, input) {
     return withImmediateTransaction(db, () =>
       town.data.action === "install-post"
         ? installPost(runtime, db, town.data.preview)
-        : installTown(runtime, db, town.data.preview),
+        : town.data.action === "install-archipelago"
+          ? installArchipelago(runtime, db, town.data.preview)
+          : installTown(runtime, db, town.data.preview),
     );
   const data = topology.safeParse(input);
   if (!data.success) throw Error("HOME_SCENE_INVALID");
@@ -275,6 +287,171 @@ function installPost(runtime, db, preview) {
   );
   bindAstralPost(db, placeId, at);
   return { status: "installed", placeId };
+}
+
+/** @param {any} runtime @param {Db} db @param {boolean} preview */
+function installArchipelago(runtime, db, preview) {
+  const installed = archipelagoExpansion(db);
+  if (installed)
+    return { status: "installed", placeId: installed.hotspring, ...installed };
+  const market = marketPlace(db);
+  const board = market && astralBlueprintAt(db, market);
+  if (!market || !board)
+    return { status: "blocked", missing: ["潮汐市集已发布图纸"] };
+  const installedPost = postExpansion(db);
+  if (!installedPost) {
+    const ready = installPost(runtime, db, true);
+    if (ready.status === "blocked") return ready;
+    if (preview)
+      return {
+        status: "ready",
+        market,
+        islands: [
+          ...("islands" in ready && ready.islands ? ready.islands : []),
+          ...archipelagoNames,
+        ],
+      };
+    installPost(runtime, db, false);
+  }
+  const town = townExpansion(db);
+  const post = postExpansion(db);
+  if (!town || !post)
+    return { status: "blocked", missing: ["潮汐市集已发布图纸"] };
+  const missing = [];
+  for (const [place, anchors] of /** @type {const} */ ([
+    [town.street, ["handoff", "tide-inn"]],
+    [post.place, ["post-pier", "bottle-shore"]],
+  ])) {
+    const plan = astralBlueprintAt(db, place);
+    const entry = plan?.anchors.find(({ id }) => id === plan.access.entry)?.at;
+    const walkable = plan && pixelWalkable(plan);
+    for (const id of anchors) {
+      const anchor = plan?.anchors.find((a) => a.id === id);
+      if (
+        !walkable ||
+        !entry ||
+        !anchor ||
+        !pixelPath(walkable, entry, anchor.at)
+      )
+        missing.push(id);
+    }
+  }
+  if (missing.length) return { status: "blocked", missing };
+  if (preview) return { status: "ready", market, islands: archipelagoNames };
+  const hotspring = publishTopology(
+    runtime,
+    db,
+    topology.parse({
+      action: "create-island",
+      requestId: "d8916567-c81b-4e2d-a726-e540d50ccff7",
+      from: town.street,
+      name: "雾林温泉屿",
+      blueprintTemplateId: "mist-hotspring",
+      route: {
+        kind: "stone-path",
+        fromAnchorId: "handoff",
+        toAnchorId: "spring-gate",
+        fromPort: "n",
+        toPort: "s",
+        travelSeconds: 22,
+      },
+    }),
+  ).placeId;
+  const windmill = publishTopology(
+    runtime,
+    db,
+    topology.parse({
+      action: "create-island",
+      requestId: "c7880222-f797-44fa-bd22-8035c02d5282",
+      from: town.street,
+      name: "晚风风车坡",
+      blueprintTemplateId: "windmill-meadow",
+      route: {
+        kind: "boardwalk",
+        fromAnchorId: "tide-inn",
+        toAnchorId: "meadow-gate",
+        fromPort: "e",
+        toPort: "w",
+        travelSeconds: 24,
+      },
+    }),
+  ).placeId;
+  const kiln = publishTopology(
+    runtime,
+    db,
+    topology.parse({
+      action: "create-island",
+      requestId: "a463fbf5-7392-473f-9cec-19402da54519",
+      from: windmill,
+      name: "海风玻璃窑",
+      blueprintTemplateId: "sea-glass-kiln",
+      route: {
+        kind: "boardwalk",
+        fromAnchorId: "kiln-bridge",
+        toAnchorId: "kiln-gate",
+        fromPort: "e",
+        toPort: "w",
+        travelSeconds: 20,
+      },
+    }),
+  ).placeId;
+  const bookshop = publishTopology(
+    runtime,
+    db,
+    topology.parse({
+      action: "create-island",
+      requestId: "d94b06fd-cc4e-448c-94e1-c9f5803ffce0",
+      from: post.place,
+      name: "听潮旧书坞",
+      blueprintTemplateId: "driftwood-bookshop",
+      route: {
+        kind: "sea-route",
+        fromAnchorId: "post-pier",
+        toAnchorId: "book-pier",
+        fromPort: "se",
+        toPort: "nw",
+        requiresBoat: true,
+        travelSeconds: 120,
+      },
+    }),
+  ).placeId;
+  const cove = publishTopology(
+    runtime,
+    db,
+    topology.parse({
+      action: "create-island",
+      requestId: "2974f155-a3aa-4236-9f39-78011a4bf1d7",
+      from: post.place,
+      name: "潮隙秘湾",
+      blueprintTemplateId: "tidal-cove",
+      route: {
+        kind: "stone-path",
+        fromAnchorId: "bottle-shore",
+        toAnchorId: "cove-causeway",
+        fromPort: "s",
+        toPort: "n",
+        travelSeconds: 30,
+        openWhen: "low-tide",
+      },
+    }),
+  ).placeId;
+  const at = Number(
+    db.prepare("SELECT logical_ms FROM world").get()?.logical_ms,
+  );
+  db.prepare(
+    "INSERT INTO astral_archipelago_expansion VALUES(1,?,?,?,?,?,?)",
+  ).run(hotspring, bookshop, kiln, cove, windmill, at);
+  const places = { hotspring, bookshop, kiln, cove, windmill };
+  bindArchipelagoNpcs(db, places, at);
+  wakeAstralNpcs(db, at, true);
+  addPage(
+    db,
+    at,
+    "archipelago:connected",
+    hotspring,
+    "五座海风新屿接上航路，小镇多了新去处",
+  );
+  return { status: "installed", placeId: hotspring, ...places, installed: at };
 }
 
 /** @param {any} runtime @param {Db} db @param {z.infer<typeof topology>} action */

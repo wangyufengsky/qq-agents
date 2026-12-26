@@ -696,6 +696,10 @@ export class WorldKernel {
               "astral.npc-traded",
               "astral.npc-addressed",
               "astral.bird-fed",
+              "astral.animal-fed",
+              "astral.spring-soaked",
+              "astral.book-browsed",
+              "astral.cove-listened",
             ].includes(event.type) &&
             (event.type !== "astral.npc-hold-ready" ||
               event.entityId === view.avatar.id) &&

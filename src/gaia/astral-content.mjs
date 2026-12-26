@@ -62,6 +62,7 @@ const routine = z.strictObject({
     "handoff",
     "home",
     "watching",
+    "strolling",
   ]),
   anchor: anchorRef,
   rainAnchor: anchorRef.optional(),
@@ -113,6 +114,7 @@ export const astralContentSchemas = {
         homeAnchor: anchorRef.optional(),
         sprite: id.optional(),
         visitor: z.literal(true).optional(),
+        expansion: z.enum(["town", "post", "archipelago"]).optional(),
         trade: z
           .strictObject({
             cropId: id,
@@ -234,12 +236,26 @@ export function validateAstralContent(input) {
   });
   const anchors = new Set();
   const blueprints = new Map();
+  const archipelagoIslands = new Set([
+    "mist-hotspring",
+    "driftwood-bookshop",
+    "sea-glass-kiln",
+    "tidal-cove",
+    "windmill-meadow",
+  ]);
   for (const island of islands.values()) {
     const refs = new Set(island.objects.map(({ ref }) => ref));
-    for (const { sprite, routine, townRoutine, visitor } of characters.values())
+    for (const {
+      sprite,
+      routine,
+      townRoutine,
+      visitor,
+      expansion,
+    } of characters.values())
       if (
         sprite &&
         !visitor &&
+        (expansion !== "archipelago" || archipelagoIslands.has(island.id)) &&
         [...(routine ?? []), ...(townRoutine ?? [])].some(
           ({ anchor, rainAnchor }) =>
             [anchor, rainAnchor].some((ref) =>

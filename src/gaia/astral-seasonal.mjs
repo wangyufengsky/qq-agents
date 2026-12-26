@@ -7,7 +7,11 @@ import {
   astralSeasonLength,
   astralSnack,
 } from "./astral-town.mjs";
-import { postExpansion, townExpansion } from "./astral-topology-store.mjs";
+import {
+  archipelagoExpansion,
+  postExpansion,
+  townExpansion,
+} from "./astral-topology-store.mjs";
 import { awardAstralSouvenir } from "./property-items.mjs";
 
 /** @typedef {import('node:sqlite').DatabaseSync} Db */
@@ -106,6 +110,32 @@ const wishes = /** @type {const} */ ([
   },
 ]);
 
+const archipelagoWishes = /** @type {const} */ ([
+  {
+    kind: "spring",
+    text: "雾林汤池的水刚换暖，过来泡汤听会儿泉声吧。",
+    souvenir: "yuzu-bath-charm",
+    anchor: "spring-pool",
+    label: "雾林温泉屿",
+  },
+  {
+    kind: "book",
+    text: "旧书船晾着刚补好的页子，顺路来翻一枚今日书签吧。",
+    souvenir: "driftwood-bookmark",
+    anchor: "book-counter",
+    label: "听潮旧书坞",
+  },
+  {
+    kind: "cove",
+    text: "退潮露出了礁石石阶，去秘湾海螺亭听一声晚潮吧。",
+    souvenir: "sea-glass-chime",
+    anchor: "conch-gazebo",
+    label: "潮隙秘湾",
+  },
+]);
+
+/** @typedef {typeof wishes[number] | typeof archipelagoWishes[number]} WishEntry */
+
 /** @param {Db} db @param {number} at */
 function activeWishes(db, at) {
   const enabled = enabledAt(db);
@@ -114,21 +144,34 @@ function activeWishes(db, at) {
   if (!market) return [];
   const post = postExpansion(db)?.place;
   const street = townExpansion(db)?.street;
+  const archipelago = archipelagoExpansion(db);
+  /** @type {readonly WishEntry[]} */
+  const pool = archipelago ? [...wishes, ...archipelagoWishes] : wishes;
   return [0, 2].flatMap((offset, slot) => {
     // Stagger two three-day slots so each expires two days before its own renewal.
     const elapsed = at - enabled - offset * DAY;
     if (elapsed < 0 || elapsed % (5 * DAY) >= 3 * DAY) return [];
     const cycle = Math.floor(elapsed / (5 * DAY));
-    const wish = wishes[(cycle * 2 + slot) % wishes.length];
+    const wish = pool[(cycle * 2 + slot) % pool.length];
     const target =
       wish.kind === "snack"
         ? astralSnack(db, market, null, at) && market
-        : { post, sign: street, tide: market }[wish.kind];
+        : wish.kind === "spring"
+          ? archipelago?.hotspring
+          : wish.kind === "book"
+            ? archipelago?.bookshop
+            : wish.kind === "cove"
+              ? archipelago?.cove
+              : { post, sign: street, tide: market }[wish.kind];
     if (!target) return [];
     const id = `wish:${cycle}:${slot}`;
-    return [
-      { ...wish, id, target, board: wish.kind === "post" ? post : market },
-    ];
+    const board =
+      wish.kind === "post"
+        ? post
+        : wish.kind === "spring" || wish.kind === "book" || wish.kind === "cove"
+          ? target
+          : market;
+    return [{ ...wish, id, target, board }];
   });
 }
 
@@ -146,7 +189,7 @@ export function astralWishes(db, at, board) {
   );
 }
 
-/** @param {Db} db @param {{kind:typeof wishes[number]['kind'], agentId:string|null|undefined, place:string, at:number, cause:string, note:string}} action */
+/** @param {Db} db @param {{kind:WishEntry['kind'], agentId:string|null|undefined, place:string, at:number, cause:string, note:string}} action */
 export function fulfillAstralWish(
   db,
   { kind, agentId, place, at, cause, note },
@@ -207,6 +250,13 @@ const gatherings = {
   },
 };
 
+const archipelagoGatheringHosts = {
+  spring: ["meadow-farmer", "spring-keeper"],
+  summer: ["glass-artisan", "book-mender"],
+  autumn: ["spring-keeper", "meadow-farmer"],
+  winter: ["book-mender", "shell-elder"],
+};
+
 /** @param {Db} db @param {number} at */
 export function astralGatheringWindow(db, at) {
   const cycle = Math.floor(at / astralSeasonLength);
@@ -225,7 +275,19 @@ export function astralGatheringWindow(db, at) {
     ({ id }) => id === gathering.anchor,
   )?.at;
   if (!cell) return;
-  return { ...gathering, cycle, season: season.label, place, cell, start, end };
+  const hosts = archipelagoExpansion(db)
+    ? [...gathering.hosts, ...archipelagoGatheringHosts[season.id]]
+    : gathering.hosts;
+  return {
+    ...gathering,
+    hosts,
+    cycle,
+    season: season.label,
+    place,
+    cell,
+    start,
+    end,
+  };
 }
 
 /** @param {Db} db @param {string} place @param {number} at */
