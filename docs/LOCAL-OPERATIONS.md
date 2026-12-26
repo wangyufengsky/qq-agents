@@ -11,7 +11,9 @@ node scripts/robots.mjs restart --data /absolute/private/bridge-data --resume
 node scripts/robots.mjs qq-stop --data /absolute/private/bridge-data
 ```
 
-`start` 默认保持全局暂停；`--resume` 在连接和模型目录检查成功后解除全局暂停，保留角色、会话各自的暂停偏好。`stop` 立即关闭桥接并取消未完成回合，保留 QQ 和 DSH；下次启动仍从全局暂停开始。启动时对已启用的原生连接最多等待 60 秒，确认账号、在线状态与 WS 端口就绪后再连接桥接。端口未启动可短暂重试；身份、认证和协议错误立即终止，持续离线报告 `NATIVE_LOGIN_REQUIRED`。启动失败不删除登录数据。
+`start` 默认保持全局暂停。`--resume` 检查未暂停角色的模型目录，通过后只解除全局暂停，保留角色、会话各自的暂停偏好。缺少 QQ 连接也能启动。`stop` 关闭桥接并取消未完成回合，保留 QQ 和 DSH。
+
+在运行模式下，启动器为已启用的 QQ 渠道分别请求后台连接。已登记的 macOS 原生渠道先核对进程归属、账号、在线状态和 WS 端口，最多等待 60 秒。模型检查与解除暂停无需等待 QQ。原生渠道的身份、认证或协议错误会阻止该渠道接入，持续离线报告 `NATIVE_LOGIN_REQUIRED`。请查看启动结果中的 `warnings` 和管理台实际连接状态。命令结束不代表 QQ 已连上，失败也不会删除登录数据。
 
 `restart` 先通过管理员接口 `POST /api/maintenance`（空 JSON 对象）关闭新回合入口，轮询等待已有回合和投递结束，再停止及启动。等待期间不取消原回合、工具请求继续按原权限执行，新来信排队；`GET /api/status` 的 `maintenance` 显示是否等待、剩余工作数及截止时间。等待超时停止本次重启并保留现场，需要立即停止时仍使用 `stop`。未提供此接口的旧部署须先人工等待活跃回合结束，不能把接口失败当成允许强行重启。
 

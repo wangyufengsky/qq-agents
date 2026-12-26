@@ -221,7 +221,14 @@ async function cacheBilibili(runtime, ctx, id, url, file, captions = []) {
   );
   asset.captions = captions;
   runtime.videoAssets.put(
-    JSON.stringify([inputScope(runtime, ctx), id, "bilibili", url]),
+    JSON.stringify([
+      ctx.conversation === "@subject"
+        ? JSON.stringify([ctx.agentId, ctx.conversation])
+        : inputScope(runtime, ctx),
+      id,
+      "bilibili",
+      url,
+    ]),
     asset,
   );
 }
@@ -283,6 +290,10 @@ test("subject video accepts its own Bilibili browsing records and revokes an out
     browse,
   );
   const peerRecord = await runtime.withContext("agent-1", "@subject", browse);
+  const unbound = structuredClone(runtime.config);
+  delete unbound.agents[0].connectionId;
+  await runtime.changeConfig(unbound, runtime.configStore.revision);
+  assert(!runtime.agent("agent-0").connectionId);
   await runtime.withContext("agent-0", "@subject", async (ctx) => {
     const record = await browse(ctx);
     const overview = { sourceId: record.recordId, action: "overview" };
@@ -323,7 +334,7 @@ test("subject video accepts its own Bilibili browsing records and revokes an out
     );
     assert(detail.content.some(({ type }) => type === "image"));
     assert.doesNotThrow(detail[mediaAccess]);
-    role.network.autonomous = false;
+    runtime.agent("agent-0").network.autonomous = false;
     assert.throws(detail[mediaAccess]);
     await assert.rejects(read(overview), /TOOL_DISABLED/);
   });
@@ -1414,8 +1425,10 @@ test("replacing an indexed video defers cleanup until its active reader closes",
   await assert.rejects(stat(first.file), { code: "ENOENT" });
 });
 
-test("a selected desktop file supports detail before overview and across turns", async (t) => {
+test("a selected desktop file supports detail before overview and across turns without QQ", async (t) => {
   const cfg = config(1);
+  cfg.connections = [];
+  delete cfg.agents[0].connectionId;
   cfg.desktopHome = {
     ...cfg.desktopHome,
     enabled: true,

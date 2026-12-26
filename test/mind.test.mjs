@@ -406,7 +406,7 @@ test("non-contiguous reading cannot advance processing across unseen gap", async
   await runtime.callTool(ctx, "qq_mark_read", { throughSeq: 5 });
   assert.equal(m.state(ctx.conversation).readThroughSeq, 5);
 });
-test("subject opportunities have one per-agent budget, pause and offline gates; no QQ tool", async (t) => {
+test("subject opportunities have one per-agent budget and pause gate; no QQ send tool", async (t) => {
   const c = enabled();
   let calls = 0;
   const f = fixture(t, {

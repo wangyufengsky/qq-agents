@@ -826,7 +826,7 @@ test("an old QQ transport cannot inject events or faults after replacement", asy
   old.emit("event", { post_type: "malformed-late-event" });
   old.emit("fault", "SYNTHETIC_STALE_FAULT");
   assert.equal(f.runtime.jobs.size, 0);
-  assert.equal(f.runtime.faults.has("qq-0"), false);
+  assert.equal(f.runtime.connectionFaults.has("qq-0"), false);
 });
 
 test("labels and port changes preserve live contexts and report restart requirements", async (t) => {
@@ -872,7 +872,9 @@ test("queued work becomes eligible when a multi-agent config commit finishes", a
 });
 
 test("private-like group console saves the global list through the revisioned API and preserves role settings", async (t) => {
-  const f = fixture(t, { cfg: config(2) });
+  const cfg = config(2);
+  delete cfg.agents[1].connectionId;
+  const f = fixture(t, { cfg });
   const request = await httpConfig(t, f);
   const original = structuredClone(f.runtime.config);
   const nodes = new Map();
@@ -915,7 +917,7 @@ test("private-like group console saves the global list through the revisioned AP
   );
   await run('operate("private-like-groups")');
   assert.equal(node("#edit-title").textContent, "私聊模式群");
-  assert.match(node("#edit-fields").innerHTML, /当前及以后新增的所有角色/);
+  assert.match(node("#edit-fields").innerHTML, /当前和今后绑定 QQ 的角色/);
   const submit = async (value) => {
     node("#edit-form").onsubmit({
       preventDefault() {},
@@ -924,6 +926,14 @@ test("private-like group console saves the global list through the revisioned AP
     await run("submitted");
   };
   await submit("20002, 20002，20003");
+  assert.equal(
+    f.runtime.writable(f.runtime.agent("agent-0"), "group:20002"),
+    true,
+  );
+  assert.equal(
+    f.runtime.writable(f.runtime.agent("agent-1"), "group:20002"),
+    false,
+  );
   assert.deepEqual(f.runtime.config.privateLikeGroups, ["20002", "20003"]);
   assert.deepEqual(f.runtime.config.agents, original.agents);
   assert.match(node("#notice").textContent, /保持不变/);

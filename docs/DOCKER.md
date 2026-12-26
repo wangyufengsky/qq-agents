@@ -1,5 +1,7 @@
 # 在 Linux / Docker 上部署
 
+**不接 QQ 时**，复制 `docker-compose.example.yml` 为 `docker-compose.yml`，只准备 `.env.qq-agents` 中需要的模型环境变量，执行 `docker compose up -d --build qq-agents`。默认只启动框架。按[无 QQ 快速开始](../README.md#不接-qq-也能生活)配置角色。切换运行模式时，按下文把容器 `command` 改为 `["--live"]` 并重建框架容器。需要网关时，显式启用 `qq` 配置或单独启动 `napcat` 服务。已有 Compose 文件不会被自动改写。
+
 本文从零开始，用 Docker Compose 在一台 Linux 服务器上跑起 NapCat 和 QQ Agents，扫码登录 QQ，配置 OneBot 连接，直到角色在 live 模式下发言。macOS 上同样可以用这套方式，但 macOS 用户通常按 [入门指南](GETTING-STARTED.md) 直接在本机运行即可。
 
 整体流程与入门指南一致：先在隔离模式下把配置填完整，再以 live 模式连接 QQ 但保持全局暂停，最后才逐道解除暂停。
@@ -52,7 +54,7 @@ QQ Agents 的配置文件只保存这些变量的**名字**（`tokenEnv`、`apiK
 Compose 从 [项目维护的 fork Release](https://github.com/wangyufengsky/NapCatQQ/releases/tag/archive-v4.18.38) 取固定的 NapCat Shell `4.18.38`。`Dockerfile.napcat` 在构建时校验压缩包，并从[固定版本归档](https://github.com/a1515333102/QQ-Releases/releases/tag/9.9.36%2B3.2.34)下载 Linux QQ `3.2.34-53644`，按架构核对原腾讯安装包的 SHA-256，再在本机生成网关镜像。支持 Linux `amd64` 与 `arm64`。
 
 ```sh
-docker compose up -d --build
+docker compose --profile qq up -d --build
 docker compose logs -f napcat
 ```
 
@@ -137,7 +139,7 @@ docker compose up -d qq-agents
 
 与 [入门指南第 3 步](GETTING-STARTED.md#3-解除暂停) 相同：先解除全局暂停，再解除角色暂停，然后在测试群里 @ 角色。每次容器重启都会重新进入全局暂停。
 
-希望容器重启（包括宿主机重启）后自动恢复发言时，把 compose 里的 `command` 改成 `["--live", "--resume"]`。启动后管理台仍先处于全局暂停，它会连接所有已启用的 QQ 账号连接、检测每个未暂停角色的 AI 后端，全部就绪后才解除全局暂停；角色暂停、会话暂停和静默时段保持不变。NapCat 启动较慢时会按 5 秒起、逐次翻倍、最长 60 秒的间隔重试，最多 10 次，仍未就绪就保持暂停。这期间在管理台手动暂停、解除暂停或切到隔离模式，都会停止自动恢复。概览顶部显示自动恢复的状态。
+希望容器重启后自动恢复角色活动时，把 Compose 里的 `command` 改成 `["--live", "--resume"]`。启动后仍先全局暂停。未暂停角色的 AI 后端检查通过后解除全局暂停，角色和会话暂停保持不变。模型检查失败按 5 秒起、逐次翻倍、最长 60 秒的间隔重试，最多 10 次。期间在管理台手动暂停、解除暂停或切到隔离模式，都会停止自动恢复。已启用的 QQ 连接在后台分别尝试，失败按对应的 `recovery` 策略处理。QQ 离线时，已启用的角色活动仍可能消耗模型额度。
 
 ## 管理台监听地址与端口映射
 

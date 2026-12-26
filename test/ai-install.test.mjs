@@ -198,7 +198,7 @@ test("live enables the character's connection and lifts its pause, only while st
   assert.throws(() => goLive({ root }), /DATA_DIRECTORY_LOCKED/);
 });
 
-test("unpause connects QQ first and lifts the global pause through the console API", async (t) => {
+test("unpause checks the model and starts optional QQ in the background", async (t) => {
   const root = temp(t);
   init({ root, answers: answers(), env: {} });
   goLive({ root });
@@ -232,7 +232,8 @@ test("unpause connects QQ first and lifts the global pause through the console A
   assert.deepEqual(result.agents, [{ id: "agent-main", blockers: [] }]);
   const order = calls.filter((c) => !c.startsWith("/api/status"));
   assert.deepEqual(order, [
-    '/api/connection {"id":"qq-main","action":"connect"}',
+    '/api/models {"agentId":"agent-main"}',
+    '/api/connection {"id":"qq-main","action":"connect","background":true}',
     '/api/pause {"paused":false}',
   ]);
   await assert.rejects(
@@ -390,4 +391,27 @@ test("doctor names the socket failure behind an unreachable NapCat", async (t) =
   check = report.checks.find((c) => c.id === "onebot:qq-main");
   assert.equal(check.detail, "ONEBOT_UNREACHABLE");
   assert.match(check.fix, /连不上 NapCat/);
+});
+
+test("setup with no QQ needs no gateway, secrets or login", (t) => {
+  const root = temp(t);
+  const a = answers();
+  delete a.qq;
+  a.agent = { name: "小测" };
+  assert.throws(
+    () => init({ root, answers: a, napcatConfig: root, env: {} }),
+    /CONFIG_SCHEMA_INVALID/,
+  );
+  const result = init({ root, answers: a, env: {} });
+  assert.equal(result.onebotTokenSource, null);
+  assert.ok(!result.next.some((x) => /NapCat|OneBot/.test(x)));
+  assert.ok(!fs.existsSync(path.join(root, "secrets.json")));
+  const live = goLive({ root });
+  assert.deepEqual(live.enabledConnections, []);
+  const cfg = JSON.parse(
+    fs.readFileSync(path.join(root, "config.json"), "utf8"),
+  );
+  assert.equal(cfg.agents[0].connectionId, undefined);
+  assert.equal(cfg.agents[0].paused, false);
+  assert.deepEqual(cfg.connections, []);
 });

@@ -91,10 +91,11 @@ test("Astral garden applies existing receipts in place and clears the projection
   );
   assert.equal(Object.hasOwn(rooms.get("agent-0"), "ownerStatus"), false);
   assert.equal(rooms.get("agent-1").ownerStatus, "paused");
-  assert.equal(rooms.get("agent-2").ownerStatus, "offline");
+  // A disconnected QQ channel cannot make an active resident disappear.
+  assert.equal(Object.hasOwn(rooms.get("agent-2"), "ownerStatus"), false);
   assert.equal(
     world.places.filter((place) => Object.hasOwn(place, "ownerStatus")).length,
-    2,
+    1,
   );
   assert.equal(Object.hasOwn(rooms.get("agent-2"), "connectionId"), false);
   assert.equal(

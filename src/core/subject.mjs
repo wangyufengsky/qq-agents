@@ -13,7 +13,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { residentLifeMode } from "../gaia/life-policy.mjs";
 import { resolveFunctionalAgent } from "./functional-agents.mjs";
-import { allowed, inSilence } from "./config.mjs";
+import { allowed, inSilence, qqAccountId } from "./config.mjs";
 import { SUBJECT } from "./lifecycle.mjs";
 import { freezeEvidence } from "../memory/evidence.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
@@ -237,12 +237,6 @@ export class SubjectCoordinator {
     if (r.closed || r.config.mode !== "live") state = "inactive";
     else if (!this.enabled(a, worldLife)) state = "disabled";
     else if (r.config.globalPaused || a.paused) state = "paused";
-    else if (
-      !worldLife &&
-      !a.subject.offlineReview &&
-      !r.transports.get(a.connectionId)?.connected
-    )
-      state = "offline";
     else if (!a.subject.reviewInSilence && inSilence(a, r.clock()))
       state = "silenced";
     else if (r.backendConnections.blocked.has(a.id)) state = "recovering";
@@ -520,43 +514,40 @@ export class SubjectCoordinator {
       !r.config.globalPaused &&
       !a.paused &&
       this.enabled(a, worldLife) &&
-      (worldLife
-        ? this.lifeAvailable(a)
-        : a.subject.offlineReview ||
-          r.transports.get(a.connectionId)?.connected) &&
+      (!worldLife || this.lifeAvailable(a)) &&
       (a.subject.reviewInSilence || !inSilence(a, r.clock()))
     );
   }
+  // A saved gateway without a role is not a peer. Check the same bindings
+  // on discovery, intent creation and the final handoff before sending.
+  peerTargets(a) {
+    if (!a.connectionId || !a.subject.peers) return [];
+    const c = this.runtime.config;
+    return c.agents
+      .filter((p) => p.id !== a.id && p.connectionId)
+      .map((p) => ({ name: p.name, accountId: qqAccountId(c, p) }))
+      .filter((p) => p.accountId);
+  }
   targetAllowed(a, target) {
-    if (!allowed(a, target, this.runtime.config)) return false;
+    if (!a.connectionId || !allowed(a, target, this.runtime.config))
+      return false;
     const [kind, id] = target.split(":");
-    const peers = this.runtime.config.connections
-      .filter((c) => c.id !== a.connectionId)
-      .map((c) => c.accountId);
     return kind === "group"
       ? a.subject.groups.includes(id)
       : a.subject.users.includes(id) ||
           (a.subject.owners && a.ownerIds.includes(id)) ||
-          (a.subject.peers && peers.includes(id));
+          this.peerTargets(a).some((p) => p.accountId === id);
   }
   // Who free time may reach, labelled so the model knows who each target is.
   reachableTargets(a) {
-    const c = this.runtime.config,
-      peers = c.agents
-        .filter((p) => p.id !== a.id)
-        .map((p) => ({
-          name: p.name,
-          accountId: c.connections.find((x) => x.id === p.connectionId)
-            ?.accountId,
-        }))
-        .filter((p) => p.accountId);
+    if (!a.connectionId) return [];
     const seen = new Set();
     return [
       ...(a.subject.owners ? a.ownerIds : []).map((id) => ({
         target: "private:" + id,
         who: "owner",
       })),
-      ...(a.subject.peers ? peers : []).map((p) => ({
+      ...this.peerTargets(a).map((p) => ({
         target: "private:" + p.accountId,
         who: "peer",
         name: p.name,

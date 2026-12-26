@@ -4,6 +4,8 @@
 # binding.
 services:
   napcat:
+    # Opt into the gateway with --profile qq, or start this service by name.
+    profiles: ["qq"]
     build:
       context: .
       dockerfile: Dockerfile.napcat
@@ -31,8 +33,6 @@ services:
     # 30 s shutdown budget runs out; a killed process leaves /data/process.lock
     # behind and every later start then fails with DATA_DIRECTORY_LOCKED.
     stop_grace_period: 40s
-    depends_on:
-      - napcat
     # OneBot token and model API keys, named by tokenEnv / apiKeyEnv in the
     # console. The configuration itself stores only the variable names.
     env_file: .env.qq-agents

@@ -1,6 +1,5 @@
-// Receive-channel recovery. Only a connection an administrator connected in this
-// process is armed, and only an established socket that drops is retried. Sends
-// are never replayed; messages posted while disconnected are not backfilled.
+// Only explicit startup requests and established channels may retry.
+// Recovery never replays sends or backfills missed messages.
 import { knownErrorCodes } from "./error-codes.mjs";
 import { OutageNotice } from "./outage-notice.mjs";
 
@@ -25,6 +24,18 @@ export class ConnectionRecovery {
     this.runtime = runtime;
     this.states = new Map();
     this.outage = new OutageNotice(runtime);
+  }
+  // A slow or unreachable optional channel cannot hold the global pause.
+  // Register before connecting so a manual disconnect invalidates late failures.
+  start(id) {
+    const r = this.runtime;
+    if (r.closed) throw Error("RUNTIME_CLOSING");
+    if (r.config.mode !== "live") throw Error("ISOLATED_MODE");
+    if (!r.connection(id).enabled) throw Error("CONNECTION_DISABLED");
+    if (r.connecting.has(id) || r.transports.get(id)?.connected) return;
+    const state = { state: "reconnecting", attempts: 0, initial: true };
+    this.states.set(id, state);
+    r.trackJob(this.attempt(id, state), "connection:" + id);
   }
   armed(id) {
     const previous = this.states.get(id);
@@ -63,7 +74,8 @@ export class ConnectionRecovery {
   }
   // At most one line per event and outage; the notice applies its own cooldown.
   notify(id, event, code, s = null, owners = null) {
-    if (s?.notified.has(event)) return;
+    // Initial startup has no lost session and must not send an outage notice.
+    if (s?.initial || s?.notified.has(event)) return;
     s?.notified.add(event);
     const job = this.outage.send(id, event, code, owners).then((delivered) => {
       if (!s || !delivered.length) return;
@@ -79,6 +91,7 @@ export class ConnectionRecovery {
   }
   disarm(id) {
     this.states.delete(id);
+    this.runtime.connectionFaults.delete(id);
   }
   lost(id, code) {
     const s = this.states.get(id);
@@ -137,7 +150,16 @@ export class ConnectionRecovery {
       s.attemptError = knownErrorCodes.has(error?.message)
         ? error.message
         : "CONNECTION_FAILED";
-      const max = this.policy(id)?.maxAttempts ?? 0;
+      const policy = this.policy(id);
+      if (s.initial) {
+        s.error = s.attemptError;
+        if (!r.closed) r.connectionFaults.set(id, s.error);
+        if (!policy?.autoReconnect || FATAL.has(s.error)) {
+          Object.assign(s, { state: "stopped", nextRetryAt: null });
+          return;
+        }
+      }
+      const max = policy?.maxAttempts ?? 0;
       if (FATAL.has(error?.message) || s.attempts >= max) {
         Object.assign(s, {
           state: "exhausted",
@@ -145,7 +167,7 @@ export class ConnectionRecovery {
           nextRetryAt: null,
         });
         if (!r.closed) {
-          r.faults.set(id, "QQ_AUTO_RECONNECT_EXHAUSTED");
+          r.connectionFaults.set(id, "QQ_AUTO_RECONNECT_EXHAUSTED");
           this.notify(
             id,
             "exhausted",

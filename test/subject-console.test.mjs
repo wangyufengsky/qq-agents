@@ -154,7 +154,7 @@ test("home, detail and membership use the same stamina for world-only residents"
   assert.match(await render(f), /自然恢复.*回满/s);
 });
 
-test("subject status shows recovery and the real offline gate", async (t) => {
+test("subject stamina and recovery estimates are independent of QQ", async (t) => {
   const cfg = config(1);
   cfg.agents[0].subject.enabled = true;
   cfg.agents[0].subject.staminaTier = "balanced";
@@ -177,8 +177,8 @@ test("subject status shows recovery and the real offline gate", async (t) => {
   assert.match(await render(f), /暂停自主活动/);
   f.runtime.transports.get("qq-0").close();
   data = await f.api("/api/mind?agentId=agent-0");
-  assert.equal(data.subject.checkStatus.state, "offline");
-  assert.equal(data.subject.checkStatus.nextEligibleAt, null);
+  assert.equal(data.subject.checkStatus.state, "depleted");
+  assert.equal(data.subject.checkStatus.nextEligibleAt, now + 144 * 60000);
   assert.deepEqual(m.state("@subject"), before);
 });
 

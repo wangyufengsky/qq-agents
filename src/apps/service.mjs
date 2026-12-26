@@ -346,7 +346,9 @@ export class AppBrowsing {
         : {}),
       enabled: a.apps.enabled,
       autonomousNetwork: a.network?.autonomous === true,
-      sharing: a.apps.sharing,
+      // Keep the administrator's saved preference for future bindings.
+      // A running turn can only share through an assigned QQ identity.
+      sharing: a.apps.sharing && (!ctx || !!a.connectionId),
       platforms: this.adapter
         .capabilities()
         .map((p) => ({ ...p, enabled: a.apps.platforms.includes(p.platform) })),

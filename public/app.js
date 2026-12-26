@@ -528,9 +528,13 @@ function homeRoleCard(a) {
       unbound: "星屿居民 · 尚未加入",
     }[s?.worldResident] || "未加入星屿";
   const qq = [
-    account?.accountId || account?.label,
-    !account?.enabled ? "已停用" : c?.connected ? "已连接" : "未连接",
-    `白名单 ${allowedGroupIds(a).length} 个群 · ${a.allow.users.length} 位私聊对象`,
+    ...(account
+      ? [
+          account.accountId || account.label,
+          !account?.enabled ? "已停用" : c?.connected ? "已连接" : "未连接",
+          `白名单 ${allowedGroupIds(a).length} 个群 · ${a.allow.users.length} 位私聊对象`,
+        ]
+      : ["未绑定 QQ"]),
     ...(s?.blockers || [])
       .filter(
         (code) => code !== "CONNECTION_DISABLED" && code !== "QQ_NOT_CONNECTED",
@@ -607,8 +611,9 @@ const autoResumeText = (r) => {
     {
       waiting: `自动恢复：稍后进行第 ${r.attempts + 1} 次尝试${last}。`,
       resuming: `自动恢复：正在进行第 ${r.attempts} 次尝试。`,
-      resumed: "自动恢复：QQ 和 AI 后端就绪后已解除全局暂停。",
-      failed: `自动恢复失败${last}，请检查连接后手动解除全局暂停。`,
+      resumed:
+        "自动恢复：AI 后端检查通过，已解除全局暂停。QQ 连接状态单独显示。",
+      failed: `自动恢复失败${last}，请检查 AI 后端后手动解除全局暂停。`,
       cancelled: "自动恢复已因管理员操作停止。",
       skipped: "自动恢复未运行：当前是隔离模式。",
       "not-needed": "自动恢复：全局暂停已被手动解除。",
@@ -1115,9 +1120,9 @@ function settingsMarkup() {
   const privateGroups = fold(
     "settings-private-like-groups",
     "私聊模式群",
-    `<p>群内所有角色采用私聊的唤醒与回复规则，无需 @ 即可参与；保留冷却、发送限额、暂停与静默。适用于当前及以后新增的角色，QQ 账号需要已经加入该群。</p><p class="hint">这是聊天策略，不增加管理员或工具权限；主动联系仍需在角色的空闲时间设置中允许。移除后恢复各角色的普通群白名单和策略。</p><p>已配置：${esc((config.privateLikeGroups || []).join("、") || "暂无")}</p><div class="card-actions"><button data-do="private-like-groups">配置私聊模式群</button></div>`,
+    `<p>绑定 QQ 的角色在这些群采用私聊的唤醒与回复规则，无需 @ 即可参与。保留冷却、发送限额、暂停与静默。绑定的账号需要已加入该群。</p><p class="hint">这是聊天策略，不增加管理员或工具权限；主动联系仍需在角色的空闲时间设置中允许。移除后恢复各角色的普通群白名单和策略。</p><p>已配置：${esc((config.privateLikeGroups || []).join("、") || "暂无")}</p><div class="card-actions"><button data-do="private-like-groups">配置私聊模式群</button></div>`,
     {
-      summary: `${config.privateLikeGroups?.length || 0} 个群 · 对所有角色生效`,
+      summary: `${config.privateLikeGroups?.length || 0} 个群 · 对绑定 QQ 的角色生效`,
     },
   );
   const words = fold(
@@ -1155,12 +1160,21 @@ const blockerLabels = {
   CONNECTION_DISABLED: "QQ 连接已停用",
   QQ_NOT_CONNECTED: "QQ 未连接",
 };
-const blockersMarkup = (s) =>
-  s?.blockers?.length
-    ? `<p class="hint">当前无法发言：${s.blockers.map((b) => esc(blockerLabels[b] || b)).join("、")}</p>`
-    : s
-      ? '<p class="hint">各道开关已就绪；具体会话仍受白名单、会话暂停与静默约束。</p>'
-      : "";
+const blockersMarkup = (s) => {
+  if (!s) return "";
+  const labels = (codes) =>
+    codes.map((b) => esc(blockerLabels[b] || b)).join("、");
+  const restrictions = s.blockers?.length
+    ? `<p class="hint">当前限制：${labels(s.blockers)}</p>`
+    : "";
+  const channel = s.qqBlockers?.length
+    ? `<p class="hint">QQ 渠道：${labels(s.qqBlockers)}。不影响其他活动。</p>`
+    : "";
+  return (
+    restrictions + channel ||
+    '<p class="hint">活动仍受各场景的权限、暂停与静默设置约束。</p>'
+  );
+};
 let unresolved = [];
 async function renderUnresolved() {
   const box = $("#unresolved-deliveries");
@@ -1259,7 +1273,7 @@ function agentCard(a) {
   const toggleOff = disabledReason([
     [status.mode === "isolated" && !a.paused, "isolatedAgent"],
   ]);
-  return `<article class="card"><div class="row"><div class="identity"><span class="avatar">${esc(avatarChar(a.name))}</span><div><h3>${esc(a.name)}</h3><span class="hint mono">${esc(a.id)}</span></div></div>${tag(a.paused ? "已暂停" : status.globalPaused ? "全局暂停" : "允许参与", a.paused ? "off" : status.globalPaused ? "warn" : "live")}</div><dl class="agent-meta"><dt>QQ 账号</dt><dd>${esc(c?.label)}</dd><dt>后端 / 模型</dt><dd>${esc(b?.label)} / <span class="mono">${esc(a.model || b?.model || "后端默认")}</span></dd><dt>后端连接</dt><dd>${esc(backendLabels[status.backends?.find((x) => x.id === a.backendId)?.state] || "尚未检测")}</dd>${s?.rhythm?.state !== "disabled" && s?.rhythm ? `<dt>作息</dt><dd>${esc(s.rhythm.label)}</dd>` : ""}<dt>参与率</dt><dd>${Math.round(a.wake.participation * 100)}%${meter(a.wake.participation)}</dd><dt>来源范围</dt><dd>${allowedGroupIds(a).length} 个群 · ${a.allow.users.length} 位私聊对象</dd></dl>${blockersMarkup(s)}${s?.error ? `<p class="hint">${esc(s.error)}</p>` : ""}<div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button data-do="edit-agent" data-id="${esc(a.id)}">${icon("settings", "sm")}配置角色</button><button class="ghost" data-do="toggle" data-id="${esc(a.id)}" ${disabledAttr(toggleOff)}>${icon(a.paused ? "play" : "pause", "sm")}${a.paused ? "解除角色暂停" : "暂停角色"}</button></div>${disabledHints(toggleOff)}</article>`;
+  return `<article class="card"><div class="row"><div class="identity"><span class="avatar">${esc(avatarChar(a.name))}</span><div><h3>${esc(a.name)}</h3><span class="hint mono">${esc(a.id)}</span></div></div>${tag(a.paused ? "已暂停" : status.globalPaused ? "全局暂停" : "允许参与", a.paused ? "off" : status.globalPaused ? "warn" : "live")}</div><dl class="agent-meta"><dt>QQ 账号</dt><dd>${esc(c?.label || "未绑定 QQ")}</dd><dt>后端 / 模型</dt><dd>${esc(b?.label)} / <span class="mono">${esc(a.model || b?.model || "后端默认")}</span></dd><dt>后端连接</dt><dd>${esc(backendLabels[status.backends?.find((x) => x.id === a.backendId)?.state] || "尚未检测")}</dd>${s?.rhythm?.state !== "disabled" && s?.rhythm ? `<dt>作息</dt><dd>${esc(s.rhythm.label)}</dd>` : ""}<dt>参与率</dt><dd>${Math.round(a.wake.participation * 100)}%${meter(a.wake.participation)}</dd><dt>来源范围</dt><dd>${allowedGroupIds(a).length} 个群 · ${a.allow.users.length} 位私聊对象</dd></dl>${blockersMarkup(s)}${s?.error ? `<p class="hint">${esc(s.error)}</p>` : ""}<div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button data-do="edit-agent" data-id="${esc(a.id)}">${icon("settings", "sm")}配置角色</button><button class="ghost" data-do="toggle" data-id="${esc(a.id)}" ${disabledAttr(toggleOff)}>${icon(a.paused ? "play" : "pause", "sm")}${a.paused ? "解除角色暂停" : "暂停角色"}</button></div>${disabledHints(toggleOff)}</article>`;
 }
 const recoveryText = (r) => {
   if (!r) return "";
@@ -1943,7 +1957,7 @@ async function operate(kind, id) {
       config.privateLikeGroups || [],
       {
         kind: "group",
-        hint: "保存后即时生效，当前及以后新增的所有角色自动获得这些群的聊天准入；保留角色原有暂停设置。",
+        hint: "保存后即时生效。当前和今后绑定 QQ 的角色自动获得这些群的聊天准入，保留角色原有暂停设置。",
       },
     );
     $("#editor").showModal();

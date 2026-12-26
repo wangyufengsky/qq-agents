@@ -306,3 +306,23 @@ test("baseline approvals bind every scope and historical version while preservin
   assert.equal(findInput(db.db, scope(), later.id).legacy_closed, 0);
   assert.equal(findInput(db.db, scope(), later.id).processed, 0);
 });
+
+test("preflight never treats an unbound role's history as active QQ input", (t) => {
+  const root = temp(t),
+    cfg = config(1);
+  delete cfg.agents[0].connectionId;
+  cfg.connections = [];
+  fs.writeFileSync(path.join(root, "config.json"), JSON.stringify(cfg));
+  const db = new MemoryStore(path.join(root, "memory.sqlite"));
+  t.after(() => db.close());
+  append(db.bind(agent), "HISTORICAL");
+  migrateInputBaselines(db.db, agent, "import");
+  const file = path.join(root, "pending.json");
+  const preview = run("preview", root, file);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(plan.scopes.length, 1);
+  assert.equal(plan.scopes[0].scope, null);
+  assert.equal(plan.scopes[0].reason, "scope_unbound");
+  assert.equal(plan.scopes[0].needsConfirmation, true);
+});

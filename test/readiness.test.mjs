@@ -19,8 +19,32 @@ const status = (
 });
 const byId = (steps) => Object.fromEntries(steps.map((s) => [s.id, s]));
 
-test("shipped defaults list every gate in order and mark placeholders", () => {
+test("shipped roles have only local startup steps and no account or token placeholders", () => {
   const cfg = validateConfig(defaultConfig());
+  assert.deepEqual(cfg.connections, []);
+  assert.ok(cfg.agents.every((a) => !a.connectionId));
+  const r = readiness(cfg, status(cfg, { backend: "unchecked" }));
+  assert.deepEqual(
+    r.steps.map((s) => s.id),
+    ["live-flag", "mode", "global-pause", "agent-pause", "backend"],
+  );
+  assert.equal(r.ready, false);
+  assert.deepEqual(r.placeholders, {
+    agents: ["agent-a", "agent-b"],
+    connections: [],
+  });
+});
+
+test("existing installs keep their configured channel checks and placeholders", () => {
+  const old = defaultConfig();
+  old.connections = config(2).connections.map((c, i) => ({
+    ...c,
+    id: "napcat-" + (i ? "b" : "a"),
+    enabled: false,
+    accountId: String(10001 + i),
+  }));
+  old.agents.forEach((a, i) => (a.connectionId = old.connections[i].id));
+  const cfg = validateConfig(old);
   const r = readiness(
     cfg,
     status(cfg, { connected: false, backend: "unchecked" }),
@@ -57,7 +81,7 @@ test("shipped defaults list every gate in order and mark placeholders", () => {
 });
 
 test("a fully configured agent is ready and nothing blocks", () => {
-  // Fixture accounts start at 10000; a second one would be the shipped 10001.
+  // Fixture accounts start at 10000; a second one would match the legacy 10001 placeholder.
   const cfg = config(1);
   const r = readiness(cfg, status(cfg), { allowLive: true });
   assert.equal(r.ready, true);
@@ -289,4 +313,40 @@ test("overview renders the checklist above the role cards in every state", async
   });
   assert.ok(html.includes("已就绪"));
   assert.ok(!html.includes('class="checklist"'));
+});
+
+test("an unavailable QQ only affects QQ readiness in a mixed installation", () => {
+  const cfg = config(2);
+  delete cfg.agents[1].connectionId;
+  const r = readiness(cfg, status(cfg, { connected: false }), {
+    allowLive: true,
+  });
+  assert.equal(r.focusAgentId, "agent-1");
+  assert.deepEqual(
+    r.agents.map((a) => [a.activityReady, a.qqReady, a.ready]),
+    [
+      [true, false, false],
+      [true, null, true],
+    ],
+  );
+});
+
+test("local checklist and role card never promise QQ delivery", () => {
+  const cfg = config(1);
+  delete cfg.agents[0].connectionId;
+  cfg.connections = [];
+  const html = consoleSandbox({
+    config: cfg,
+    status: {
+      ...status(cfg),
+      mode: "live",
+      allowLive: true,
+      globalPaused: false,
+      recentErrors: [],
+      disclosureRequests: [],
+      readiness: readiness(cfg, status(cfg), { allowLive: true }),
+    },
+  });
+  assert.match(html, /已就绪，可按设置自主活动。未绑定 QQ/);
+  assert.doesNotMatch(html, /可在白名单会话中发言|已停用|填写真实 QQ 账号/);
 });

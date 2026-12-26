@@ -59,8 +59,10 @@ DSH 续用会话时，从该会话的原生投影或已解析的请求头读取�
 | subject.intervalMs / staminaTier         | 60 分钟 / 标准                         | 与世界自主活动共享体力                           |
 | subject.maxContactsPerDay                | 滚动 24 小时 4 次                      | 限制短期主动开场                                 |
 | contactCooldownMs / unansweredCooldownMs | 1 小时 / 24 小时                       | 同主体开场冷却；未回应不追问                     |
-| offlineReview / reviewInSilence          | false / true                           | 离线不重试；勿扰可保留内部回顾                   |
+| reviewInSilence                          | true                                   | 勿扰期间可保留内部回顾                           |
 | 主动范围                                 | 明确列出的群、主人、同伴；额外私聊单列 | 与回复白名单取交集，绝不因能回复就主动联系所有人 |
+
+主人格的空闲时间与 QQ 在线状态无关。旧版 `subject.offlineReview` 的布尔值仍可读，已不控制调度。未绑定 QQ 时，`reach.targets` 为空，不能新建 QQ 联系意图。已绑定但离线的聊天须等连接恢复且仍在有效期、权限和预算内才有机会接手。暂停角色或全局仍会停止自主回合。
 
 旧 proactive 的概率、随机间隔、夜间系数不再控制逐聊天主动调用。普通回复、有限睡眠和明确调度任务保留语义。勿扰窗口沿用 agent.silence。未来 App 通过 subject.readTools 和显式 externalReads 白名单复用现有读取适配器，不自动登录或安装新服务。
 

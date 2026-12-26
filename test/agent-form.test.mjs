@@ -692,3 +692,27 @@ test("DSH effort controls round trip without replacing existing agent definition
   assert.equal(inherited.functionalAgents.subject.kind, "subject");
   assert.equal(inherited.functionalAgents.subject.effort, undefined);
 });
+
+test("the editor can bind and unbind QQ without changing the role or its permissions", async () => {
+  const cfg = await sampleConfig();
+  cfg.connections.push({ id: "optional", label: "可选实例" });
+  const run = editor(cfg);
+  const parse = (row, selection) => {
+    const markup = run("agentForm.build.bind(agentForm)")(
+      row,
+      '<input name="id" value="' + row.id + '">',
+    );
+    assert.match(markup, /不绑定 QQ/);
+    const form = formOf(markup, { connectionId: selection });
+    return run("agentForm.parse.bind(agentForm)")(form, structuredClone(row))
+      .row;
+  };
+  const role = cfg.agents[0];
+  const bound = parse(role, "optional");
+  assert.equal(bound.connectionId, "optional");
+  const local = parse(bound, "");
+  assert.equal(local.connectionId, undefined);
+  assert.equal(local.id, role.id);
+  assert.deepEqual(saved(local).allow, saved(role).allow);
+  assert.deepEqual(saved(local).tools, saved(role).tools);
+});

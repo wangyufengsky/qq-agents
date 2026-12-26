@@ -1,3 +1,4 @@
+import { qqAccountId } from "../core/config.mjs";
 import { mediaLimits } from "../multimodal/limits.mjs";
 import { releaseVideoTransfers } from "../multimodal/video-assets.mjs";
 import {
@@ -903,8 +904,7 @@ export class DesktopHost {
         const identities = Object.fromEntries(
           here.map(({ id }) => [
             id,
-            this.runtime.connection(this.runtime.agent(id).connectionId)
-              .accountId,
+            qqAccountId(this.runtime.config, this.runtime.agent(id)),
           ]),
         );
         const administratorQq = this.runtime.config.desktopHome.administratorQq;

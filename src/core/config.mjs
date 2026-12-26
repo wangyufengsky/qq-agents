@@ -349,74 +349,79 @@ export const configSchema = z
       .max(256)
       .default([]),
     privateLikeGroups: z.array(qq).default([]),
-    connections: z.array(
-      z
-        .object({
-          id,
-          label: z.string(),
-          accountId: qq,
-          messageIdNamespace: id
-            .refine(
-              (x) => x !== "archive",
-              "archive is reserved for imported records",
-            )
-            .default("onebot"),
-          gateway: z.enum(["napcat", "onebot"]).default("napcat"),
-          httpUrl: onebotUrl,
-          wsUrl: onebotUrl,
-          // Opt-in for Docker/LAN deployments: the OneBot token then crosses
-          // the container network in clear text. No default, so existing
-          // configs parse unchanged.
-          allowPrivateNetwork: z.boolean().optional(),
-          tokenEnv: envName.optional(),
-          enabled: z.boolean().default(false),
-          recovery: z
-            .object({
-              autoReconnect: z.boolean().default(true),
-              maxAttempts: z.number().int().min(1).max(20).default(8),
-              initialDelayMs: z
-                .number()
-                .int()
-                .min(1000)
-                .max(60000)
-                .default(2000),
-              maxDelayMs: z
-                .number()
-                .int()
-                .min(5000)
-                .max(600000)
-                .default(300000),
-              // No default, so existing configs parse unchanged; 0 turns the
-              // OneBot ping watchdog off.
-              heartbeatTimeoutMs: z
-                .union([z.literal(0), z.number().int().min(15000).max(600000)])
-                .optional(),
-            })
-            .strict()
-            .prefault({})
-            .refine((r) => r.maxDelayMs >= r.initialDelayMs, {
-              message: "maxDelayMs must be at least initialDelayMs",
-            }),
-          deployment: z
-            .enum(["external", "native", "docker"])
-            .default("external"),
-          webUrl: onebotUrl.optional(),
-          process: z
-            .object({
-              command: z.string().min(1),
-              args: z.array(z.string()).default([]),
-              env: z.record(z.string(), envName).default({}),
-            })
-            .strict()
-            .optional(),
-          container: z
-            .string()
-            .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/)
-            .optional(),
-        })
-        .strict()
-        .superRefine(onebotHosts),
-    ),
+    connections: z
+      .array(
+        z
+          .object({
+            id,
+            label: z.string(),
+            accountId: qq,
+            messageIdNamespace: id
+              .refine(
+                (x) => x !== "archive",
+                "archive is reserved for imported records",
+              )
+              .default("onebot"),
+            gateway: z.enum(["napcat", "onebot"]).default("napcat"),
+            httpUrl: onebotUrl,
+            wsUrl: onebotUrl,
+            // Opt-in for Docker/LAN deployments: the OneBot token then crosses
+            // the container network in clear text. No default, so existing
+            // configs parse unchanged.
+            allowPrivateNetwork: z.boolean().optional(),
+            tokenEnv: envName.optional(),
+            enabled: z.boolean().default(false),
+            recovery: z
+              .object({
+                autoReconnect: z.boolean().default(true),
+                maxAttempts: z.number().int().min(1).max(20).default(8),
+                initialDelayMs: z
+                  .number()
+                  .int()
+                  .min(1000)
+                  .max(60000)
+                  .default(2000),
+                maxDelayMs: z
+                  .number()
+                  .int()
+                  .min(5000)
+                  .max(600000)
+                  .default(300000),
+                // No default, so existing configs parse unchanged; 0 turns the
+                // OneBot ping watchdog off.
+                heartbeatTimeoutMs: z
+                  .union([
+                    z.literal(0),
+                    z.number().int().min(15000).max(600000),
+                  ])
+                  .optional(),
+              })
+              .strict()
+              .prefault({})
+              .refine((r) => r.maxDelayMs >= r.initialDelayMs, {
+                message: "maxDelayMs must be at least initialDelayMs",
+              }),
+            deployment: z
+              .enum(["external", "native", "docker"])
+              .default("external"),
+            webUrl: onebotUrl.optional(),
+            process: z
+              .object({
+                command: z.string().min(1),
+                args: z.array(z.string()).default([]),
+                env: z.record(z.string(), envName).default({}),
+              })
+              .strict()
+              .optional(),
+            container: z
+              .string()
+              .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/)
+              .optional(),
+          })
+          .strict()
+          .superRefine(onebotHosts),
+      )
+      .default([]),
     backends: z.array(
       z
         .object({
@@ -632,7 +637,7 @@ export const configSchema = z
         .object({
           id,
           name: z.string().min(1).max(120),
-          connectionId: id,
+          connectionId: id.optional(),
           backendId: id,
           paused: z.boolean().default(true),
           model: z.string().default(""),
@@ -805,6 +810,12 @@ function withoutRetiredConfig(input) {
   normalized.agents = input.agents.map((row) => {
     if (!row || typeof row !== "object" || Array.isArray(row)) return row;
     const { slang, workRequesterIds, ...agent } = row;
+    if (agent.connectionId == null) {
+      delete agent.connectionId;
+      // No QQ fields are needed to create a local role. Keep supplied chat
+      // policy for a later binding and still validate it in the schema.
+      if (agent.allow === undefined) agent.allow = {};
+    }
     if (Array.isArray(agent.tools))
       agent.tools = agent.tools.filter(
         (name) =>
@@ -842,6 +853,12 @@ function withoutRetiredConfig(input) {
   });
   return normalized;
 }
+// Context, memory and local rooms can have a role without a QQ account.
+// QQ actions still require the strict runtime connection lookup.
+export function qqAccountId(config, agent) {
+  return config.connections.find((c) => c.id === agent.connectionId)?.accountId;
+}
+
 export function validateConfig(input) {
   const c = configSchema.parse(withoutRetiredConfig(input));
   for (const rows of [c.connections, c.backends, c.agents])
@@ -880,7 +897,10 @@ export function validateConfig(input) {
   }
   for (const a of c.agents) {
     const roleBackend = c.backends.find((x) => x.id === a.backendId);
-    if (!c.connections.some((x) => x.id === a.connectionId) || !roleBackend)
+    if (
+      (a.connectionId && !c.connections.some((x) => x.id === a.connectionId)) ||
+      !roleBackend
+    )
       throw Error("INVALID_REFERENCE");
     if (roleBackend.functionalAgentOnly) throw Error("CONFIG_SCHEMA_INVALID");
     if (
@@ -931,7 +951,10 @@ export function validateConfig(input) {
     }
   }
   // An account is one public identity; multiple backend choices do not create ambiguous authors.
-  if (new Set(c.agents.map((a) => a.connectionId)).size !== c.agents.length)
+  const bindings = c.agents.flatMap((a) =>
+    a.connectionId ? [a.connectionId] : [],
+  );
+  if (new Set(bindings).size !== bindings.length)
     throw Error("QQ_IDENTITY_ALREADY_BOUND");
   return c;
 }

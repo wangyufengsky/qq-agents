@@ -24,11 +24,11 @@ export const frameworkDefinitions = {
       .strict(),
   ],
   deployment_info: [
-    "查看自己的框架版本、实际后端与允许的工具；不含凭据、本机路径或其他角色信息。",
+    "查看自己的框架版本、当前会话处理路径、实际后端与允许的工具。不含凭据、本机路径或其他角色信息。",
     z.object({}).strict(),
   ],
   diagnostics_read: [
-    "查看自己当前聊天的只读运行诊断与排障建议。快照不是主动探测，不执行命令或重启。",
+    "查看当前角色和会话的只读运行诊断与排障建议。connection.bound 表示是否绑定 QQ，connected 仅表示该渠道是否在线。快照不主动探测，不执行命令或重启。",
     z.object({}).strict(),
   ],
 };
@@ -52,14 +52,17 @@ export function frameworkTool(runtime, ctx, name, args) {
       repository: FRAMEWORK_REPOSITORY,
       version: runtime.framework.version,
       environment: { platform: process.platform, node: process.version },
-      pipeline: [
-        "QQ",
-        "NapCat / OneBot",
-        "QQ Agents bridge",
-        backend.type,
-        "tool policy and delivery ledger",
-        "QQ",
-      ],
+      pipeline:
+        agent.connectionId && /^(group|private):/.test(ctx.conversation)
+          ? [
+              "QQ",
+              "NapCat / OneBot",
+              "QQ Agents bridge",
+              backend.type,
+              "tool policy and delivery ledger",
+              "QQ",
+            ]
+          : ["QQ Agents", backend.type, "tool policy"],
       backend: {
         type: backend.type,
         capabilities: backendCapabilities(backend.type),
@@ -121,8 +124,9 @@ export function frameworkTool(runtime, ctx, name, args) {
     },
     mode: runtime.config.mode,
     connection: {
+      bound: !!agent.connectionId,
       connected,
-      error: safeCode(runtime.faults.get(agent.connectionId)),
+      error: safeCode(runtime.connectionFaults.get(agent.connectionId)),
     },
     backend: {
       type: backend.type,
@@ -147,7 +151,7 @@ export function frameworkTool(runtime, ctx, name, args) {
     recentErrors: errors,
     unknownDeliveries,
     advice: [
-      ...(!connected
+      ...(agent.connectionId && !connected
         ? ["QQ 未连接：请主人在管理台查看连接与 NapCat 登录状态。"]
         : []),
       ...(state.state !== "ready" || (ownProbe && ownProbe.state !== "ready")

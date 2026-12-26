@@ -76,12 +76,12 @@ try {
   checkWorldStartup(selected);
   const configStore = new ConfigStore(selected.config, defaultConfig());
   const allowLive = args.includes("--live");
-  // Opt-in: lift the boot pause once QQ and the backends are ready.
+  // Opt-in: the model check still gates automatic startup.
   const resume = args.includes("--resume");
   if (resume && !allowLive) throw Error("RESUME_REQUIRES_LIVE_FLAG");
   if (!allowLive && configStore.value.mode === "live")
     throw Error("LIVE_CONFIG_REQUIRES_EXPLICIT_LIVE_FLAG");
-  // Every boot begins paused. The console can explicitly resume after connections are checked.
+  // Every boot begins paused. Explicit auto-resume probes models independently of QQ.
   if (!configStore.value.globalPaused)
     configStore.save(
       { ...configStore.value, globalPaused: true },
@@ -167,7 +167,7 @@ try {
       port,
     });
   console.log(
-    `QQ Agents: http://127.0.0.1:${publicPort ?? port} | ${configStore.value.mode} | ${resume ? "paused, resuming once QQ and backends are ready" : "paused"} | admin token file: ${tokenFile}`,
+    `QQ Agents: http://127.0.0.1:${publicPort ?? port} | ${configStore.value.mode} | ${resume ? "paused, resuming once backends are ready" : "paused"} | admin token file: ${tokenFile}`,
   );
   if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1")
     console.log(

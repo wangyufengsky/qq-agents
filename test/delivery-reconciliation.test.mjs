@@ -139,10 +139,9 @@ test("console lists, reconciles and reports blockers over HTTP", async (t) => {
   await f.runtime.pause("all", true);
   f.runtime.transports.get("qq-0").connected = false;
   status = await (await request("/api/status")).json();
-  assert.deepEqual(status.agents.find((a) => a.id === "agent-0").blockers, [
-    "GLOBAL_PAUSED",
-    "QQ_NOT_CONNECTED",
-  ]);
+  const paused = status.agents.find((a) => a.id === "agent-0");
+  assert.deepEqual(paused.blockers, ["GLOBAL_PAUSED"]);
+  assert.deepEqual(paused.qqBlockers, ["QQ_NOT_CONNECTED"]);
 });
 
 test("conversation blockers explain exactly why writable is false", async (t) => {
@@ -197,4 +196,32 @@ test("reconciliation keeps the attempt's repository and operations protection", 
   assert.equal(payload.protectedOperations, true);
   assert.equal(payload.reconciledBy, "administrator");
   assert.equal(payload.resolution, "sent");
+});
+
+test("unbinding QQ preserves pending and unknown receipts without replay on rebind", async (t) => {
+  const { runtime, store, configStore } = fixture(t);
+  const mem = store.bind("agent-0");
+  const transport = runtime.transports.get("qq-0");
+  await unknownSend(runtime, "u-binding");
+  mem.reserveDelivery("p-binding", "group:20001", [{ type: "text" }]);
+  const sent = transport.sent.length;
+  const original = structuredClone(runtime.config);
+  const unbound = structuredClone(original);
+  delete unbound.agents[0].connectionId;
+  for (const config of [unbound, original]) {
+    await runtime.changeConfig(config, configStore.revision);
+    runtime.tick();
+    // The reconciliation page counts unknown results only. Pending sends
+    // remain fenced by their original ledger entries until completion.
+    assert.equal(mem.unresolvedDeliveryCount(), 1);
+    assert.equal(mem.delivery("p-binding").status, "pending");
+    assert.equal(mem.delivery("u-binding").status, "unknown");
+    assert.equal(runtime.status().agents[0].unresolvedDeliveries, 1);
+    assert.equal(transport.sent.length, sent);
+  }
+  await assert.rejects(
+    runtime.send(context(runtime), { requestId: "another", text: "test" }),
+    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
+  );
+  assert.equal(transport.sent.length, sent);
 });

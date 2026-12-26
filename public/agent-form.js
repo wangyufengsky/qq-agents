@@ -435,12 +435,10 @@ const agentForm = {
       "<h3>基本</h3>" +
       idField +
       input("name", "角色名称", row.name, 'required placeholder="例如 小满"') +
-      select(
-        "connectionId",
-        "QQ 账号",
-        row.connectionId,
-        config.connections.map((c) => [c.id, c.label]),
-      ) +
+      select("connectionId", "QQ 账号（可选）", row.connectionId ?? "", [
+        ["", "不绑定 QQ"],
+        ...config.connections.map((c) => [c.id, c.label]),
+      ]) +
       select(
         "backendId",
         "AI 后端",
@@ -1593,7 +1591,7 @@ const agentForm = {
       ...original,
       id: get("id"),
       name: get("name"),
-      connectionId: get("connectionId"),
+      connectionId: get("connectionId") || undefined,
       backendId: get("backendId"),
       model: get("model"),
       effort: get("effort"),

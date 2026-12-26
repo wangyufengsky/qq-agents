@@ -1,3 +1,4 @@
+import { qqAccountId } from "../core/config.mjs";
 import {
   cognitionContext,
   commitCognitionContext,
@@ -169,7 +170,7 @@ ${selfBody}
     unified && !session && request.continuity?.length
       ? `你此前在场时收到的桌边记录：${JSON.stringify(request.continuity)}`
       : null;
-  const accountId = runtime.connection(agent.connectionId).accountId;
+  const accountId = qqAccountId(runtime.config, agent);
   const personIds = [
     ...new Set(
       opening
