@@ -1,0 +1,1029 @@
+const wsState = {
+  id: "",
+  dir: "",
+  file: null,
+  fileText: "",
+  fileOffset: 0,
+  fileTotalChars: 0,
+  fileNextOffset: null,
+  editMode: false,
+  editDraft: "",
+  editSummary: "",
+  conflict: null,
+  historyScope: "workspace",
+  historyOffset: 0,
+  openDiffs: new Set(),
+  workspaces: [],
+  tree: null,
+  history: null,
+  drafts: null,
+};
+
+const wsActionLabels = {
+  create: "新建",
+  edit: "编辑",
+  patch: "局部修订",
+  mkdir: "建目录",
+  rename: "重命名",
+  import_asset: "导入资产",
+  delete: "删除",
+  external_create: "本机新增",
+  external_edit: "本机更新",
+  external_delete: "本机移除",
+};
+
+const wsScopeLabels = {
+  subject: "主人格空闲",
+  desktop: "桌面小窝",
+  world: "星屿世界",
+  qq: "已准入 QQ 聊天",
+};
+
+function wsEl(tagName, attrs = {}, children = []) {
+  const el = document.createElement(tagName);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === "className") el.className = value;
+    else if (key === "text") el.textContent = value;
+    else if (key === "checked" || key === "disabled" || key === "selected")
+      el[key] = Boolean(value);
+    else if (key === "value") el.value = value;
+    else if (key === "open" && tagName === "details") el.open = Boolean(value);
+    else if (key.startsWith("on") && typeof value === "function")
+      el[key] = value;
+    else el.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const child of Array.isArray(children) ? children : [children]) {
+    if (child === undefined || child === null || child === false) continue;
+    el.append(
+      typeof child === "string" ? document.createTextNode(child) : child,
+    );
+  }
+  return el;
+}
+
+function wsFormatBytes(bytes) {
+  if (bytes === null || bytes === undefined) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
+function wsFormatTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function wsActorBadge(actor) {
+  if (!actor) return null;
+  const isAdmin = actor.type === "administrator";
+  return wsEl("span", {
+    className: `pill ${isAdmin ? "warn" : "accent"}`,
+    title: actor.name,
+    text: actor.name,
+  });
+}
+
+function wsRenderDiff(diffText) {
+  if (!diffText) return null;
+  const pre = wsEl("pre", { className: "ws-diff" });
+  const lines = diffText.split("\n");
+  lines.forEach((line, index) => {
+    if (index > 0) pre.append(document.createTextNode("\n"));
+    if (line.startsWith("@@"))
+      pre.append(wsEl("span", { className: "ws-diff-hunk", text: line }));
+    else if (line.startsWith("+"))
+      pre.append(wsEl("span", { className: "ws-diff-add", text: line }));
+    else if (line.startsWith("-"))
+      pre.append(wsEl("span", { className: "ws-diff-del", text: line }));
+    else pre.append(document.createTextNode(line));
+  });
+  return pre;
+}
+
+function wsCloneConfigs() {
+  return (config.sharedWorkspaces || []).map((w) => ({
+    ...w,
+    roles: [...(w.roles || [])],
+    scopes: [...(w.scopes || ["subject", "desktop", "world", "qq"])],
+  }));
+}
+
+function wsBreadcrumbEl(content) {
+  const nav = wsEl("div", { className: "ws-breadcrumb" });
+  const goDir = (dir) => () =>
+    action(async () => {
+      wsState.dir = dir;
+      wsState.tree = await api(
+        `/api/workspaces/tree?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.dir)}&limit=100`,
+      );
+      await wsLoadHistory();
+      wsPaint(content);
+    });
+  nav.append(
+    wsEl("button", {
+      type: "button",
+      className: "ghost",
+      text: "根目录",
+      onclick: goDir(""),
+    }),
+  );
+  const parts = wsState.dir ? wsState.dir.split("/") : [];
+  let acc = "";
+  for (const part of parts) {
+    acc = acc ? `${acc}/${part}` : part;
+    nav.append(
+      wsEl("span", { text: "/" }),
+      wsEl("button", {
+        type: "button",
+        className: "ghost",
+        text: part,
+        onclick: goDir(acc),
+      }),
+    );
+  }
+  return nav;
+}
+
+function wsTreeEl(content) {
+  const tree = wsState.tree;
+  if (!tree) return wsEl("p", { className: "hint", text: "正在读取目录…" });
+  const items = tree.items || [];
+  if (!items.length)
+    return wsEl("div", { className: "ws-list" }, [
+      wsEl("p", { className: "hint", text: "当前目录为空。" }),
+    ]);
+  const list = wsEl("div", { className: "ws-list" });
+  for (const item of items) {
+    const active =
+      item.kind === "file" && wsState.file?.path === item.path ? " active" : "";
+    const iconText = item.kind === "dir" ? "📁" : item.isText ? "📄" : "📦";
+    const meta = wsEl("div", { className: "ws-row-meta" });
+    if (item.kind === "dir") {
+      meta.append(wsEl("span", { className: "hint", text: "目录" }));
+    } else {
+      const badge = wsActorBadge(item.lastActor);
+      if (badge) meta.append(badge);
+      meta.append(
+        wsEl("span", { text: wsFormatBytes(item.bytes) }),
+        wsEl("span", { text: wsFormatTime(item.updatedAt) }),
+      );
+    }
+    const nameBtn = wsEl("button", {
+      type: "button",
+      className: "ws-row-name",
+      title: item.path,
+      text: item.name,
+      onclick:
+        item.kind === "dir"
+          ? () =>
+              action(async () => {
+                wsState.dir = item.path;
+                wsState.tree = await api(
+                  `/api/workspaces/tree?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.dir)}&limit=100`,
+                );
+                await wsLoadHistory();
+                wsPaint(content);
+              })
+          : () =>
+              action(async () => {
+                await wsOpenFile(item.path, 0);
+                if (wsState.historyScope === "file") {
+                  wsState.historyOffset = 0;
+                  await wsLoadHistory();
+                }
+                wsPaint(content);
+              }),
+    });
+    list.append(
+      wsEl("div", { className: `ws-row${active}` }, [
+        wsEl("div", { className: "ws-row-main" }, [
+          wsEl("span", { "aria-hidden": "true", text: iconText }),
+          nameBtn,
+        ]),
+        meta,
+      ]),
+    );
+  }
+  return list;
+}
+
+function wsViewerEl(content) {
+  const file = wsState.file;
+  if (!file) {
+    return wsEl("div", {
+      className: "card empty",
+      text: "选择左侧文件查看正文或在线编辑；也可以直接在当前目录新建文本文件或子目录。",
+    });
+  }
+  const actions = wsEl("div", { className: "ws-toolbar-group" });
+  if (file.isText) {
+    if (wsState.editMode) {
+      actions.append(
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "取消编辑",
+          onclick: () => {
+            wsState.editMode = false;
+            wsState.conflict = null;
+            wsPaint(content);
+          },
+        }),
+        wsEl("button", {
+          type: "button",
+          className: "primary",
+          text: "保存（管理员）",
+          onclick: () =>
+            action(async () => {
+              try {
+                await api("/api/workspaces/write", {
+                  workspaceId: wsState.id,
+                  action: "edit",
+                  path: wsState.file.path,
+                  baseEtag: wsState.file.etag,
+                  text: wsState.editDraft,
+                  ...(wsState.editSummary.trim()
+                    ? { summary: wsState.editSummary.trim() }
+                    : {}),
+                });
+                notice("已保存修改并记录到编辑历史。");
+                await wsOpenFile(wsState.file.path, 0);
+                await wsLoadData();
+                wsPaint(content);
+              } catch (err) {
+                if (err.code === "WORKSPACE_REVISION_CONFLICT") {
+                  wsState.conflict = {
+                    latestEtag: err.latestEtag,
+                    lastActor: err.lastActor,
+                  };
+                  wsPaint(content);
+                  return;
+                }
+                throw err;
+              }
+            }),
+        }),
+      );
+    } else {
+      actions.append(
+        wsEl("button", {
+          type: "button",
+          className: "primary",
+          text: "编辑全文",
+          onclick: () =>
+            action(async () => {
+              await wsStartEdit();
+              wsPaint(content);
+            }),
+        }),
+      );
+    }
+  }
+  actions.append(
+    wsEl("button", {
+      type: "button",
+      className: "danger",
+      text: "删除",
+      onclick: () =>
+        action(async () => {
+          const targetPath = file.path;
+          await api("/api/workspaces/delete", {
+            workspaceId: wsState.id,
+            path: targetPath,
+            baseEtag: wsState.file?.etag,
+            summary: "管理员在管理台删除",
+          });
+          notice(`已删除 ${targetPath}`);
+          wsState.file = null;
+          wsState.editMode = false;
+          await wsLoadData();
+          wsPaint(content);
+        }),
+    }),
+  );
+  const head = wsEl("div", { className: "ws-toolbar" }, [
+    wsEl("div", { className: "ws-toolbar-group" }, [
+      wsEl("strong", { title: file.path, text: file.path }),
+      wsActorBadge(file.lastActor),
+      wsEl("span", { className: "hint", text: wsFormatBytes(file.bytes) }),
+    ]),
+    actions,
+  ]);
+  const frag = document.createDocumentFragment();
+  frag.append(head);
+  if (!file.isText) {
+    frag.append(
+      wsEl("p", { className: "hint" }, [
+        "这是二进制文件，不支持在线文本预览或编辑。etag：",
+        wsEl("code", { text: file.etag || "" }),
+      ]),
+    );
+    return frag;
+  }
+  if (wsState.editMode) {
+    if (wsState.conflict) {
+      frag.append(
+        wsEl("div", { className: "ws-conflict" }, [
+          "版本冲突：文件已被 ",
+          wsEl("strong", { text: wsState.conflict.lastActor?.name || "他人" }),
+          " 更新（最新 etag：",
+          wsEl("code", {
+            text: (wsState.conflict.latestEtag || "").slice(0, 12),
+          }),
+          "）。你的草稿仍保留在下方。 ",
+          wsEl("button", {
+            type: "button",
+            className: "ghost",
+            text: "重新加载最新版本",
+            onclick: () =>
+              action(async () => {
+                await wsOpenFile(wsState.file.path, 0);
+                await wsStartEdit();
+                wsPaint(content);
+              }),
+          }),
+        ]),
+      );
+    }
+    const summaryInput = wsEl("input", {
+      id: "ws-edit-summary",
+      value: wsState.editSummary,
+      placeholder: "例如：润色第二段对白",
+      maxlength: "200",
+      oninput: (e) => {
+        wsState.editSummary = e.target.value;
+      },
+    });
+    const textArea = wsEl("textarea", {
+      id: "ws-edit-text",
+      className: "ws-editor-area",
+      spellcheck: "false",
+      oninput: (e) => {
+        wsState.editDraft = e.target.value;
+      },
+    });
+    textArea.value = wsState.editDraft;
+    frag.append(
+      wsEl("label", {}, ["编辑说明（可选）", summaryInput]),
+      textArea,
+    );
+    return frag;
+  }
+  frag.append(
+    wsEl("pre", { className: "ws-reader-pre", text: wsState.fileText }),
+  );
+  const pager = wsEl("div", { className: "ws-pager" });
+  if (wsState.fileOffset > 0 || wsState.fileNextOffset !== null) {
+    pager.append(
+      wsEl("span", {
+        text: `字符 ${wsState.fileOffset + 1}–${wsState.fileOffset + wsState.fileText.length} / 共 ${wsState.fileTotalChars}`,
+      }),
+      wsEl("div", { className: "ws-toolbar-group" }, [
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "上一页",
+          disabled: wsState.fileOffset === 0,
+          onclick: () =>
+            action(async () => {
+              await wsOpenFile(
+                wsState.file.path,
+                Math.max(0, wsState.fileOffset - 8000),
+              );
+              wsPaint(content);
+            }),
+        }),
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "下一页",
+          disabled: wsState.fileNextOffset === null,
+          onclick: () =>
+            action(async () => {
+              if (wsState.fileNextOffset === null) return;
+              await wsOpenFile(wsState.file.path, wsState.fileNextOffset);
+              wsPaint(content);
+            }),
+        }),
+      ]),
+    );
+  } else {
+    pager.append(wsEl("span", { text: `共 ${wsState.fileTotalChars} 字符` }));
+  }
+  frag.append(pager);
+  return frag;
+}
+
+function wsHistoryEl(content) {
+  const hist = wsState.history;
+  const scopeTabs = wsEl("div", { className: "ws-toolbar-group" }, [
+    wsEl("button", {
+      type: "button",
+      className: wsState.historyScope === "workspace" ? "primary" : "ghost",
+      text: "整个工作区",
+      onclick: () =>
+        action(async () => {
+          wsState.historyScope = "workspace";
+          wsState.historyOffset = 0;
+          await wsLoadHistory();
+          wsPaint(content);
+        }),
+    }),
+    wsEl("button", {
+      type: "button",
+      className: wsState.historyScope === "file" ? "primary" : "ghost",
+      text: "当前文件",
+      disabled: !wsState.file,
+      onclick: () =>
+        action(async () => {
+          wsState.historyScope = "file";
+          wsState.historyOffset = 0;
+          await wsLoadHistory();
+          wsPaint(content);
+        }),
+    }),
+  ]);
+  const frag = document.createDocumentFragment();
+  frag.append(
+    wsEl("div", { className: "ws-toolbar" }, [
+      wsEl("h3", { text: "编辑历史" }),
+      scopeTabs,
+    ]),
+  );
+  if (!hist) {
+    frag.append(wsEl("p", { className: "hint", text: "正在读取历史…" }));
+    return frag;
+  }
+  const list = wsEl("div", { className: "ws-list" });
+  const items = hist.items || [];
+  if (!items.length) {
+    list.append(wsEl("p", { className: "hint", text: "还没有编辑记录。" }));
+  } else {
+    for (const item of items) {
+      const open = wsState.openDiffs.has(item.id);
+      const head = wsEl("div", { className: "ws-history-head" }, [
+        wsActorBadge(item.actor),
+        wsEl("span", {
+          className: "pill",
+          text: wsActionLabels[item.action] || item.action,
+        }),
+        wsEl("code", { title: item.path, text: item.path }),
+        wsEl("span", { className: "hint", text: item.summary }),
+        wsEl("span", { className: "hint", text: wsFormatTime(item.createdAt) }),
+      ]);
+      if (item.hasDiff) {
+        head.append(
+          wsEl("button", {
+            type: "button",
+            className: "ghost",
+            text: open ? "收起改动" : "查看改动",
+            onclick: () => {
+              if (wsState.openDiffs.has(item.id))
+                wsState.openDiffs.delete(item.id);
+              else wsState.openDiffs.add(item.id);
+              wsPaint(content);
+            },
+          }),
+        );
+      }
+      const article = wsEl("article", { className: "ws-history-item" }, [head]);
+      if (open) {
+        const diffEl = wsRenderDiff(item.diff);
+        if (diffEl) article.append(diffEl);
+      }
+      list.append(article);
+    }
+  }
+  frag.append(
+    list,
+    wsEl("div", { className: "ws-pager" }, [
+      wsEl("span", { text: `共 ${hist.total} 条记录` }),
+      wsEl("div", { className: "ws-toolbar-group" }, [
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "上一页",
+          disabled: hist.offset === 0,
+          onclick: () =>
+            action(async () => {
+              wsState.historyOffset = Math.max(0, wsState.historyOffset - 20);
+              await wsLoadHistory();
+              wsPaint(content);
+            }),
+        }),
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "下一页",
+          disabled: hist.nextOffset === null,
+          onclick: () =>
+            action(async () => {
+              wsState.historyOffset = hist.nextOffset ?? wsState.historyOffset;
+              await wsLoadHistory();
+              wsPaint(content);
+            }),
+        }),
+      ]),
+    ]),
+  );
+  return frag;
+}
+
+function wsSettingsEl(content) {
+  const drafts = wsState.drafts ?? wsCloneConfigs();
+  wsState.drafts = drafts;
+  const agents = config.agents || [];
+  const list = wsEl("div", { className: "ws-list" });
+  if (!drafts.length) {
+    list.append(wsEl("p", { className: "hint", text: "尚未配置共享工作区。" }));
+  } else {
+    drafts.forEach((w, idx) => {
+      const roleChecks = wsEl("div", { className: "ws-checks" });
+      if (!agents.length) {
+        roleChecks.append(
+          wsEl("span", { className: "hint", text: "暂无角色" }),
+        );
+      } else {
+        for (const a of agents) {
+          roleChecks.append(
+            wsEl("label", {}, [
+              wsEl("input", {
+                type: "checkbox",
+                checked: (w.roles || []).includes(a.id),
+                onchange: (e) => {
+                  const set = new Set(w.roles || []);
+                  if (e.target.checked) set.add(a.id);
+                  else set.delete(a.id);
+                  w.roles = [...set];
+                },
+              }),
+              a.name,
+            ]),
+          );
+        }
+      }
+      const scopeChecks = wsEl("div", { className: "ws-checks" });
+      for (const [key, label] of Object.entries(wsScopeLabels)) {
+        scopeChecks.append(
+          wsEl("label", {}, [
+            wsEl("input", {
+              type: "checkbox",
+              checked: (w.scopes || []).includes(key),
+              onchange: (e) => {
+                const set = new Set(w.scopes || []);
+                if (e.target.checked) set.add(key);
+                else set.delete(key);
+                w.scopes = [...set];
+              },
+            }),
+            label,
+          ]),
+        );
+      }
+      const maxMiB = Math.max(
+        1,
+        Math.round((w.maxFileBytes || 2097152) / (1024 * 1024)) || 2,
+      );
+      const descArea = wsEl("textarea", {
+        rows: "2",
+        placeholder: "说明目录用途、章节规范或协作约定",
+        oninput: (e) => {
+          w.description = e.target.value;
+        },
+      });
+      descArea.value = w.description || "";
+      list.append(
+        wsEl("div", { className: "ws-config-card" }, [
+          wsEl("div", { className: "ws-toolbar" }, [
+            wsEl("strong", { text: `工作区 #${idx + 1}` }),
+            wsEl("button", {
+              type: "button",
+              className: "danger",
+              text: "移除",
+              onclick: () => {
+                wsState.drafts.splice(idx, 1);
+                wsPaint(content);
+              },
+            }),
+          ]),
+          wsEl("div", { className: "ws-form-grid" }, [
+            wsEl("label", {}, [
+              "ID（英文小写/数字/-/_）",
+              wsEl("input", {
+                value: w.id || "",
+                placeholder: "story-studio",
+                oninput: (e) => {
+                  w.id = e.target.value;
+                },
+              }),
+            ]),
+            wsEl("label", {}, [
+              "名称",
+              wsEl("input", {
+                value: w.name || "",
+                placeholder: "共同创作室",
+                oninput: (e) => {
+                  w.name = e.target.value;
+                },
+              }),
+            ]),
+            wsEl("label", {}, [
+              "本机目录绝对路径",
+              wsEl("input", {
+                value: w.root || "",
+                placeholder: "/path/to/shared-workspace",
+                oninput: (e) => {
+                  w.root = e.target.value;
+                },
+              }),
+            ]),
+            wsEl("label", {}, [
+              "单文件上限（MiB）",
+              wsEl("input", {
+                type: "number",
+                min: "1",
+                max: "20",
+                value: String(maxMiB),
+                oninput: (e) => {
+                  const n = Math.min(
+                    20,
+                    Math.max(1, Number(e.target.value) || 2),
+                  );
+                  w.maxFileBytes = n * 1024 * 1024;
+                },
+              }),
+            ]),
+          ]),
+          wsEl("label", {}, ["创作说明（角色进入时可见）", descArea]),
+          wsEl("div", {}, [
+            wsEl("div", {
+              className: "hint",
+              text: "参与角色（全不选 = 全部角色共享）",
+            }),
+            roleChecks,
+          ]),
+          wsEl("div", {}, [
+            wsEl("div", { className: "hint", text: "允许访问的场景" }),
+            scopeChecks,
+          ]),
+          wsEl("div", { className: "ws-checks" }, [
+            wsEl("label", {}, [
+              wsEl("input", {
+                type: "checkbox",
+                checked: w.enabled !== false,
+                onchange: (e) => {
+                  w.enabled = e.target.checked;
+                },
+              }),
+              "启用",
+            ]),
+            wsEl("label", {}, [
+              wsEl("input", {
+                type: "checkbox",
+                checked: Boolean(w.allowDelete),
+                onchange: (e) => {
+                  w.allowDelete = e.target.checked;
+                },
+              }),
+              "允许角色删除文件",
+            ]),
+            wsEl("label", {}, [
+              wsEl("input", {
+                type: "checkbox",
+                checked: w.allowImportAsset !== false,
+                onchange: (e) => {
+                  w.allowImportAsset = e.target.checked;
+                },
+              }),
+              "允许角色导入文件库资产",
+            ]),
+          ]),
+        ]),
+      );
+    });
+  }
+  const details = wsEl("details", {
+    className: "card fold",
+    "data-fold": "workspace-settings",
+    open: foldOpen("workspace-settings", drafts.length === 0),
+  });
+  details.append(
+    wsEl("summary", {}, [
+      wsEl("span", { className: "fold-title", text: "工作区配置" }),
+      wsEl("span", {
+        className: "fold-summary",
+        text: `已配置 ${drafts.length} 个`,
+      }),
+    ]),
+    wsEl("div", { className: "fold-body ws-pane" }, [
+      wsEl("p", {
+        className: "hint",
+        text: "配置目录不能与桥接数据目录、用户家目录、系统根目录或角色私有文件库重叠。直接在本机修改目录文件后，系统会自动归属为「管理员」并记录改动。",
+      }),
+      list,
+      wsEl("div", { className: "ws-toolbar" }, [
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "+ 新增工作区",
+          onclick: () => {
+            wsState.drafts = wsState.drafts || wsCloneConfigs();
+            wsState.drafts.push({
+              id: `studio-${wsState.drafts.length + 1}`,
+              name: "共享创作室",
+              description: "",
+              root: "",
+              enabled: true,
+              roles: [],
+              scopes: ["subject", "desktop", "world", "qq"],
+              allowDelete: false,
+              allowImportAsset: true,
+              maxFileBytes: 2 * 1024 * 1024,
+            });
+            wsPaint(content);
+          },
+        }),
+        wsEl("button", {
+          type: "button",
+          className: "primary",
+          text: "保存工作区配置",
+          onclick: () =>
+            action(async () => {
+              const next = structuredClone(config);
+              next.sharedWorkspaces = (wsState.drafts || []).map((w) => ({
+                id: (w.id || "").trim(),
+                name: (w.name || "").trim(),
+                description: (w.description || "").trim(),
+                root: (w.root || "").trim(),
+                enabled: w.enabled !== false,
+                roles: [...(w.roles || [])],
+                scopes: [...(w.scopes || [])],
+                allowDelete: Boolean(w.allowDelete),
+                allowImportAsset: w.allowImportAsset !== false,
+                maxFileBytes: w.maxFileBytes || 2 * 1024 * 1024,
+              }));
+              const result = await api(
+                "/api/config",
+                { config: next, revision },
+                "PUT",
+              );
+              wsState.drafts = null;
+              await load();
+              notice(savedNotice(result));
+            }),
+        }),
+      ]),
+    ]),
+  );
+  return details;
+}
+
+function wsPaint(content) {
+  const page = wsEl("div", { className: "ws-page" });
+  if (!wsState.workspaces.length) {
+    page.append(
+      wsEl("div", {
+        className: "card empty",
+        text: "还没有共享工作区。展开下方「工作区配置」添加一个本机目录即可开始共同创作。",
+      }),
+    );
+  } else {
+    const ws = wsState.workspaces.find((w) => w.id === wsState.id);
+    const selectEl = wsEl("select", {
+      id: "ws-select",
+      onchange: (e) =>
+        action(async () => {
+          wsState.id = e.target.value;
+          wsState.dir = "";
+          wsState.file = null;
+          wsState.editMode = false;
+          wsState.conflict = null;
+          wsState.historyOffset = 0;
+          await wsLoadData();
+          wsPaint(content);
+        }),
+    });
+    for (const w of wsState.workspaces) {
+      selectEl.append(
+        wsEl("option", {
+          value: w.id,
+          selected: w.id === wsState.id,
+          text: `${w.name}${w.enabled ? "" : "（已停用）"}${w.rootValid ? "" : "（目录无效）"}`,
+        }),
+      );
+    }
+    const leftGroup = wsEl("div", { className: "ws-toolbar-group" }, [
+      wsEl("label", { className: "sr-only", text: "选择工作区" }),
+      selectEl,
+      ws && !ws.rootValid
+        ? wsEl("span", { className: "pill off", text: "目录不可用" })
+        : null,
+      ws && ws.allowDelete
+        ? wsEl("span", { className: "pill warn", text: "允许角色删除" })
+        : null,
+    ]);
+    const headerCard = wsEl("div", { className: "card ws-pane" }, [
+      wsEl("div", { className: "ws-toolbar" }, [
+        leftGroup,
+        wsEl("div", { className: "ws-toolbar-group" }, [
+          wsEl("button", {
+            type: "button",
+            className: "ghost",
+            text: "刷新并核对本机改动",
+            onclick: () =>
+              action(async () => {
+                await wsLoadData();
+                if (wsState.file && !wsState.editMode) {
+                  try {
+                    await wsOpenFile(wsState.file.path, wsState.fileOffset);
+                  } catch {
+                    wsState.file = null;
+                  }
+                }
+                wsPaint(content);
+              }),
+          }),
+        ]),
+      ]),
+      ws?.description
+        ? wsEl("p", { className: "hint", text: ws.description })
+        : null,
+    ]);
+
+    const newPathInput = wsEl("input", {
+      id: "ws-new-path",
+      placeholder: "新文件或目录名，如 notes.md",
+      required: true,
+      maxlength: "200",
+    });
+    const createForm = wsEl(
+      "form",
+      {
+        id: "ws-create-form",
+        className: "ws-inline-form",
+        onsubmit: (e) => {
+          e.preventDefault();
+          action(async () => {
+            const raw = newPathInput.value.trim();
+            if (!raw) return;
+            const fullPath = wsState.dir ? `${wsState.dir}/${raw}` : raw;
+            await api("/api/workspaces/write", {
+              workspaceId: wsState.id,
+              action: "create",
+              path: fullPath,
+              text: "",
+              summary: "管理员新建文件",
+            });
+            notice(`已新建 ${fullPath}`);
+            await wsOpenFile(fullPath, 0);
+            await wsStartEdit();
+            await wsLoadData();
+            wsPaint(content);
+          });
+        },
+      },
+      [
+        newPathInput,
+        wsEl("button", {
+          type: "submit",
+          className: "primary",
+          text: "新建文件",
+        }),
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "新建目录",
+          onclick: () =>
+            action(async () => {
+              const raw = newPathInput.value.trim();
+              if (!raw) return;
+              const fullPath = wsState.dir ? `${wsState.dir}/${raw}` : raw;
+              await api("/api/workspaces/write", {
+                workspaceId: wsState.id,
+                action: "mkdir",
+                path: fullPath,
+                summary: "管理员新建目录",
+              });
+              notice(`已新建目录 ${fullPath}`);
+              await wsLoadData();
+              wsPaint(content);
+            }),
+        }),
+      ],
+    );
+
+    const layout = wsEl("div", { className: "ws-layout" }, [
+      wsEl("section", { className: "card ws-pane" }, [
+        wsEl("div", { className: "ws-toolbar" }, [
+          wsEl("h3", { text: "目录文件" }),
+          wsBreadcrumbEl(content),
+        ]),
+        wsTreeEl(content),
+        createForm,
+      ]),
+      wsEl("section", { className: "card ws-pane" }, [wsViewerEl(content)]),
+    ]);
+
+    page.append(
+      headerCard,
+      layout,
+      wsEl("section", { className: "card ws-pane" }, [wsHistoryEl(content)]),
+    );
+  }
+  page.append(wsSettingsEl(content));
+  content.replaceChildren(page);
+}
+
+async function wsLoadData() {
+  const list = await api("/api/workspaces");
+  wsState.workspaces = list.workspaces || [];
+  if (!wsState.workspaces.some((w) => w.id === wsState.id)) {
+    wsState.id = wsState.workspaces[0]?.id || "";
+    wsState.dir = "";
+    wsState.file = null;
+    wsState.editMode = false;
+    wsState.conflict = null;
+    wsState.historyOffset = 0;
+  }
+  if (!wsState.id) {
+    wsState.tree = null;
+    wsState.history = null;
+    return;
+  }
+  const activeWs = wsState.workspaces.find((w) => w.id === wsState.id);
+  if (activeWs?.rootValid) {
+    wsState.tree = await api(
+      `/api/workspaces/tree?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.dir)}&limit=100`,
+    );
+  } else {
+    wsState.tree = null;
+  }
+  await wsLoadHistory();
+}
+
+async function wsLoadHistory() {
+  if (!wsState.id) {
+    wsState.history = null;
+    return;
+  }
+  const pathParam =
+    wsState.historyScope === "file" && wsState.file
+      ? `&path=${encodeURIComponent(wsState.file.path)}`
+      : "";
+  wsState.history = await api(
+    `/api/workspaces/history?id=${encodeURIComponent(wsState.id)}${pathParam}&offset=${wsState.historyOffset}&limit=20&includeDiff=1`,
+  );
+}
+
+async function wsOpenFile(filePath, offset = 0) {
+  const data = await api(
+    `/api/workspaces/read?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(filePath)}&offset=${offset}&maxChars=8000`,
+  );
+  wsState.file = data;
+  wsState.fileText = data.text || "";
+  wsState.fileOffset = data.offset || 0;
+  wsState.fileTotalChars = data.totalChars || 0;
+  wsState.fileNextOffset = data.nextOffset ?? null;
+  wsState.editMode = false;
+  wsState.conflict = null;
+}
+
+async function wsStartEdit() {
+  if (!wsState.file?.isText) return;
+  let full = "";
+  let offset = 0;
+  let last = wsState.file;
+  for (let i = 0; i < 40; i++) {
+    const page = await api(
+      `/api/workspaces/read?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.file.path)}&offset=${offset}&maxChars=16000`,
+    );
+    full += page.text || "";
+    last = page;
+    if (page.nextOffset === null) break;
+    offset = page.nextOffset;
+  }
+  if (last.nextOffset !== null) {
+    notice("文件过大，暂不支持在线全文编辑。");
+    return;
+  }
+  wsState.file = last;
+  wsState.editDraft = full;
+  wsState.editSummary = "";
+  wsState.conflict = null;
+  wsState.editMode = true;
+}
+
+async function renderWorkspaces() {
+  const content = $("#content");
+  if (!wsState.drafts) wsState.drafts = wsCloneConfigs();
+  await wsLoadData();
+  wsPaint(content);
+}

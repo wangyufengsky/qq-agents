@@ -50,6 +50,7 @@ import { canUseDraftTool } from "../core/draft-input.mjs";
 import { profileConversation } from "../core/profile.mjs";
 import { CHAT_MIND_TOOLS } from "./mind.mjs";
 import { BOARD_TOOLS } from "../core/board.mjs";
+import { WORKSPACE_TOOLS, accessibleWorkspaces } from "../workspace/policy.mjs";
 
 export const discoveryInput = z
   .object({
@@ -183,6 +184,7 @@ const desktopImplicitTools = new Set([
   ...CHAT_DREAM_TOOLS,
   ...CHAT_MIND_TOOLS,
   ...BOARD_TOOLS,
+  ...WORKSPACE_TOOLS,
   ...HOME_TOOLS,
   "garden_read",
   "garden_act",
@@ -292,6 +294,17 @@ export function toolAvailable(
   unifiedDesktop = false,
 ) {
   if (conversation.startsWith("@project-work:")) return false;
+  if (name.startsWith("workspace_")) {
+    if (!agent.connectionId && /^(group|private):/.test(conversation))
+      return false;
+    if (conversation === WORLD && !config?.gaia?.avatarRoles.includes(agent.id))
+      return false;
+    const workspaces = accessibleWorkspaces(config, agent.id, conversation);
+    if (!workspaces.length) return false;
+    if (name === "workspace_delete")
+      return workspaces.some((ws) => ws.allowDelete);
+    return true;
+  }
   // Unbinding keeps past records accessible but cannot authorize new QQ work.
   if (
     !agent.connectionId &&

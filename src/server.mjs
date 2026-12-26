@@ -4,6 +4,7 @@ import {
 } from "./core/project-work-preview.mjs";
 import { WORLD } from "./core/world-scope.mjs";
 import { reconcileBoardWithdrawals } from "./dream/board-history.mjs";
+import { WorkspaceConflictError } from "./workspace/service.mjs";
 import { actionCount } from "./core/stamina.mjs";
 import { residentLifeMode } from "./gaia/life-policy.mjs";
 import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
@@ -1363,6 +1364,167 @@ export function createServer({
             .strict()
             .parse(await readBody(1024));
           return send(show(board.remove(data.id, runtime.now())));
+        }
+      }
+      if (url.pathname.startsWith("/api/workspaces")) {
+        const wsActor = {
+          type: "administrator",
+          id: null,
+          name: "管理员",
+          conversation: "@console",
+        };
+        const wsIdSchema = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+        const wsPathSchema = z.string().max(500);
+        const wsIntParam = (key, def, min, max) =>
+          z.coerce
+            .number()
+            .int()
+            .min(min)
+            .max(max)
+            .parse(url.searchParams.get(key) ?? def);
+        const sendConflict = (error) => {
+          if (error instanceof WorkspaceConflictError) {
+            send(
+              {
+                error: "WORKSPACE_REVISION_CONFLICT",
+                latestEtag: error.latestEtag,
+                lastActor: error.lastActor,
+                requestId,
+                retryable: false,
+              },
+              409,
+            );
+            return true;
+          }
+          return false;
+        };
+        if (req.method === "GET" && url.pathname === "/api/workspaces") {
+          return send(runtime.workspaces.listWorkspaces(wsActor));
+        }
+        if (req.method === "GET" && url.pathname === "/api/workspaces/tree") {
+          const id = wsIdSchema.parse(url.searchParams.get("id") || "");
+          const rel = wsPathSchema.parse(url.searchParams.get("path") || "");
+          return send(
+            await runtime.workspaces.listDir(wsActor, id, rel, {
+              offset: wsIntParam("offset", 0, 0, 1e6),
+              limit: wsIntParam("limit", 100, 1, 200),
+            }),
+          );
+        }
+        if (req.method === "GET" && url.pathname === "/api/workspaces/read") {
+          const id = wsIdSchema.parse(url.searchParams.get("id") || "");
+          const rel = wsPathSchema.parse(url.searchParams.get("path") || "");
+          const queryParam = url.searchParams.get("query");
+          return send(
+            await runtime.workspaces.readFile(wsActor, id, rel, {
+              offset: wsIntParam("offset", 0, 0, 1e8),
+              maxChars: wsIntParam("maxChars", 8000, 512, 16000),
+              ...(queryParam !== null && queryParam !== ""
+                ? { query: z.string().min(1).max(200).parse(queryParam) }
+                : {}),
+            }),
+          );
+        }
+        if (req.method === "POST" && url.pathname === "/api/workspaces/write") {
+          const etagSchema = z.string().regex(/^[a-f0-9]{64}$/);
+          const summarySchema = z.string().trim().min(1).max(200).optional();
+          const reqIdSchema = z.string().min(1).max(200).optional();
+          const body = z
+            .discriminatedUnion("action", [
+              z.strictObject({
+                workspaceId: wsIdSchema,
+                action: z.literal("create"),
+                path: wsPathSchema.min(1),
+                text: z.string().max(500000),
+                summary: summarySchema,
+                requestId: reqIdSchema,
+              }),
+              z.strictObject({
+                workspaceId: wsIdSchema,
+                action: z.literal("edit"),
+                path: wsPathSchema.min(1),
+                baseEtag: etagSchema,
+                text: z.string().max(500000),
+                summary: summarySchema,
+                requestId: reqIdSchema,
+              }),
+              z.strictObject({
+                workspaceId: wsIdSchema,
+                action: z.literal("patch"),
+                path: wsPathSchema.min(1),
+                baseEtag: etagSchema,
+                oldText: z.string().min(1).max(100000),
+                newText: z.string().max(100000),
+                summary: summarySchema,
+                requestId: reqIdSchema,
+              }),
+              z.strictObject({
+                workspaceId: wsIdSchema,
+                action: z.literal("mkdir"),
+                path: wsPathSchema.min(1),
+                summary: summarySchema,
+                requestId: reqIdSchema,
+              }),
+              z.strictObject({
+                workspaceId: wsIdSchema,
+                action: z.literal("rename"),
+                path: wsPathSchema.min(1),
+                toPath: wsPathSchema.min(1),
+                baseEtag: etagSchema.optional(),
+                summary: summarySchema,
+                requestId: reqIdSchema,
+              }),
+            ])
+            .parse(await readBody(2 * 1024 * 1024));
+          const { workspaceId: id, ...input } = body;
+          try {
+            return send(await runtime.workspaces.write(wsActor, id, input));
+          } catch (error) {
+            if (sendConflict(error)) return;
+            throw error;
+          }
+        }
+        if (
+          req.method === "POST" &&
+          url.pathname === "/api/workspaces/delete"
+        ) {
+          const body = z
+            .strictObject({
+              workspaceId: wsIdSchema,
+              path: wsPathSchema.min(1),
+              baseEtag: z
+                .string()
+                .regex(/^[a-f0-9]{64}$/)
+                .optional(),
+              summary: z.string().trim().min(1).max(200).optional(),
+              requestId: z.string().min(1).max(200).optional(),
+            })
+            .parse(await readBody(4096));
+          const { workspaceId: id, ...input } = body;
+          try {
+            return send(
+              await runtime.workspaces.deleteFile(wsActor, id, input),
+            );
+          } catch (error) {
+            if (sendConflict(error)) return;
+            throw error;
+          }
+        }
+        if (
+          req.method === "GET" &&
+          url.pathname === "/api/workspaces/history"
+        ) {
+          const id = wsIdSchema.parse(url.searchParams.get("id") || "");
+          const relParam = url.searchParams.get("path");
+          const includeDiffParam = url.searchParams.get("includeDiff");
+          return send(
+            runtime.workspaces.history(wsActor, id, {
+              ...(relParam ? { path: wsPathSchema.parse(relParam) } : {}),
+              offset: wsIntParam("offset", 0, 0, 1e6),
+              limit: wsIntParam("limit", 20, 1, 100),
+              includeDiff: includeDiffParam !== "0",
+            }),
+          );
         }
       }
       if (req.method === "GET" && url.pathname === "/api/projects/compare") {

@@ -31,6 +31,10 @@ const conflicts = new Set([
   "FILE_REPAIR_NOT_NEEDED",
   "DATA_DIRECTORY_LOCKED",
   "DELIVERY_ALREADY_SETTLED",
+  "WORKSPACE_REVISION_CONFLICT",
+  "WORKSPACE_REQUEST_CONFLICT",
+  "WORKSPACE_FILE_EXISTS",
+  "WORKSPACE_BUSY",
 ]);
 const components = new Set([
   "gaia",
@@ -72,6 +76,8 @@ export function classifyError(error) {
     status = 503;
   if (conflicts.has(code)) status = 409;
   if (code === "STORY_NOT_FOUND") status = 404;
+  if (code === "WORKSPACE_NOT_FOUND" || code === "WORKSPACE_FILE_NOT_FOUND")
+    status = 404;
   if (code === "BODY_TOO_LARGE") status = 413;
   if (
     /(?:_RATE_LIMIT|_RATE_LIMITED|_BUDGET|_BUDGET_EXHAUSTED|_TRANSFER_BUSY|_DOWNLOAD_BUSY)$/.test(

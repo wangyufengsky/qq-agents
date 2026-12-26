@@ -219,6 +219,20 @@ const AGENT_TOOL_GROUPS = [
     tools: { project_work: "派发或停止个人项目工作" },
   },
   {
+    id: "shared-workspace",
+    builtin: true,
+    builtinLabel: "在「共享工作区」页配置",
+    title: "共享工作区",
+    desc: "管理员在「共享工作区」中分享目录后，获准角色与场景可协同读写并查看编辑历史；删除需按工作区单独开启。",
+    tools: {
+      workspace_list: "列出共享工作区与目录",
+      workspace_read: "读取或搜索共享工作区文件",
+      workspace_write: "创建、修订、重命名或导入共享工作区资产",
+      workspace_delete: "删除共享工作区文件（需工作区开启）",
+      workspace_history: "查看共享工作区编辑历史与 diff",
+    },
+  },
+  {
     id: "creative-intentions",
     builtin: true,
     builtinLabel: "随空闲时间的项目读写权限提供",
