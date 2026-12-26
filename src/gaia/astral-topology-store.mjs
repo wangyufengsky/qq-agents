@@ -31,6 +31,15 @@ CREATE TABLE IF NOT EXISTS astral_post_expansion (
   place_id TEXT NOT NULL REFERENCES places,
   installed_ms INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS astral_archipelago_expansion (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  hotspring TEXT NOT NULL REFERENCES places,
+  bookshop TEXT NOT NULL REFERENCES places,
+  kiln TEXT NOT NULL REFERENCES places,
+  cove TEXT NOT NULL REFERENCES places,
+  windmill TEXT NOT NULL REFERENCES places,
+  installed_ms INTEGER NOT NULL
+);
 `;
 
 /** @param {import("node:sqlite").DatabaseSync} db */
@@ -68,5 +77,32 @@ export function postExpansion(db) {
     .get();
   return (
     row && { place: String(row.place_id), installed: Number(row.installed_ms) }
+  );
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db */
+export function archipelagoExpansion(db) {
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE name='astral_archipelago_expansion'",
+      )
+      .get()
+  )
+    return undefined;
+  const row = db
+    .prepare(
+      "SELECT hotspring,bookshop,kiln,cove,windmill,installed_ms FROM astral_archipelago_expansion",
+    )
+    .get();
+  return (
+    row && {
+      hotspring: String(row.hotspring),
+      bookshop: String(row.bookshop),
+      kiln: String(row.kiln),
+      cove: String(row.cove),
+      windmill: String(row.windmill),
+      installed: Number(row.installed_ms),
+    }
   );
 }

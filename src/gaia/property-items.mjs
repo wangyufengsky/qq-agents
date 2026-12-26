@@ -21,6 +21,9 @@ const astralSouvenirs = {
   "sea-blue-shell": ["海蓝小贝壳", "退潮浅滩拾到的弯壳，迎光透着一点淡海蓝。"],
   "ocean-postcard-clip": ["远海明信片夹", "夹着远岸寄来的海鸥邮戳，纸角微潮。"],
   "traveler-pin": ["旅人小徽章", "外海帆船留下的铜色小别针，刻着一道细浪纹。"],
+  "yuzu-bath-charm": ["汤池柚香囊", "染着雾林松香与柚皮清气的布袋，暖烘烘的。"],
+  "driftwood-bookmark": ["漂木海风书签", "旧船木削成的小书签，边角磨得温润。"],
+  "sea-glass-chime": ["海玻璃听潮铃", "三片透蓝海玻璃串成的小铃，迎风轻响。"],
 };
 
 /** @param {Db} db @param {string} owner @param {string} type */

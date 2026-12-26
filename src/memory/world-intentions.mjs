@@ -19,7 +19,7 @@ export const planDetails = z
     placeId: key.optional(),
     fromMs: worldMs.optional(),
     untilMs: worldMs.optional(),
-    condition: z.enum(["dry", "rain", "night-ferry"]).optional(),
+    condition: z.enum(["dry", "rain", "night-ferry", "low-tide"]).optional(),
   })
   .refine(
     (p) => p.untilMs === undefined || p.untilMs > (p.fromMs ?? 0),

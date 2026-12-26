@@ -251,6 +251,9 @@ export function createAstralPlace({
     collect: "取预留",
     feed: "喂一颗草莓",
     taste: "尝一份",
+    soak: "泡汤听泉",
+    browse: "翻阅书签",
+    listen: "听海螺潮音",
   };
 
   function revokeNpcVisit({ id, token }) {
@@ -611,7 +614,9 @@ export function createAstralPlace({
         { type: "button", "data-npc-operation": operation },
         operation === "reserve" && !model.offer?.quantity
           ? "缺货待补"
-          : npcActionLabels[operation],
+          : operation === "feed" && model.feedFood && model.id !== "tail-bird"
+            ? "喂一份" + model.feedFood.name
+            : npcActionLabels[operation],
       );
       button.disabled = !allowed;
       button.onclick = () => void useNpc(place.id, model.id, operation);
@@ -655,6 +660,12 @@ export function createAstralPlace({
           model.snack.name + (model.snack.available ? "" : " · 本季已尝"),
         ),
       );
+    if (model.soak && !model.soak.available)
+      npcDetails.append(element("p", {}, "今日已泡汤听泉"));
+    if (model.browse && !model.browse.available)
+      npcDetails.append(element("p", {}, "今日已翻阅书签"));
+    if (model.listen && !model.listen.available)
+      npcDetails.append(element("p", {}, "本轮潮汐已听过潮音"));
     npcDetails.append(actions, npcFeedback);
     if (model.journal?.length) {
       const journal = element("ul", { class: "astral-list" });
@@ -1149,8 +1160,7 @@ export function createAstralPlace({
     }
     const blackboard = place.surfaces?.find(({ id }) => id === "tea-stall");
     const boardState = JSON.stringify([blackboard?.notes, blackboard?.news]);
-    placeView.teaBoard.hidden =
-      !blackboard && (place.postOffice || !place.wishes?.length);
+    placeView.teaBoard.hidden = !blackboard;
     placeView.teaBoardBody.hidden = !blackboard;
     const wishes = JSON.stringify(place.wishes ?? []);
     placeView.wishBoard.hidden = !place.wishes?.length;
@@ -1505,6 +1515,14 @@ export function createAstralPlace({
           "日间夜船停航，入夜亮灯开船。",
         ),
       );
+    if (data.current.world.archipelagoExpansion?.cove === place.id)
+      header.append(
+        element(
+          "p",
+          { class: "astral-ferry-note" },
+          "涨潮时石路没入海水，退潮时可从灯塔浅滩涉石而来。",
+        ),
+      );
     const { parent, areas, neighbors } = navigation;
     const area = areaKind(place.kind);
     if (areas.length) {
@@ -1686,8 +1704,9 @@ export function createAstralPlace({
       class: "astral-diy-note",
       "data-astral-wishes": "",
     });
-    if (place.postOffice) aside.append(wishBoard);
-    else teaBoardBody.before(wishBoard);
+    if (place.surfaces?.some(({ id }) => id === "tea-stall"))
+      teaBoardBody.before(wishBoard);
+    else aside.append(wishBoard);
     const door = panel("管理员门牌");
     const sign = element("p");
     door.append(sign);

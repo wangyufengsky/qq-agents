@@ -46,6 +46,7 @@ import { readCultivatedPlots } from "./ecology-plot-store.mjs";
 import { roomDoorModes } from "./embodiment.mjs";
 import { worldRequestIdPattern } from "./request-id.mjs";
 import {
+  archipelagoExpansion,
   publicBlueprintKey,
   routeAnchorIds,
   townExpansion,
@@ -778,6 +779,7 @@ export function astralWorld(
       marketId: marketPlace(db),
       townExpansion: townExpansion(db),
       postOffice: postExpansion(db)?.place,
+      archipelagoExpansion: archipelagoExpansion(db),
       outsideFerry: astralOutsideFerry(db),
       marketPaused: Boolean(gardenPauseReason(runtime)),
       entryPlaceId: visible.has("living") ? "living" : null,

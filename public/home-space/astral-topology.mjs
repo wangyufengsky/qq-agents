@@ -51,6 +51,7 @@ export function openAstralTopology({
     ["connect", "新增双向航路"],
     ["install-town", "发布星灯宿街与夜航观星礁"],
     ["install-post", "发布流光灯塔邮局"],
+    ["install-archipelago", "发布风屿五岛扩建"],
   ]);
   const name = control("input", "岛屿名称", { type: "text", maxlength: "60" });
   const blueprint = control("select", "初始图纸");
@@ -101,7 +102,9 @@ export function openAstralTopology({
       ? townReady
         ? operation.field.value === "install-town"
           ? "发布两岛"
-          : "发布扩建"
+          : operation.field.value === "install-archipelago"
+            ? "发布五岛"
+            : "发布扩建"
         : "预览扩建"
       : connect
         ? "新增航路"
@@ -210,7 +213,10 @@ export function openAstralTopology({
             "north-entry": "市集北口",
             "old-elm": "榆树桥口",
             pier: "南码头",
+            handoff: "宿街街口",
             "tide-inn": "宿街潮汐小客栈",
+            "post-pier": "远海小码头",
+            "bottle-shore": "漂流瓶浅滩",
           };
           status.textContent =
             "请在图纸中补齐这些位置或步行通路。 " +

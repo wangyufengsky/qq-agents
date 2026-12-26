@@ -5,7 +5,10 @@ export function mapRoute(route) {
   return {
     kind,
     ferry: kind === "sea-route" && route.requiresBoat,
-    ...(kind === "sea-route" && route.openWhen && { openWhen: route.openWhen }),
+    ...(route?.openWhen &&
+      (kind === "sea-route" || route.openWhen === "low-tide") && {
+        openWhen: route.openWhen,
+      }),
   };
 }
 

@@ -21,19 +21,26 @@ export function planProgress(db, item, now) {
   )
     return { state: "unavailable", reason: "place" };
   if (!p.condition) return { state: "available" };
-  const { weather, nightFerryOpen } = astralAtmosphere(db, now);
+  const { weather, nightFerryOpen, tide } = astralAtmosphere(db, now);
   const current = {
     source: "current-world",
     atMs: now,
     weather,
     nightFerryOpen,
+    tide,
   };
-  if (p.condition !== "night-ferry" && weather === null)
+  if (
+    p.condition !== "night-ferry" &&
+    p.condition !== "low-tide" &&
+    weather === null
+  )
     return { state: "waiting", reason: "weather-unknown", current };
   const open =
     p.condition === "night-ferry"
       ? nightFerryOpen
-      : astralRain(weather) === (p.condition === "rain");
+      : p.condition === "low-tide"
+        ? tide === "low"
+        : astralRain(weather) === (p.condition === "rain");
   return {
     state: open ? "available" : "waiting",
     ...(!open && { reason: p.condition }),
