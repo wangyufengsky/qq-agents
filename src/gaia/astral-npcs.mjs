@@ -93,7 +93,7 @@ export const astralAdminOwner = "administrator";
 /** @typedef {{id:string,npcId:string,cropId:string,price:number,expiresAt:number,status:string,name?:string,notice?:string}} Hold */
 /** @typedef {{id:number,npc_id:string,owner:string|null,place_id:string,at_ms:number,trigger:string,input:string,reply:string|null}} Turn */
 /** @typedef {{id:string,expiresAt:number,status?:"waiting"}} Reservation */
-/** @typedef {{intentId:string,text?:string,turnId?:string,visitEpoch?:number,avatarVersion?:number,npcRevision?:number,superseded?:boolean,reservation?:Reservation}} SpokenRequest */
+/** @typedef {{intentId:string,text?:string,spokenText?:string,turnId?:string,visitEpoch?:number,avatarVersion?:number,npcRevision?:number,superseded?:boolean,reservation?:Reservation}} SpokenRequest */
 /** @typedef {{action:"npc.interact",operation:"reserve",target:string,intentId:string}} ReserveAction */
 /** @typedef {{text:string,hold?:{id:string,status:"held"|"waiting"},suggestedAction?:ReserveAction}} NpcReply */
 /** @typedef {{place:string,anchor:string,start:number,end:number,path?:number[][],segment?:import("./astral-navigation.mjs").Segment,revision?:number}} NpcJourney */
@@ -557,6 +557,10 @@ function event(db, at, type, place, npc) {
 
 /** @param {Db} db @param {{npc:string,owner:string,place:string,at:number,input:SpokenRequest,reply:NpcReply,model:boolean}} entry */
 function recordSpoken(db, { npc, owner, place, at, input, reply, model }) {
+  const spokenText =
+    owner !== astralAdminOwner && typeof input.text === "string"
+      ? input.text.trim().slice(0, 160) || undefined
+      : undefined;
   db.prepare(
     "INSERT INTO astral_npc_turns(npc_id,owner,place_id,at_ms,trigger,input,reply,status) VALUES(?,?,?,?,'spoken',?,?,?)",
   ).run(
@@ -564,7 +568,11 @@ function recordSpoken(db, { npc, owner, place, at, input, reply, model }) {
     owner,
     place,
     at,
-    JSON.stringify({ ...input, text: model ? input.text : undefined }),
+    JSON.stringify({
+      ...input,
+      text: model ? input.text : undefined,
+      ...(spokenText && { spokenText }),
+    }),
     JSON.stringify(reply),
     model ? "pending" : "done",
   );
@@ -1939,6 +1947,141 @@ export function astralNpcViews(db, place, owner) {
       },
     ];
   });
+}
+
+/**
+ * Public projection of recent NPC encounters and ambient moments for a place.
+ * Keeps private resident-to-NPC dialogue turns out of the general world projection.
+ * @param {Db} db
+ * @param {string} place
+ * @param {{limit?: number}} [options]
+ */
+export function astralPlaceNpcMoments(db, place, options = {}) {
+  const limit = Math.max(1, Math.min(40, options.limit ?? 12));
+  const hasMoments = Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_npc_moments'")
+      .get(),
+  );
+  if (!hasMoments) return [];
+  const moments = db
+    .prepare(
+      `SELECT e.seq, e.at_ms, m.npc_id, m.journal, m.bubble
+       FROM astral_npc_moments m
+       JOIN events e ON e.seq = m.event_seq
+       WHERE e.place_id = ?
+         AND (m.bubble IS NOT NULL OR e.type = 'astral.npc-met')
+       ORDER BY e.seq DESC
+       LIMIT ?`,
+    )
+    .all(place, limit);
+  /** @type {Array<{id:string,kind:"npc-moment",seq:number,atMs:number,npcId:string,npcLabel:string,reply?:string,momentText:string}>} */
+  const items = [];
+  for (const row of moments) {
+    const npcId = String(row.npc_id);
+    const entry = definition(db, npcId);
+    const bubbleText =
+      typeof row.bubble === "string" && row.bubble.trim()
+        ? row.bubble.trim()
+        : undefined;
+    items.push({
+      id: "moment:" + row.seq + ":" + npcId,
+      kind: "npc-moment",
+      seq: Number(row.seq),
+      atMs: Number(row.at_ms),
+      npcId,
+      npcLabel: entry.label,
+      ...(bubbleText && { reply: bubbleText }),
+      momentText: String(row.journal),
+    });
+  }
+  items.sort((a, b) => a.atMs - b.atMs || a.seq - b.seq);
+  return items;
+}
+
+/**
+ * Authenticated admin projection of recent resident-to-NPC exchanges and NPC
+ * encounters/moments for a place. Admin talks remain transient to the visit.
+ * @param {Db} db
+ * @param {string} place
+ * @param {{roles?: Map<string, string | { name?: string }> | Record<string, string>, limit?: number}} [options]
+ */
+export function astralPlaceNpcDialogues(db, place, options = {}) {
+  const limit = Math.max(1, Math.min(40, options.limit ?? 16));
+  const hasTurns = Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='astral_npc_turns'")
+      .get(),
+  );
+  const roles = options.roles;
+  /** @param {string} agentId */
+  const resolveRoleName = (agentId) => {
+    if (!roles) return agentId;
+    const entry =
+      roles instanceof Map
+        ? roles.get(agentId)
+        : Object.hasOwn(roles, agentId)
+          ? roles[agentId]
+          : undefined;
+    if (typeof entry === "string" && entry) return entry;
+    if (entry && typeof entry === "object" && entry.name) return entry.name;
+    return agentId;
+  };
+  /** @type {Array<{id:string,kind:"npc-talk"|"npc-moment",seq:number,atMs:number,npcId:string,npcLabel:string,speakerAgentId?:string,speakerName?:string,ask?:string,reply?:string,momentText?:string}>} */
+  const items = [];
+  if (hasTurns) {
+    const turns = db
+      .prepare(
+        `SELECT t.id, t.npc_id, t.at_ms, t.input, t.reply, a.agent_id
+         FROM astral_npc_turns t
+         LEFT JOIN avatars a ON a.entity_id = t.owner
+         WHERE t.place_id = ?
+           AND t.trigger = 'spoken'
+           AND t.owner IS NOT NULL
+           AND t.owner <> ?
+           AND t.reply IS NOT NULL
+         ORDER BY t.id DESC
+         LIMIT ?`,
+      )
+      .all(place, astralAdminOwner, Math.min(limit, 12));
+    for (const row of turns) {
+      const npcId = String(row.npc_id);
+      const entry = definition(db, npcId);
+      const speech = spokenInput(row.input);
+      if (entry.workshop && speech?.npcRevision !== entry.workshop.revision)
+        continue;
+      const parsedReply =
+        typeof row.reply === "string" ? readReply(row.reply) : null;
+      const replyText = parsedReply?.text?.trim();
+      if (!replyText) continue;
+      const agentId =
+        typeof row.agent_id === "string" && row.agent_id
+          ? row.agent_id
+          : undefined;
+      const speakerName = agentId ? resolveRoleName(agentId) : undefined;
+      const ask =
+        typeof speech?.spokenText === "string" && speech.spokenText.trim()
+          ? speech.spokenText.trim()
+          : undefined;
+      items.push({
+        id: "turn:" + row.id,
+        kind: "npc-talk",
+        seq: Number(row.id),
+        atMs: Number(row.at_ms),
+        npcId,
+        npcLabel: entry.label,
+        ...(agentId && { speakerAgentId: agentId }),
+        ...(speakerName && { speakerName }),
+        ...(ask && { ask }),
+        reply: replyText,
+      });
+    }
+  }
+  items.push(
+    ...astralPlaceNpcMoments(db, place, { limit: Math.min(limit, 12) }),
+  );
+  items.sort((a, b) => a.atMs - b.atMs || a.seq - b.seq);
+  return items.slice(-limit);
 }
 
 /** @param {Db} db @param {string} [owner] */

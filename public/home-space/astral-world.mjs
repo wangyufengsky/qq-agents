@@ -9,6 +9,64 @@ import { astralPlaceId, readAstralBookmark } from "./home-router.mjs";
 import { homeRequestSignal } from "./projection-poll.mjs";
 
 const shell = byId("astral-home");
+const atmospherePill = byId("astral-world-atmosphere");
+const phaseLabels = {
+  dawn: "破晓",
+  morning: "清晨",
+  afternoon: "午后",
+  dusk: "黄昏",
+  night: "星夜",
+};
+const weatherLabels = {
+  drizzle: "细雨",
+  storm: "风暴",
+  "sea-fog": "海雾",
+  "after-rain": "雨后",
+  meteors: "流星夜",
+  sun: "晴朗",
+  clear: "晴朗",
+};
+const tideLabels = {
+  low: "退潮",
+  high: "涨潮",
+};
+
+function syncAtmosphere(world, place) {
+  const source = place?.dayPhase ? place : world?.atmosphere;
+  if (!source) {
+    delete shell.dataset.phase;
+    delete shell.dataset.weather;
+    if (atmospherePill) {
+      atmospherePill.textContent = "";
+      atmospherePill.hidden = true;
+    }
+    return;
+  }
+  const phase = source.dayPhase || world?.atmosphere?.dayPhase;
+  const sky = source.sky || world?.atmosphere?.sky;
+  const weather = source.weather || world?.atmosphere?.weather;
+  const tide = source.tide || world?.atmosphere?.tide;
+  const season = source.season?.label || world?.atmosphere?.season?.label;
+  if (phase) shell.dataset.phase = phase;
+  else delete shell.dataset.phase;
+  const visualWeather = ["drizzle", "storm"].includes(weather)
+    ? weather
+    : ["sea-fog", "after-rain", "meteors"].includes(sky)
+      ? sky
+      : "";
+  if (visualWeather) shell.dataset.weather = visualWeather;
+  else delete shell.dataset.weather;
+  const parts = [
+    phase && phaseLabels[phase],
+    season,
+    tide && tideLabels[tide],
+    (sky && weatherLabels[sky]) || (weather && weatherLabels[weather]),
+  ].filter(Boolean);
+  if (atmospherePill) {
+    atmospherePill.textContent = parts.join(" · ");
+    atmospherePill.hidden = !parts.length;
+  }
+}
 
 function setupAttribution() {
   const details = byId("astral-pet-attribution");
@@ -258,6 +316,7 @@ async function openWorld() {
     },
     onVerified: () => void today.refresh(),
     onClear() {
+      syncAtmosphere();
       today.hide();
       worldPage.hidden = placePage.hidden = directory.hidden = true;
       directory.open = false;
@@ -363,6 +422,10 @@ async function openWorld() {
     }
 
     let heading = byId("astral-world-title");
+    syncAtmosphere(
+      data.current.world,
+      inPlace ? data.current.viewPlaces.get(bookmark.id) : undefined,
+    );
     if (inPlace) {
       heading = place.update(bookmark.id, bookmark.page);
       if (bookmark.open) place.openBookmark(bookmark.open);

@@ -58,6 +58,8 @@ import {
   astralNpcViews,
   astralNpcTransits,
   astralNpcWitnesses,
+  astralPlaceNpcDialogues,
+  astralPlaceNpcMoments,
   astralShopSigns,
   astralTeaNews,
   bindAstralMarket,
@@ -576,6 +578,27 @@ export function chatResident(runtime, agentId) {
   };
 }
 
+/** @param {any} runtime @param {string} placeId */
+export function astralAdminNpcDialogues(runtime, placeId) {
+  return runtime.gaia.readLayoutSnapshot(() => {
+    /** @type {Db} */
+    const db = runtime.gaia.layoutDatabase();
+    const roles = occupants(runtime, db);
+    const place = visiblePlaces(db, roles).find(
+      ({ id, owner, adminRoom }) => id === placeId && !owner && !adminRoom,
+    );
+    if (!place) return null;
+    const roleNames = new Map(
+      [...roles.values()].map(({ resident }) => [resident.id, resident.name]),
+    );
+    return {
+      worldId: String(db.prepare("SELECT id FROM world").get()?.id),
+      placeId,
+      dialogues: astralPlaceNpcDialogues(db, placeId, { roles: roleNames }),
+    };
+  });
+}
+
 /** @param {any} runtime */
 export function astralChatDirectory(runtime) {
   return runtime.gaia.readLayoutSnapshot(() => {
@@ -703,6 +726,7 @@ export function astralWorld(
               npcs: garden
                 ? astralGardenNpcs(db, astralAdminOwner)
                 : astralNpcViews(db, id, astralAdminOwner),
+              npcDialogues: astralPlaceNpcMoments(db, id),
               ...shopDisplay(db, id),
             }),
           residents: atPlace(roles, id).filter(

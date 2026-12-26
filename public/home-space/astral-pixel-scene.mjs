@@ -536,8 +536,10 @@ export function renderAstralPixelScene(
       button.type = "button";
       if (kind === "resident") button.dataset.residentId = entry.id;
       else button.dataset.npcId = entry.id;
-      button.setAttribute("aria-label", entry.name ?? entry.label);
-      button.title = entry.name ?? entry.label;
+      const displayLabel = entry.name ?? entry.label;
+      button.setAttribute("aria-label", displayLabel);
+      button.dataset.actorLabel = displayLabel;
+      button.title = displayLabel;
       button.onclick = () => onActivate(id);
       controls.append(button);
       actor.button = button;
@@ -545,12 +547,24 @@ export function renderAstralPixelScene(
     position(actor.button, actor.x, actor.y - 6);
     return actor;
   }
-  function acceptBubble(actor, message, ambient = false) {
+  function acceptBubble(actor, message, kind = false) {
     if (!bubbles.parentNode || !message?.text) return;
+    const bubbleKind =
+      typeof kind === "string" ? kind : kind ? "ambient" : "npc";
+    const ambient = bubbleKind === "ambient";
     if (ambient) {
       if (message.seq <= (actor.pulseSeq ?? 0)) return;
       actor.pulseSeq = message.seq;
       if (actor.pending || actor.bubble) return;
+    } else if (message.source === "dialogue") {
+      if (
+        message.seq < (actor.dialogueSeq ?? 0) ||
+        (message.seq === (actor.dialogueSeq ?? 0) &&
+          message.text === actor.dialogueText)
+      )
+        return;
+      actor.dialogueSeq = message.seq;
+      actor.dialogueText = message.text;
     } else {
       if (
         message.seq < actor.bubbleSeq ||
@@ -564,12 +578,22 @@ export function renderAstralPixelScene(
     actor.pending = {
       ...message,
       ambient,
+      bubbleKind,
       until:
         now +
         (actor.motion
           ? bubbleDelay(visualFrame(actor.motion, now).remaining)
           : 0),
     };
+  }
+  function positionBubble(node, x, y) {
+    if (!node) return;
+    const clampedX = Math.max(
+      pixelWidth * 0.16,
+      Math.min(pixelWidth * 0.84, x),
+    );
+    const clampedY = Math.max(pixelHeight * 0.16, y);
+    position(node, clampedX, clampedY);
   }
   function step(now, snap = false) {
     for (const actor of actors.values()) {
@@ -584,19 +608,37 @@ export function renderAstralPixelScene(
         actor.pending &&
         (snap || !actor.motion || actor.pending.until <= now)
       ) {
-        const label = actor.bubble ?? document.createElement("span");
-        label.textContent = actor.pending.text;
+        let label = actor.bubble;
+        if (!label) {
+          label = document.createElement("span");
+          label.addEventListener("mouseenter", () => {
+            actor.pinned = true;
+          });
+          label.addEventListener("mouseleave", () => {
+            actor.pinned = false;
+            actor.expires = time() + 2600;
+          });
+        }
+        label.replaceChildren();
+        if (actor.pending.speaker) {
+          const speakerEl = document.createElement("strong");
+          speakerEl.className = "astral-bubble-speaker";
+          speakerEl.textContent = actor.pending.speaker;
+          label.append(speakerEl);
+        }
+        label.append(document.createTextNode(actor.pending.text));
+        label.dataset.bubbleKind = actor.pending.bubbleKind;
         label.toggleAttribute("data-ambient", actor.pending.ambient);
         if (!label.parentNode) bubbles.append(label);
         actor.bubble = label;
-        actor.expires = now + (actor.pending.ambient ? 3000 : 4500);
+        actor.expires = now + (actor.pending.ambient ? 5500 : 7500);
         actor.pending = undefined;
       }
-      if (actor.bubble && actor.expires <= now) {
+      if (actor.bubble && !actor.pinned && actor.expires <= now) {
         actor.bubble.remove();
         actor.bubble = undefined;
       }
-      position(actor.bubble, actor.x, actor.y - 15);
+      positionBubble(actor.bubble, actor.x, actor.y - 15);
       actor.sortY = actor.y;
     }
     root.toggleAttribute("data-astral-moving", activeMotion());
@@ -710,14 +752,42 @@ export function renderAstralPixelScene(
         ],
         "npc",
       );
-      acceptBubble(actor, npc.bubble);
-      acceptBubble(actor, npc.pulse, true);
+      acceptBubble(actor, npc.bubble, "npc");
+      acceptBubble(actor, npc.pulse, "ambient");
+      const latestDialogue = (next.npcDialogues ?? []).findLast(
+        (entry) => entry.npcId === npc.id,
+      );
+      if (latestDialogue) {
+        const text =
+          latestDialogue.kind === "npc-talk"
+            ? latestDialogue.reply
+            : (latestDialogue.reply ?? latestDialogue.momentText);
+        if (text)
+          acceptBubble(
+            actor,
+            {
+              seq: latestDialogue.seq,
+              text,
+              speaker: latestDialogue.npcLabel,
+              source: "dialogue",
+            },
+            latestDialogue.kind === "npc-talk" ? "npc" : "ambient",
+          );
+      }
       return actor;
     });
     const summary = next.chatSummary;
     const actor = actors.get("resident:" + summary?.speaker?.agentId);
     if (actor && Date.now() - summary.lastAtMs < 12000)
-      acceptBubble(actor, { seq: summary.lastSeq, text: summary.preview });
+      acceptBubble(
+        actor,
+        {
+          seq: summary.lastSeq,
+          text: summary.preview,
+          speaker: summary.speaker?.name,
+        },
+        "resident",
+      );
     const live = new Set([...residents, ...npcs].map(({ id }) => id));
     for (const [id, actor] of actors)
       if (!live.has(id)) {
@@ -741,6 +811,13 @@ export function renderAstralPixelScene(
     updateActivity,
     updateResidents: (residents) =>
       updateActivity({ ...atmosphere, residents }),
+    showBubble(actorKey, text, kind = "npc", speaker) {
+      const actor = actors.get(actorKey);
+      if (!actor || !text) return;
+      const seq = (actor.dialogueSeq ?? 0) + 1;
+      acceptBubble(actor, { seq, text, speaker, source: "dialogue" }, kind);
+      step(time(), instant());
+    },
     activeMotion,
     ready: () => ready,
     resize(scale) {
@@ -762,6 +839,16 @@ export function updateAstralPixelResidents(root, residents) {
 
 export function updateAstralPixelActivity(root, place) {
   pixelScenes.get(root).updateActivity(place);
+}
+
+export function showAstralPixelBubble(
+  root,
+  actorKey,
+  text,
+  kind = "npc",
+  speaker,
+) {
+  pixelScenes.get(root)?.showBubble(actorKey, text, kind, speaker);
 }
 
 export function astralPixelReady(root) {
