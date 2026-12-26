@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 新增共享工作区（第一阶段：读写协作、编辑历史与管理台）
+### 新增共享工作区（第一阶段：读写协作、编辑历史与管理台）（[#635](https://github.com/wangyufengsky/qq-agents/pull/635)）
 
 - **多命名共享工作区配置**：顶层新增 `sharedWorkspaces`（默认 `[]`，兼容旧配置），支持配置多个共享本机目录，按工作区设置名称、创作说明、参与角色（留空默认全部角色）、访问场景（默认全场景：主人格空闲、桌面小窝、星屿世界、已准入 QQ 聊天）、是否允许角色删除、是否允许导入文件库资产与单文件大小上限。配置变更涉及权限收紧或目录变更时，会自动取消受影响角色的在途回合。
 - **协作工具与并发保护**：新增 `workspace_list`、`workspace_read`、`workspace_write`（支持 `create`、`edit`、`patch`、`mkdir`、`rename` 与 `import_asset`）、`workspace_delete`（受 `allowDelete` 控制）和 `workspace_history`。写入按工作区串行加锁，修订与删除携带 `baseEtag` 乐观锁；冲突时返回 `WORKSPACE_REVISION_CONFLICT`、`latestEtag` 与 `lastActor`。支持 `requestId` 幂等键、字素安全分页阅读与线性关键词搜索。未配置工作区时不向角色暴露这些工具，受保护工作与梦境上下文始终不可访问。
