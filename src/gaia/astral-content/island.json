@@ -507,6 +507,536 @@
       "access": {
         "entry": "post-pier"
       }
+    },
+    {
+      "id": "mist-hotspring",
+      "label": "雾林温泉屿",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~~ssssssssss~~~~~",
+          "~~~ss,,,,,,,,,,ss~~~",
+          "~~s,,,,,,,,,,,,,,s~~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,######,,,,,s~",
+          "~s,,,##########,,,s~",
+          "~s,,,,,,,##,,,,,,,s~",
+          "~~s,,,,,,##,,,,,,s~~",
+          "~~~ss,,,,##,,,,ss~~~",
+          "~~~~~ssss##ssss~~~~~",
+          "~~~~~~~~~##~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "pine-west",
+          "ref": "pine-tree",
+          "at": [2, 2]
+        },
+        {
+          "id": "hotspring-house",
+          "ref": "hotspring-house",
+          "at": [4, 2]
+        },
+        {
+          "id": "hotspring-pool",
+          "ref": "hotspring-pool",
+          "at": [10, 3]
+        },
+        {
+          "id": "pine-east",
+          "ref": "pine-tree",
+          "at": [15, 2]
+        },
+        {
+          "id": "spring-lamp",
+          "ref": "warm-lamp",
+          "at": [8, 4]
+        },
+        {
+          "id": "spring-bench",
+          "ref": "sea-bench",
+          "at": [4, 7]
+        },
+        {
+          "id": "spring-plaque",
+          "ref": "wood-sign",
+          "at": [11, 7],
+          "name": "山雾常暖，进池前先在廊下歇口气"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "spring-gate",
+          "kind": "entry",
+          "at": [9, 11],
+          "label": "雾林石阶"
+        },
+        {
+          "id": "spring-house",
+          "kind": "door",
+          "at": [5, 5],
+          "label": "听泉汤屋"
+        },
+        {
+          "id": "spring-pool",
+          "kind": "point",
+          "at": [10, 5],
+          "label": "青石汤池"
+        },
+        {
+          "id": "warm-rock",
+          "kind": "point",
+          "at": [14, 6],
+          "label": "暖石松影"
+        }
+      ],
+      "access": {
+        "entry": "spring-gate"
+      }
+    },
+    {
+      "id": "driftwood-bookshop",
+      "label": "听潮旧书坞",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~~~~~~~~~~~~~~~~~",
+          "~~~~~~~~ssssssss~~~~",
+          "~~~~~sss,,,,,,,,ss~~",
+          "~~~ss,,,,,,,,,,,,s~~",
+          "~~s,,,,,,,,,,,,,,s~~",
+          "~s...,,,,,,,,,,,,,s~",
+          "##..#############.,~",
+          "~s..####.........,s~",
+          "~~s............ss~~~",
+          "~~~ss.........s~~~~~",
+          "~~~~~sssssssss~~~~~~",
+          "~~~~~~~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "book-ship",
+          "ref": "book-ship",
+          "at": [9, 2]
+        },
+        {
+          "id": "book-rack",
+          "ref": "book-rack",
+          "at": [4, 4]
+        },
+        {
+          "id": "book-ferry",
+          "ref": "ferry",
+          "at": [1, 8]
+        },
+        {
+          "id": "book-lamp",
+          "ref": "warm-lamp",
+          "at": [7, 4]
+        },
+        {
+          "id": "book-bench",
+          "ref": "sea-bench",
+          "at": [6, 8]
+        },
+        {
+          "id": "book-plaque",
+          "ref": "wood-sign",
+          "at": [13, 7],
+          "name": "风大的日子慢翻页，借走的故事记得归岸"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "book-pier",
+          "kind": "entry",
+          "at": [0, 6],
+          "label": "书坞栈桥"
+        },
+        {
+          "id": "book-counter",
+          "kind": "counter",
+          "at": [11, 6],
+          "label": "旧书船舱"
+        },
+        {
+          "id": "drying-rack",
+          "kind": "point",
+          "at": [5, 6],
+          "label": "晾书木架"
+        },
+        {
+          "id": "mast-perch",
+          "kind": "point",
+          "at": [15, 6],
+          "label": "船桅眺望处"
+        }
+      ],
+      "access": {
+        "entry": "book-pier"
+      }
+    },
+    {
+      "id": "sea-glass-kiln",
+      "label": "海风玻璃窑",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~~ssssssssss~~~~~",
+          "~~~ss,,,,,,,,,,ss~~~",
+          "~~s,,,,,,,,,,,,,,s~~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "#################.,~",
+          "~s..####..........s~",
+          "~~s..#..........ss~~",
+          "~~~ss#........ss~~~~",
+          "~~~~~sssssssss~~~~~~",
+          "~~~~~~~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "glass-kiln",
+          "ref": "glass-kiln",
+          "at": [6, 2]
+        },
+        {
+          "id": "chime-rack",
+          "ref": "chime-rack",
+          "at": [12, 4]
+        },
+        {
+          "id": "kiln-lamp",
+          "ref": "warm-lamp",
+          "at": [4, 4]
+        },
+        {
+          "id": "kiln-planter",
+          "ref": "star-planter",
+          "at": [15, 4]
+        },
+        {
+          "id": "kiln-bench",
+          "ref": "sea-bench",
+          "at": [10, 7]
+        },
+        {
+          "id": "kiln-plaque",
+          "ref": "wood-sign",
+          "at": [14, 7],
+          "name": "海玻璃按成色明码标价，不赊账，也不短斤两"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "kiln-gate",
+          "kind": "entry",
+          "at": [0, 6],
+          "label": "玻璃窑西桥"
+        },
+        {
+          "id": "kiln-counter",
+          "kind": "counter",
+          "at": [7, 6],
+          "label": "玻璃窑炉台"
+        },
+        {
+          "id": "chime-rack",
+          "kind": "point",
+          "at": [13, 6],
+          "label": "风铃长架"
+        },
+        {
+          "id": "driftwood-yard",
+          "kind": "point",
+          "at": [16, 6],
+          "label": "漂流木堆"
+        }
+      ],
+      "access": {
+        "entry": "kiln-gate"
+      }
+    },
+    {
+      "id": "tidal-cove",
+      "label": "潮隙秘湾",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~~~~~~##~~~~~~~~~",
+          "~~~~sssss##sssss~~~~",
+          "~~~s.....##.....s~~~",
+          "~~s......##......s~~",
+          "~s.......##.......s~",
+          "~s...##########...s~",
+          "~s...##......##...s~",
+          "~s.......,,.......s~",
+          "~~s..............s~~",
+          "~~~ss..........ss~~~",
+          "~~~~~ssssssssss~~~~~",
+          "~~~~~~~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "conch-gazebo",
+          "ref": "conch-gazebo",
+          "at": [4, 2]
+        },
+        {
+          "id": "tide-pool",
+          "ref": "tide-pool",
+          "at": [11, 6]
+        },
+        {
+          "id": "cove-plaque",
+          "ref": "sign-star-moon",
+          "at": [13, 3],
+          "name": "涨潮水漫礁石道，退潮再涉石过来听海"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "cove-causeway",
+          "kind": "entry",
+          "at": [9, 0],
+          "label": "退潮礁石道"
+        },
+        {
+          "id": "conch-gazebo",
+          "kind": "point",
+          "at": [5, 5],
+          "label": "听潮海螺亭"
+        },
+        {
+          "id": "tide-pool",
+          "kind": "point",
+          "at": [10, 6],
+          "label": "浅湾潮池"
+        },
+        {
+          "id": "shell-nook",
+          "kind": "point",
+          "at": [14, 5],
+          "label": "拾贝石窝"
+        }
+      ],
+      "access": {
+        "entry": "cove-causeway"
+      }
+    },
+    {
+      "id": "windmill-meadow",
+      "label": "晚风风车坡",
+      "base": {
+        "legend": {
+          "~": {
+            "ref": "sea",
+            "terrain": "water"
+          },
+          "s": {
+            "ref": "shore",
+            "terrain": "water"
+          },
+          ".": {
+            "ref": "sand",
+            "terrain": "land"
+          },
+          ",": {
+            "ref": "grass",
+            "terrain": "land"
+          },
+          "#": {
+            "ref": "cobble",
+            "terrain": "road"
+          },
+          "=": {
+            "ref": "sea",
+            "terrain": "water"
+          }
+        },
+        "rows": [
+          "~~~~ssssssssssss~~~~",
+          "~~ss,,,,,,,,,,,,ss~~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "~s,,,,,,,,,,,,,,,,s~",
+          "####################",
+          "~s,,,###,,,,###,,,s~",
+          "~~s,,,,,,,,,,,,,,s~~",
+          "~~~ss,,,,,,,,,,ss~~~",
+          "~~~~~ssssssssss~~~~~",
+          "~~~~~~~~~~~~~~~~~~~~"
+        ]
+      },
+      "objects": [
+        {
+          "id": "meadow-windmill",
+          "ref": "meadow-windmill",
+          "at": [5, 1]
+        },
+        {
+          "id": "flower-shed",
+          "ref": "flower-shed",
+          "at": [12, 2]
+        },
+        {
+          "id": "meadow-planter-w",
+          "ref": "star-planter",
+          "at": [3, 4]
+        },
+        {
+          "id": "meadow-planter-e",
+          "ref": "star-planter",
+          "at": [15, 4]
+        },
+        {
+          "id": "meadow-lamp",
+          "ref": "warm-lamp",
+          "at": [10, 4]
+        },
+        {
+          "id": "meadow-plaque",
+          "ref": "wood-sign",
+          "at": [11, 8],
+          "name": "风大好转磨，雨来先收花，顺路带把薄荷回去"
+        }
+      ],
+      "anchors": [
+        {
+          "id": "meadow-gate",
+          "kind": "entry",
+          "at": [0, 6],
+          "label": "风车西桥"
+        },
+        {
+          "id": "kiln-bridge",
+          "kind": "point",
+          "at": [19, 6],
+          "label": "通往玻璃窑"
+        },
+        {
+          "id": "windmill-door",
+          "kind": "counter",
+          "at": [6, 6],
+          "label": "晚风风车磨坊"
+        },
+        {
+          "id": "flower-shed",
+          "kind": "point",
+          "at": [13, 6],
+          "label": "晒花凉棚"
+        }
+      ],
+      "access": {
+        "entry": "meadow-gate"
+      }
     }
   ]
 }

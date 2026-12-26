@@ -128,7 +128,10 @@ export function gaiaTool(runtime, ctx, name, args) {
         runtime.home.rooms.assertNoProtectedSource(ctx);
         runtime.assertSafeOutput(ctx, npc.data.text);
       }
-      if (npc.data.operation !== "talk" && !ctx.turnId)
+      if (
+        !["talk", "soak", "browse", "listen"].includes(npc.data.operation) &&
+        !ctx.turnId
+      )
         throw Error("GARDEN_TURN_REQUIRED");
       const result = runtime.gaia.actFor(ctx.agentId, npc.data, {
         turnId: ctx.turnId,

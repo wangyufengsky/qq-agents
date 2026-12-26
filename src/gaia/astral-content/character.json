@@ -421,6 +421,414 @@
         }
       ],
       "homeAnchor": "starlight-street/tide-inn"
+    },
+    {
+      "id": "spring-keeper",
+      "expansion": "archipelago",
+      "label": "听泉汤屋阿婆",
+      "sprite": "spring-keeper",
+      "persona": "守着雾林温泉屿的汤屋。嘴上爱操心天凉风大、怕没人来，手里却总提前温好了姜茶和干毛巾。",
+      "traits": ["pessimistic", "kind"],
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "closed",
+          "anchor": "mist-hotspring/spring-house"
+        },
+        {
+          "hour": 6,
+          "activity": "hosting",
+          "anchor": "mist-hotspring/spring-pool"
+        },
+        {
+          "hour": 11,
+          "activity": "brewing",
+          "anchor": "mist-hotspring/spring-house"
+        },
+        {
+          "hour": 14,
+          "activity": "hosting",
+          "anchor": "mist-hotspring/spring-pool",
+          "rainAnchor": "mist-hotspring/spring-house"
+        },
+        {
+          "hour": 17,
+          "activity": "strolling",
+          "anchor": "tide-market/tea-stall"
+        },
+        {
+          "hour": 19,
+          "activity": "hosting",
+          "anchor": "mist-hotspring/spring-pool"
+        },
+        {
+          "hour": 22,
+          "activity": "closed",
+          "anchor": "mist-hotspring/spring-house"
+        }
+      ]
+    },
+    {
+      "id": "book-mender",
+      "expansion": "archipelago",
+      "label": "旧书船修补匠",
+      "sprite": "book-mender",
+      "persona": "住在搁浅的旧书木船上晒书糊页。随性健谈，爱逛茶摊和邮局打听远方新故事。",
+      "traits": ["free_spirited", "curious"],
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "closed",
+          "anchor": "driftwood-bookshop/book-counter"
+        },
+        {
+          "hour": 7,
+          "activity": "hosting",
+          "anchor": "driftwood-bookshop/book-counter"
+        },
+        {
+          "hour": 10,
+          "activity": "hosting",
+          "anchor": "driftwood-bookshop/drying-rack",
+          "rainAnchor": "driftwood-bookshop/book-counter"
+        },
+        {
+          "hour": 14,
+          "activity": "strolling",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 16,
+          "activity": "hosting",
+          "anchor": "driftwood-bookshop/book-counter"
+        },
+        {
+          "hour": 20,
+          "activity": "closed",
+          "anchor": "driftwood-bookshop/book-counter"
+        }
+      ]
+    },
+    {
+      "id": "glass-artisan",
+      "expansion": "archipelago",
+      "label": "海风玻璃匠人",
+      "sprite": "glass-artisan",
+      "persona": "守着海风玻璃窑，斤斤计较火候与成本，但按规矩办事、手艺极稳，也卖月光夜来香花籽。",
+      "traits": ["shrewd", "meticulous"],
+      "trade": {
+        "cropId": "moonflower",
+        "capacity": 2,
+        "restockHour": 8
+      },
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "closed",
+          "anchor": "sea-glass-kiln/kiln-counter"
+        },
+        {
+          "hour": 8,
+          "activity": "trade",
+          "anchor": "sea-glass-kiln/kiln-counter"
+        },
+        {
+          "hour": 15,
+          "activity": "trade",
+          "anchor": "sea-glass-kiln/chime-rack",
+          "rainAnchor": "sea-glass-kiln/kiln-counter"
+        },
+        {
+          "hour": 18,
+          "activity": "settling",
+          "anchor": "sea-glass-kiln/kiln-counter"
+        },
+        {
+          "hour": 20,
+          "activity": "closed",
+          "anchor": "sea-glass-kiln/kiln-counter"
+        }
+      ]
+    },
+    {
+      "id": "shell-elder",
+      "expansion": "archipelago",
+      "label": "听潮拾贝老人",
+      "sprite": "shell-elder",
+      "persona": "趁退潮在潮隙秘湾拾贝听海。不紧不慢，懂得每一种海螺壳里的潮声。",
+      "traits": ["calm", "free_spirited"],
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "watching",
+          "anchor": "tidal-cove/conch-gazebo"
+        },
+        {
+          "hour": 6,
+          "activity": "hosting",
+          "anchor": "tidal-cove/shell-nook"
+        },
+        {
+          "hour": 12,
+          "activity": "hosting",
+          "anchor": "tidal-cove/tide-pool"
+        },
+        {
+          "hour": 15,
+          "activity": "strolling",
+          "anchor": "lighthouse-post/bottle-shore"
+        },
+        {
+          "hour": 17,
+          "activity": "hosting",
+          "anchor": "tidal-cove/conch-gazebo"
+        },
+        {
+          "hour": 21,
+          "activity": "closed",
+          "anchor": "tidal-cove/shell-nook"
+        }
+      ]
+    },
+    {
+      "id": "meadow-farmer",
+      "expansion": "archipelago",
+      "label": "晚风焙花农夫",
+      "sprite": "meadow-farmer",
+      "persona": "守着晚风风车坡晒花焙叶。嘴上总念叨风太小、雨要来，实际把每包薄荷籽理得齐齐整整。",
+      "traits": ["pessimistic", "meticulous"],
+      "trade": {
+        "cropId": "mint",
+        "capacity": 3,
+        "restockHour": 6
+      },
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "closed",
+          "anchor": "windmill-meadow/windmill-door"
+        },
+        {
+          "hour": 6,
+          "activity": "trade",
+          "anchor": "windmill-meadow/windmill-door"
+        },
+        {
+          "hour": 11,
+          "activity": "trade",
+          "anchor": "windmill-meadow/flower-shed",
+          "rainAnchor": "windmill-meadow/windmill-door"
+        },
+        {
+          "hour": 16,
+          "activity": "strolling",
+          "anchor": "starlight-street/handoff",
+          "rainAnchor": "windmill-meadow/windmill-door"
+        },
+        {
+          "hour": 18,
+          "activity": "settling",
+          "anchor": "windmill-meadow/windmill-door"
+        },
+        {
+          "hour": 20,
+          "activity": "closed",
+          "anchor": "windmill-meadow/windmill-door"
+        }
+      ]
+    },
+    {
+      "id": "warm-cat",
+      "expansion": "archipelago",
+      "label": "暖石狸花猫",
+      "kind": "animal",
+      "traits": ["calm"],
+      "sprite": "warm-cat",
+      "forage": {
+        "food": "mint",
+        "reward": "mint",
+        "giftEvery": 3
+      },
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "roost",
+          "anchor": "mist-hotspring/warm-rock"
+        },
+        {
+          "hour": 7,
+          "activity": "forage",
+          "anchor": "mist-hotspring/warm-rock",
+          "rainAnchor": "mist-hotspring/spring-house"
+        },
+        {
+          "hour": 13,
+          "activity": "forage",
+          "anchor": "starlight-street/handoff",
+          "rainAnchor": "mist-hotspring/spring-house"
+        },
+        {
+          "hour": 17,
+          "activity": "forage",
+          "anchor": "mist-hotspring/warm-rock"
+        },
+        {
+          "hour": 21,
+          "activity": "roost",
+          "anchor": "mist-hotspring/warm-rock"
+        }
+      ]
+    },
+    {
+      "id": "shell-gull",
+      "expansion": "archipelago",
+      "label": "衔贝白鸥",
+      "kind": "animal",
+      "traits": ["curious"],
+      "sprite": "shell-gull",
+      "forage": {
+        "food": "radish",
+        "reward": "sunflower",
+        "giftEvery": 3
+      },
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "roost",
+          "anchor": "driftwood-bookshop/mast-perch"
+        },
+        {
+          "hour": 7,
+          "activity": "forage",
+          "anchor": "driftwood-bookshop/drying-rack",
+          "rainAnchor": "driftwood-bookshop/book-counter"
+        },
+        {
+          "hour": 13,
+          "activity": "forage",
+          "anchor": "lighthouse-post/bottle-shore",
+          "rainAnchor": "driftwood-bookshop/book-counter"
+        },
+        {
+          "hour": 17,
+          "activity": "forage",
+          "anchor": "driftwood-bookshop/mast-perch"
+        },
+        {
+          "hour": 20,
+          "activity": "roost",
+          "anchor": "driftwood-bookshop/mast-perch"
+        }
+      ]
+    },
+    {
+      "id": "tide-crab",
+      "expansion": "archipelago",
+      "label": "潮池小蟹",
+      "kind": "animal",
+      "traits": ["quiet"],
+      "sprite": "tide-crab",
+      "forage": {
+        "food": "clover",
+        "reward": "radish",
+        "giftEvery": 3
+      },
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "forage",
+          "anchor": "tidal-cove/tide-pool"
+        },
+        {
+          "hour": 6,
+          "activity": "roost",
+          "anchor": "tidal-cove/shell-nook"
+        },
+        {
+          "hour": 12,
+          "activity": "forage",
+          "anchor": "tidal-cove/tide-pool"
+        },
+        {
+          "hour": 18,
+          "activity": "roost",
+          "anchor": "tidal-cove/shell-nook"
+        }
+      ]
+    },
+    {
+      "id": "sea-musician",
+      "expansion": "archipelago",
+      "visitor": true,
+      "label": "海风手风琴手",
+      "sprite": "sea-musician",
+      "persona": "背着手风琴随船停靠，喜欢在温泉汤池边和风车花坡下拉一首轻快小调。",
+      "traits": ["warm", "free_spirited"],
+      "homeAnchor": "starlight-street/tide-inn",
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        },
+        {
+          "hour": 8,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 10,
+          "activity": "hosting",
+          "anchor": "mist-hotspring/spring-pool"
+        },
+        {
+          "hour": 14,
+          "activity": "hosting",
+          "anchor": "windmill-meadow/flower-shed"
+        },
+        {
+          "hour": 18,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        }
+      ]
+    },
+    {
+      "id": "sea-cartographer",
+      "expansion": "archipelago",
+      "visitor": true,
+      "label": "潮汐绘海师",
+      "sprite": "sea-cartographer",
+      "persona": "随潮汐绘海图，爱在旧书船核对航记，再去玻璃窑挑几块透亮海玻璃当镇纸。",
+      "traits": ["curious", "meticulous"],
+      "homeAnchor": "starlight-street/tide-inn",
+      "routine": [
+        {
+          "hour": 0,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        },
+        {
+          "hour": 8,
+          "activity": "hosting",
+          "anchor": "lighthouse-post/postbox"
+        },
+        {
+          "hour": 10,
+          "activity": "hosting",
+          "anchor": "driftwood-bookshop/book-counter"
+        },
+        {
+          "hour": 14,
+          "activity": "hosting",
+          "anchor": "sea-glass-kiln/chime-rack"
+        },
+        {
+          "hour": 18,
+          "activity": "home",
+          "anchor": "starlight-street/tide-inn"
+        }
+      ]
     }
   ]
 }

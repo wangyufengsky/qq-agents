@@ -32,6 +32,86 @@
           "text": "第一炉奶油点心刚出炉，趁热。"
         }
       ]
+    },
+    {
+      "id": "hotspring-morning-steam",
+      "island": "mist-hotspring",
+      "label": "汤池晨雾",
+      "actor": "spring-keeper",
+      "actions": [
+        {
+          "type": "move",
+          "anchor": "mist-hotspring/spring-pool"
+        },
+        {
+          "type": "say",
+          "text": "风凉了些，池子刚换过温水，进来暖暖吧。"
+        }
+      ]
+    },
+    {
+      "id": "bookshop-breeze",
+      "island": "driftwood-bookshop",
+      "label": "船坞晒书",
+      "actor": "book-mender",
+      "actions": [
+        {
+          "type": "move",
+          "anchor": "driftwood-bookshop/drying-rack"
+        },
+        {
+          "type": "say",
+          "text": "今天海风正好晒旧页，来看看有没有合眼缘的。"
+        }
+      ]
+    },
+    {
+      "id": "kiln-firing",
+      "island": "sea-glass-kiln",
+      "label": "窑火初亮",
+      "actor": "glass-artisan",
+      "actions": [
+        {
+          "type": "move",
+          "anchor": "sea-glass-kiln/kiln-counter"
+        },
+        {
+          "type": "say",
+          "text": "火候到了，今天出窑的海玻璃和花籽都摆在台面。"
+        }
+      ]
+    },
+    {
+      "id": "cove-low-tide",
+      "island": "tidal-cove",
+      "label": "退潮听海",
+      "actor": "shell-elder",
+      "actions": [
+        {
+          "type": "move",
+          "anchor": "tidal-cove/tide-pool"
+        },
+        {
+          "type": "say",
+          "text": "石阶露出来了，趁退潮到海螺亭坐一会儿。"
+        }
+      ]
+    },
+    {
+      "id": "windmill-harvest",
+      "island": "windmill-meadow",
+      "label": "晚风收花",
+      "actor": "meadow-farmer",
+      "actions": [
+        {
+          "type": "move",
+          "anchor": "windmill-meadow/flower-shed"
+        },
+        {
+          "type": "say",
+          "text": "看天色怕要变风，先收一把薄荷晒在棚下。"
+        }
+      ]
     }
   ]
 }

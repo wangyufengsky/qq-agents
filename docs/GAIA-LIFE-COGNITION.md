@@ -73,7 +73,7 @@
 
 ### 个人计划和日历
 
-例如先保存“想去海边看看”，想好时间后再补上 `plan`。可单独填下一步 `nextStep`、地点 `placeId`、开始 `fromMs`、结束 `untilMs` 或条件 `condition`（`dry` 无雨、`rain` 有雨、`night-ferry` 夜船开放）。`appointmentId` 可关联[本人参与的约定](GAIA-SOCIETY.md#两人约见)。只是关联，改动一方的计划不会改变约定，对方也看不到私人的下一步。动作回执不自动完成目标。
+例如先保存“想去海边看看”，想好时间后再补上 `plan`。可单独填下一步 `nextStep`、地点 `placeId`、开始 `fromMs`、结束 `untilMs` 或条件 `condition`（`dry` 无雨、`rain` 有雨、`night-ferry` 夜船开放、`low-tide` 退潮开放）。`appointmentId` 可关联[本人参与的约定](GAIA-SOCIETY.md#两人约见)。只是关联，改动一方的计划不会改变约定，对方也看不到私人的下一步。动作回执不自动完成目标。
 
 `calendar` 默认列出尚未结束的个人计划和两人约定，可按 `fromMs`、`untilMs` 查询相交的窗口。世界钟用逻辑毫秒，含开始、不含结束，允许跨午夜，不设结束就一直保留。日历返回当前 `logicalMs` 和暂停状态。主人格已有的现实备忘另标 `clock=wall`，不会依据暂停中的世界钟推算现实日期。
 

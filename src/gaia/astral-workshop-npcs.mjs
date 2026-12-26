@@ -89,6 +89,14 @@ const slots = new Map([
   ["sea-poet", ["海边旅衣", "g"]],
   ["sea-botanist", ["采集手衣", "c"]],
   ["tail-bird", ["小尾鸟", "o"]],
+  ["spring-keeper", ["汤屋围裙", "9"]],
+  ["book-mender", ["修书马甲", "8"]],
+  ["glass-artisan", ["玻璃围裙", "t"]],
+  ["shell-elder", ["拾贝海衣", "m"]],
+  ["meadow-farmer", ["风车马甲", "b"]],
+  ["warm-cat", ["狸花猫", "s"]],
+  ["shell-gull", ["衔贝白鸥", "o"]],
+  ["tide-crab", ["潮池小蟹", "e"]],
 ]);
 const colors = ["roof", "leaf", "rose", "gold", "fabric", "sea-mid", "amber"];
 const content = loadAstralContent();

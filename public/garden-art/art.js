@@ -183,6 +183,9 @@ export function gardenIconFile(group, kind) {
       ["sea-blue-shell", "gift-shell-music-box.webp"],
       ["ocean-postcard-clip", "gift-watercolor-postcard.webp"],
       ["traveler-pin", "gift-clover-charm.webp"],
+      ["yuzu-bath-charm", "gift-scented-sachet.webp"],
+      ["driftwood-bookmark", "gift-pressed-bookmark.webp"],
+      ["sea-glass-chime", "gift-raindrop-bell.webp"],
     ]);
     const file = souvenirArt.get(kind);
     if (file) return file;

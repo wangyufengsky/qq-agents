@@ -2,6 +2,7 @@
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 import { CultivatedGardenClimate } from "./ecology-garden-climate.mjs";
 import {
+  archipelagoExpansion,
   postExpansion,
   routeAnchorIds,
   townExpansion,
@@ -64,6 +65,41 @@ const growth = {
     count: 1,
     label: "星光石灯",
     note: "守夜人登上星台，石灯落了第一缕星光",
+  },
+  "yuzu-tub": {
+    base: "hotspring-pool",
+    offset: [3, 1],
+    count: 2,
+    label: "汤池柚子灯",
+    note: "泉雾常暖，池边漂起柚香竹灯",
+  },
+  "book-chime": {
+    base: "book-ship",
+    offset: [-1, 1],
+    count: 2,
+    label: "船头海风铃",
+    note: "常客翻书，船头挂起海风铃",
+  },
+  "glass-lantern": {
+    base: "glass-kiln",
+    offset: [3, 1],
+    count: 2,
+    label: "海玻璃彩灯",
+    note: "窑火不歇，檐角缀起海玻璃灯",
+  },
+  "shell-cairn": {
+    base: "conch-gazebo",
+    offset: [2, 1],
+    count: 2,
+    label: "听潮贝壳堆",
+    note: "退潮听海，礁边叠起贝壳小堆",
+  },
+  "wind-pennant": {
+    base: "meadow-windmill",
+    offset: [3, 2],
+    count: 2,
+    label: "风车彩旗",
+    note: "风车常转，坡上扬起暖色彩旗",
   },
 };
 /** @typedef {keyof typeof growth} Growth */
@@ -391,11 +427,20 @@ function growthCount(db, place, kind) {
   );
 }
 
+/** @param {Db} db @param {Growth} kind */
+function growthTargetPlace(db, kind) {
+  if (kind === "starlight") return townExpansion(db)?.reef;
+  if (kind === "post-lantern") return postExpansion(db)?.place;
+  if (kind === "yuzu-tub") return archipelagoExpansion(db)?.hotspring;
+  if (kind === "book-chime") return archipelagoExpansion(db)?.bookshop;
+  if (kind === "glass-lantern") return archipelagoExpansion(db)?.kiln;
+  if (kind === "shell-cairn") return archipelagoExpansion(db)?.cove;
+  if (kind === "wind-pennant") return archipelagoExpansion(db)?.windmill;
+  return marketPlace(db);
+}
+
 /** @param {Db} db @param {string} place @param {number} at @param {Growth} [candidate] */
 export function settleAstralGrowth(db, place, at, candidate) {
-  const reef = townExpansion(db)?.reef === place;
-  const post = postExpansion(db)?.place === place;
-  if (!reef && !post && marketPlace(db) !== place) return;
   const board = astralBlueprintAt(db, place);
   if (!board) return;
   const grown = grownKinds(db, place);
@@ -406,8 +451,7 @@ export function settleAstralGrowth(db, place, at, candidate) {
   ).filter(
     (kind) =>
       !grown.includes(kind) &&
-      (kind === "starlight") === reef &&
-      (kind === "post-lantern") === post &&
+      growthTargetPlace(db, kind) === place &&
       growthCount(db, place, kind) >= growth[kind].count,
   );
   if (!eligible.length) return;
@@ -423,15 +467,7 @@ export function settleAstralGrowth(db, place, at, candidate) {
 
 /** @param {Db} db @param {string|undefined} place @param {Exclude<Growth,"basket">} kind @param {number} eventSeq @param {number} at */
 export function recordAstralGrowth(db, place, kind, eventSeq, at) {
-  if (
-    !place ||
-    (kind === "starlight"
-      ? townExpansion(db)?.reef
-      : kind === "post-lantern"
-        ? postExpansion(db)?.place
-        : marketPlace(db)) !== place
-  )
-    return;
+  if (!place || growthTargetPlace(db, kind) !== place) return;
   const count = growthCount(db, place, kind);
   if (count >= growth[kind].count) return;
   const cause = kind === "eave" ? Math.floor(at / DAY) : eventSeq;

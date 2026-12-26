@@ -55,6 +55,11 @@ const townSprites = {
     "..333..",
   ],
   starlight: ["...3...", "..232..", ".23332.", "..222..", "..111..", ".11111."],
+  "yuzu-tub": ["..111..", ".12321.", ".13331.", ".12221.", "..111.."],
+  "book-chime": ["...1...", "..111..", ".2.3.2.", ".2.3.2.", "...3..."],
+  "glass-lantern": ["..111..", ".12221.", ".12321.", ".12221.", "..111.."],
+  "shell-cairn": ["...3...", "..232..", ".12221.", "1111111"],
+  "wind-pennant": ["1......", "12223..", "1223...", "1......", "1......"],
 };
 const townColors = {
   flowers: ["#a0ccfa", "#7fa479", "#496e49"],
@@ -62,6 +67,11 @@ const townColors = {
   basket: ["#efb383", "#bb7c4a", "#734c36"],
   beacon: ["#664b46", "#a2e6db", "#fff0b6"],
   starlight: ["#666888", "#79b9dd", "#fff2ad"],
+  "yuzu-tub": ["#684b40", "#e59a4c", "#ecc77c"],
+  "book-chime": ["#a77c53", "#68bee8", "#c8f0ff"],
+  "glass-lantern": ["#462f26", "#68bee8", "#fff0b6"],
+  "shell-cairn": ["#bfa078", "#d68786", "#eee3c8"],
+  "wind-pennant": ["#684b40", "#d68786", "#ecc77c"],
 };
 const seasonalTints = {
   spring: "rgba(179,219,138,0.055)",
@@ -155,6 +165,8 @@ export function renderAstralPixelScene(
   const lights = [];
   const shore = [];
   const oven = blueprint.objects.find(({ ref }) => ref === "pastry-shop");
+  const pool = blueprint.objects.find(({ ref }) => ref === "hotspring-pool");
+  const kiln = blueprint.objects.find(({ ref }) => ref === "glass-kiln");
   const prefabs = new Map(
     blueprint.definitions.map((prefab) => [prefab.id, prefab]),
   );
@@ -205,6 +217,20 @@ export function renderAstralPixelScene(
       paint.fillStyle = "#e9e4d380";
       paint.fillRect(x + 13 + drift, y - 5 - drift * 2, 4, 2);
       paint.fillRect(x + 15 + drift, y - 8 - drift * 2, 3, 1);
+    }
+    if (atmosphere.season && pool) {
+      const [x, y] = tileCenter(pool.at);
+      const drift = ambient % 3;
+      paint.fillStyle = "#dff1eb70";
+      paint.fillRect(x + 12 + drift, y - 2 - drift * 2, 3, 2);
+      paint.fillRect(x + 26 - drift, y - 4 - drift * 2, 4, 1);
+    }
+    if (atmosphere.season && kiln) {
+      const [x, y] = tileCenter(kiln.at);
+      const drift = ambient % 3;
+      paint.fillStyle = "#e9e4d378";
+      paint.fillRect(x + 16 + drift, y - 7 - drift * 2, 4, 2);
+      paint.fillRect(x + 18 + drift, y - 10 - drift * 2, 3, 1);
     }
     for (const { kind, at } of atmosphere.growth ?? []) {
       const [x, y] = tileCenter(at);
@@ -304,10 +330,30 @@ export function renderAstralPixelScene(
     output.globalCompositeOperation = "lighter";
     const strength = phase === "night" ? 0.54 : 0.36;
     const grownLights = (atmosphere.growth ?? []).flatMap(({ kind, at }) => {
-      if (!["eave", "beacon", "starlight", "post-lantern"].includes(kind))
+      if (
+        ![
+          "eave",
+          "beacon",
+          "starlight",
+          "post-lantern",
+          "yuzu-tub",
+          "book-chime",
+          "glass-lantern",
+          "shell-cairn",
+        ].includes(kind)
+      )
         return [];
       const [x, y] = tileCenter(at);
-      return [{ x, y, radius: 11, kind: kind === "eave" ? "warm" : "star" }];
+      return [
+        {
+          x,
+          y,
+          radius: 11,
+          kind: ["eave", "yuzu-tub", "glass-lantern"].includes(kind)
+            ? "warm"
+            : "star",
+        },
+      ];
     });
     const lamps = gathering
       ? [
@@ -354,7 +400,7 @@ export function renderAstralPixelScene(
   }
   function draw(force = false) {
     const ambient =
-      atmosphere.season && (shore.length || oven)
+      atmosphere.season && (shore.length || oven || pool || kiln)
         ? Math.floor(elapsed / 900)
         : 0;
     const frames = tiles.map((tile) => {
@@ -477,7 +523,8 @@ export function renderAstralPixelScene(
         !(
           Array.isArray(place.litWindows) ||
           place.postOffice ||
-          id === "reef-plaque"
+          id === "reef-plaque" ||
+          id.endsWith("-plaque")
         )
       )
         continue;
@@ -748,7 +795,9 @@ export function renderAstralPixelScene(
         npc,
         [
           x + (npcOffsets.get(npc.id) ?? 0),
-          npc.state === "roost" && !npc.appearance ? y - 3 * tileSize : y,
+          npc.id === "tail-bird" && npc.state === "roost" && !npc.appearance
+            ? y - 3 * tileSize
+            : y,
         ],
         "npc",
       );

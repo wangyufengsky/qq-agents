@@ -3791,6 +3791,4319 @@
           "................"
         ]
       ]
+    },
+    {
+      "id": "hotspring-pool-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "....444444444444",
+          "...3333333333333",
+          "..43j334333333oo",
+          "..43333433333333",
+          "..43333aaaaaaaag",
+          "..44444aaaaaaaaa",
+          "..4444naannnnnnn",
+          "..4444naannnnnnn",
+          "..4333naangggggg",
+          ".cccccccannnnnnn",
+          ".bbbbbboannnnnnn",
+          "..4333noannnnnnn",
+          "..4333noannnnnnn"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "....444444444444",
+          "...33333333333oo",
+          "..43j33433333333",
+          "..4333343333333g",
+          "..43333aaaaaaaaa",
+          "..44444aaaaaaaaa",
+          "..4444naannnnnnn",
+          "..4444naannnnnnn",
+          "..4333naannngggg",
+          ".cccccccannnnnnn",
+          ".bbbbbboannnnnnn",
+          "..4333noannnnnnn",
+          "..4333noannnnnnn"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "....4444444444oo",
+          "...3333333333333",
+          "..43j3343333333g",
+          "..43333433333333",
+          "..43333aaaaaaaaa",
+          "..44444aaaaaaaaa",
+          "..4444naannnnnnn",
+          "..4444naannnnnnn",
+          "..4333naannnnngg",
+          ".cccccccannnnnnn",
+          ".bbbbbboannnnnnn",
+          "..4333noannnnnnn",
+          "..4333noannnnnnn"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "....444444444444",
+          "...3333333333333",
+          "..43j334333333oo",
+          "..43333433333333",
+          "..43333aaaaaaaat",
+          "..44444aaaaaaaaa",
+          "..4444maammmmmmm",
+          "..4444maammmmmmm",
+          "..4333maamtttttt",
+          ".cccccccammmmmmm",
+          ".bbbbbbuammmmmmm",
+          "..4333muammmmmmm",
+          "..4333muammmmmmm"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "....444444444444",
+          "...33333333333oo",
+          "..43j33433333333",
+          "..4333343333333t",
+          "..43333aaaaaaaaa",
+          "..44444aaaaaaaaa",
+          "..4444maammmmmmm",
+          "..4444maammmmmmm",
+          "..4333maammmtttt",
+          ".cccccccammmmmmm",
+          ".bbbbbbuammmmmmm",
+          "..4333muammmmmmm",
+          "..4333muammmmmmm"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "....4444444444oo",
+          "...3333333333333",
+          "..43j3343333333t",
+          "..43333433333333",
+          "..43333aaaaaaaaa",
+          "..44444aaaaaaaaa",
+          "..4444maammmmmmm",
+          "..4444maammmmmmm",
+          "..4333maammmmmtt",
+          ".cccccccammmmmmm",
+          ".bbbbbbuammmmmmm",
+          "..4333muammmmmmm",
+          "..4333muammmmmmm"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "hotspring-pool-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "44444444oo444444",
+          "3333333333i33333",
+          "333333333g333333",
+          "i333333333333333",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "ggnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn"
+        ],
+        [
+          "................",
+          "................",
+          "........oo......",
+          "4444444444i44444",
+          "333333333g333333",
+          "i333333333333333",
+          "3333333333333333",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "ggggnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "4444444444444444",
+          "i3333333oo333333",
+          "3333333333i33333",
+          "333333333g333333",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "ggggggnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "44444444oo444444",
+          "3333333333i33333",
+          "333333333t333333",
+          "i333333333333333",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "ttmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm"
+        ],
+        [
+          "................",
+          "................",
+          "........oo......",
+          "4444444444i44444",
+          "333333333t333333",
+          "i333333333333333",
+          "3333333333333333",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "ttttmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "4444444444444444",
+          "i3333333oo333333",
+          "3333333333i33333",
+          "333333333t333333",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "ttttttmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "hotspring-pool-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "444444444444....",
+          "3oo3333333334...",
+          "333i333333334...",
+          "33g3333333334...",
+          "aaaaaaaaa33334..",
+          "aaaaaaaaa33334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnsfnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334.."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "444444444444....",
+          "3333333333334...",
+          "3333333333334...",
+          "3oo3333333334...",
+          "aaaiaaaaa33334..",
+          "aagaaaaaa33334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnsfnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334.."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "444444444444....",
+          "3333333333334...",
+          "3oo3333333334...",
+          "333i333333334...",
+          "aagaaaaaa33334..",
+          "aaaaaaaaa33334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnsfnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334.."
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "444444444444....",
+          "3oo3333333334...",
+          "333i333333334...",
+          "33t3333333334...",
+          "aaaaaaaaa33334..",
+          "aaaaaaaaa33334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmsfmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334.."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "444444444444....",
+          "3333333333334...",
+          "3333333333334...",
+          "3oo3333333334...",
+          "aaaiaaaaa33334..",
+          "aataaaaaa33334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmsfmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334.."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "444444444444....",
+          "3333333333334...",
+          "3oo3333333334...",
+          "333i333333334...",
+          "aataaaaaa33334..",
+          "aaaaaaaaa33334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmsfmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334.."
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "hotspring-pool-0-1",
+      "frames": [
+        [
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..4333naannnnnoo",
+          "..4333naannnnnnn",
+          "..43333nnnnnnnnn",
+          "..43333nnnnnnnnn",
+          "..44333333333333",
+          "..44333333333333",
+          "...4333333333333",
+          "...4444444444444",
+          "...4455555555555",
+          "....444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..4333naannnnnno",
+          "..4333naannnnnnn",
+          "..43333nnnnnnnnn",
+          "..43333nnnnnnnnn",
+          "..44333333333333",
+          "..44333333333333",
+          "...4333333333333",
+          "...4444444444444",
+          "...4455555555555",
+          "....444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..4333naannnnnnn",
+          "..43333nnnnnnnnn",
+          "..43333nnnnnnnnn",
+          "..44333333333333",
+          "..44333333333333",
+          "...4333333333333",
+          "...4444444444444",
+          "...4455555555555",
+          "....444444444444",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..4333maammmmmuu",
+          "..4333maammmmmmm",
+          "..43333mmmmmmmmm",
+          "..43333mmmmmmmmm",
+          "..44333333333333",
+          "..44333333333333",
+          "...4333333333333",
+          "...4444444444444",
+          "...4455555555555",
+          "....444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..4333maammmmmmu",
+          "..4333maammmmmmm",
+          "..43333mmmmmmmmm",
+          "..43333mmmmmmmmm",
+          "..44333333333333",
+          "..44333333333333",
+          "...4333333333333",
+          "...4444444444444",
+          "...4455555555555",
+          "....444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..4333maammmmmmm",
+          "..43333mmmmmmmmm",
+          "..43333mmmmmmmmm",
+          "..44333333333333",
+          "..44333333333333",
+          "...4333333333333",
+          "...4444444444444",
+          "...4455555555555",
+          "....444444444444",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "hotspring-pool-1-1",
+      "frames": [
+        [
+          "nnnnnnnnnggggggg",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "oooonnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "3333333333333333",
+          "3333333333333333",
+          "3333333333333333",
+          "4444444444444444",
+          "5555555555555555",
+          "4444444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "nnnnnnnggggggggg",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "ooooonnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "3333333333333333",
+          "3333333333333333",
+          "3333333333333333",
+          "4444444444444444",
+          "5555555555555555",
+          "4444444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "nnnnnggggggggggn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "oooooonnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "nnnnnnnnnnnnnnnn",
+          "3333333333333333",
+          "3333333333333333",
+          "3333333333333333",
+          "4444444444444444",
+          "5555555555555555",
+          "4444444444444444",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "mmmmmmmmmttttttt",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "uuuummmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "3333333333333333",
+          "3333333333333333",
+          "3333333333333333",
+          "4444444444444444",
+          "5555555555555555",
+          "4444444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "mmmmmmmttttttttt",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "uuuuummmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "3333333333333333",
+          "3333333333333333",
+          "3333333333333333",
+          "4444444444444444",
+          "5555555555555555",
+          "4444444444444444",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "mmmmmttttttttttm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "uuuuuummmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "mmmmmmmmmmmmmmmm",
+          "3333333333333333",
+          "3333333333333333",
+          "3333333333333333",
+          "4444444444444444",
+          "5555555555555555",
+          "4444444444444444",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "hotspring-pool-2-1",
+      "frames": [
+        [
+          "gggnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnn33334..",
+          "nnnnnnnnn44444..",
+          "33333333444444..",
+          "33333333444444..",
+          "3333333333334...",
+          "4444444444444...",
+          "5555555555544...",
+          "444444444444....",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "gnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnn33334..",
+          "nnnnnnnnn44444..",
+          "33333333444444..",
+          "33333333444444..",
+          "3333333333334...",
+          "4444444444444...",
+          "5555555555544...",
+          "444444444444....",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnnn3334..",
+          "nnnnnnnnn33334..",
+          "nnnnnnnnn44444..",
+          "33333333444444..",
+          "33333333444444..",
+          "3333333333334...",
+          "4444444444444...",
+          "5555555555544...",
+          "444444444444....",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "tttmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmm33334..",
+          "mmmmmmmmm44444..",
+          "33333333444444..",
+          "33333333444444..",
+          "3333333333334...",
+          "4444444444444...",
+          "5555555555544...",
+          "444444444444....",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "tmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmm33334..",
+          "mmmmmmmmm44444..",
+          "33333333444444..",
+          "33333333444444..",
+          "3333333333334...",
+          "4444444444444...",
+          "5555555555544...",
+          "444444444444....",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmmm3334..",
+          "mmmmmmmmm33334..",
+          "mmmmmmmmm44444..",
+          "33333333444444..",
+          "33333333444444..",
+          "3333333333334...",
+          "4444444444444...",
+          "5555555555544...",
+          "444444444444....",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "hotspring-house-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "........ffffffff",
+          ".......qqaaaaaaa",
+          ".......qqaaaaaaa",
+          ".....99999999999",
+          ".....99999999999",
+          ".....99999999999",
+          ".....99999999999",
+          "..99999999999999",
+          "..99999999999999",
+          "..99999999999999",
+          "..99999999999999",
+          ".aaaaaaaaaaaaaaa",
+          ".aaaaaaaaaaaaaaa",
+          ".aaqqqqqqqqqqqqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "........ffffffff",
+          ".......qqaaaaaaa",
+          ".......qqaaaaaaa",
+          ".....99999999999",
+          ".....99999999999",
+          ".....99999999999",
+          ".....99999999999",
+          "..99999999999999",
+          "..99999999999999",
+          "..99999999999999",
+          "..99999999999999",
+          ".aaaaaaaaaaaaaaa",
+          ".aaaaaaaaaaaaaaa",
+          ".aaqqqqqqqqqqqqq"
+        ]
+      ]
+    },
+    {
+      "id": "hotspring-house-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "ffffffffffffffff",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "ffffffffffffffff",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "9999999999999999",
+          "aaaaaaaaaaaaaaaa",
+          "aaaaaaaaaaaaaaaa",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ]
+    },
+    {
+      "id": "hotspring-house-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "ffffffff........",
+          "aaaaaaaqq.......",
+          "aaaaaaaqq.......",
+          "99999999999.....",
+          "99999999999.....",
+          "99999999999.....",
+          "99999999999.....",
+          "99999999999999..",
+          "99999999999999..",
+          "99999999999999..",
+          "99999999999999..",
+          "aaaaaaaaaaaaaaa.",
+          "aaaaaaaaaaaaaaa.",
+          "qqqqqqqqqqqqqaa."
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "ffffffff........",
+          "aaaaaaaqq.......",
+          "aaaaaaaqq.......",
+          "99999999999.....",
+          "99999999999.....",
+          "99999999999.....",
+          "99999999999.....",
+          "99999999999999..",
+          "99999999999999..",
+          "99999999999999..",
+          "99999999999999..",
+          "aaaaaaaaaaaaaaa.",
+          "aaaaaaaaaaaaaaa.",
+          "qqqqqqqqqqqqqaa."
+        ]
+      ]
+    },
+    {
+      "id": "hotspring-house-0-1",
+      "frames": [
+        [
+          "....qq77777777qq",
+          "....qq77777777qq",
+          "....qqjjjjjjjjqq",
+          "....qqjjjjjjjjqq",
+          "....qqjii7iijjqq",
+          "....qqjidiiijjqq",
+          "....qqjiiiiijjqq",
+          "....qqj77777jjqq",
+          "....qqjiiiiijjqq",
+          "....qqjiiiiijjqq",
+          "....qqjjjjjjjjqq",
+          "....qqjjjjjjjjqq",
+          "....qqjjjjjjjjqq",
+          "...3333333333333",
+          "...4444444444444",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "....qq77777777qq",
+          "....qq77777777qq",
+          "....qqjjjjjjjjqq",
+          "....qqjjjjjjjjqq",
+          "....qqjff7ffjjqq",
+          "....qqjfsfffjjqq",
+          "....qqjfffffjjqq",
+          "....qqj77777jjqq",
+          "....qqjfffffjjqq",
+          "....qqjfffffjjqq",
+          "....qqjjjjjjjjqq",
+          "....qqjjjjjjjjqq",
+          "....qqjjjjjjjjqq",
+          "...3333333333333",
+          "...4444444444444",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "hotspring-house-1-1",
+      "frames": [
+        [
+          "7777777777777777",
+          "7777777777777777",
+          "jjjjjjjjjjjjjjjj",
+          "jqjqhhqhhqhhqjjj",
+          "jqjqhhqhhqhhqjjj",
+          "sssqhhqhhqhhqjjj",
+          "sisqhhqhhqhhqjjj",
+          "sssqhhqhhqhhqjjj",
+          "jjjqthqthqthqjjj",
+          "jjjq77777777qjjj",
+          "jjjq77777777qjjj",
+          "jjjq77777777qjjj",
+          "jjjq77777777qjjj",
+          "3333333333333333",
+          "4444444444444444",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "7777777777777777",
+          "7777777777777777",
+          "jjjjjjjjjjjjjjjj",
+          "jqjqhhqhhqhhqjjj",
+          "jqjqhhqhhqhhqjjj",
+          "fffqhhqhhqhhqjjj",
+          "fifqhhqhhqhhqjjj",
+          "fffqhhqhhqhhqjjj",
+          "jjjqthqthqthqjjj",
+          "jjjqssssssssqjjj",
+          "jjjqssssssssqjjj",
+          "jjjqssssssssqjjj",
+          "jjjqssssssssqjjj",
+          "3333333333333333",
+          "4444444444444444",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "hotspring-house-2-1",
+      "frames": [
+        [
+          "7qq7777777qq....",
+          "7qq7777777qq....",
+          "jqqjjjjjjjqq....",
+          "jqqjjjjjjjqq....",
+          "jqqjii7iijqq....",
+          "jqqjidiiijqq....",
+          "jqqjiiiiijqq....",
+          "jqqj77777jqq....",
+          "jqqjiiiiijqq....",
+          "jqqjiiiiijqq....",
+          "jqqjjjjjjjqq....",
+          "jqqjjjjjjjqq....",
+          "jqqjjjjjjjqq....",
+          "3333333333333...",
+          "4444444444444...",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "7qq7777777qq....",
+          "7qq7777777qq....",
+          "jqqjjjjjjjqq....",
+          "jqqjjjjjjjqq....",
+          "jqqjff7ffjqq....",
+          "jqqjfsfffjqq....",
+          "jqqjfffffjqq....",
+          "jqqj77777jqq....",
+          "jqqjfffffjqq....",
+          "jqqjfffffjqq....",
+          "jqqjjjjjjjqq....",
+          "jqqjjjjjjjqq....",
+          "jqqjjjjjjjqq....",
+          "3333333333333...",
+          "4444444444444...",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "pine-tree-0-0",
+      "frames": [
+        [
+          "................",
+          "..............bb",
+          "..............bb",
+          "..............bb",
+          "...........bcccc",
+          "...........bcccc",
+          "...........bbbbb",
+          "...........bbbbb",
+          ".......bbccccccc",
+          ".......bbccccccc",
+          ".......bbbbbbbbb",
+          ".......bbbbbbbbb",
+          ".......rrrrrrrrr",
+          "....bbcccccccccc",
+          "....bbcccccccccc",
+          "....bbbbbbbbbbbb"
+        ]
+      ]
+    },
+    {
+      "id": "pine-tree-1-0",
+      "frames": [
+        [
+          "................",
+          "bb..............",
+          "bb..............",
+          "bb..............",
+          "ccccb...........",
+          "ccccb...........",
+          "bbbbb...........",
+          "bbbbb...........",
+          "cccccccbb.......",
+          "cccccccbb.......",
+          "bbbbbbbbb.......",
+          "bbbbbbbbb.......",
+          "rrrrrrrrr.......",
+          "ccccccccccbb....",
+          "ccccccccccbb....",
+          "bbbbbbbbbbbb...."
+        ]
+      ]
+    },
+    {
+      "id": "pine-tree-0-1",
+      "frames": [
+        [
+          "....bbbbbbbbbbbb",
+          "....bbbbbbbbbbbb",
+          "....rrrrrrrrrrrr",
+          "....rrrrrrrrrrrr",
+          "..rrrrrrrrrrrrrr",
+          "..rrrrrrrrrrrrrr",
+          "..rrrrrrrrrrr766",
+          ".............766",
+          ".............766",
+          ".............766",
+          ".............766",
+          ".............766",
+          ".............766",
+          "...........55555",
+          "...........55555",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "pine-tree-1-1",
+      "frames": [
+        [
+          "bbbbbbbbbbbb....",
+          "bbbbbbbbbbbb....",
+          "rrrrrrrrrrrr....",
+          "rrrrrrrrrrrr....",
+          "rrrrrrrrrrrrrr..",
+          "rrrrrrrrrrrrrr..",
+          "7qqrrrrrrrrrrr..",
+          "7qq.............",
+          "7qq.............",
+          "7qq.............",
+          "7qq.............",
+          "7qq.............",
+          "7qq.............",
+          "55555...........",
+          "55555...........",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "book-ship-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........iiiiii",
+          "..........iijjjj",
+          "..........iijjjj",
+          "..........iiii8i",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........qqqqqqqq"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........iiiiii",
+          "..........iijjjj",
+          "..........iijjjj",
+          "..........iiii8i",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........qqqqqqqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........iiiiii",
+          "..........iijjjj",
+          "..........iijjjj",
+          "..........iiii8i",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........qqqqqqqq"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........iiiiii",
+          "..........iijjjj",
+          "..........iijjjj",
+          "..........iiii8i",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........hhhhhhhh",
+          "........qqqqqqqq"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-ship-1-0",
+      "frames": [
+        [
+          "................",
+          ".............q7.",
+          ".............77e",
+          ".............77e",
+          "............8778",
+          "..........8..77.",
+          "........8....77.",
+          "......8......77.",
+          "iiii8iiiiiiiiiii",
+          "jj8jjjjjjjjjjjjj",
+          "8jjjjjjjjjjjjjjj",
+          "iiiiiiiiiiiiiiii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ],
+        [
+          "................",
+          ".............q7.",
+          ".............77e",
+          ".............77e",
+          "............8778",
+          "..........8..77.",
+          "........8....77.",
+          "......8......77.",
+          "iiii8iiiiiiiiiii",
+          "jj8jjjjjjjjjjjjj",
+          "8jjjjjjjjjjjjjjj",
+          "iiiiiiiiiiiiiiii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          ".............q7.",
+          ".............77e",
+          ".............77e",
+          "............8778",
+          "..........8..77.",
+          "........8....77.",
+          "......8......77.",
+          "iiii8iiiiiiiiiii",
+          "jj8jjjjjjjjjjjjj",
+          "8jjjjjjjjjjjjjjj",
+          "iiiiiiiiiiiiiiii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ],
+        [
+          "................",
+          ".............q7.",
+          ".............77e",
+          ".............77e",
+          "............8778",
+          "..........8..77.",
+          "........8....77.",
+          "......8......77.",
+          "iiii8iiiiiiiiiii",
+          "jj8jjjjjjjjjjjjj",
+          "8jjjjjjjjjjjjjjj",
+          "iiiiiiiiiiiiiiii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-ship-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "eeeeeeeee.......",
+          "eeeeeeeeeeeeef..",
+          "eeeeeeeeeeeee...",
+          ".8..............",
+          "...8............",
+          ".....8..........",
+          "iiiiiii8iiiiiiii",
+          "jjjjjjjjj8jjjjii",
+          "jjjjjjjjjjj8jjii",
+          "iiiiiiiiiiiii8ii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ],
+        [
+          "................",
+          "................",
+          "eeeeeeeee.......",
+          "eeeeeeeee.......",
+          "eeeeeeeeeeeeef..",
+          ".8.......eeee...",
+          "...8............",
+          ".....8..........",
+          "iiiiiii8iiiiiiii",
+          "jjjjjjjjj8jjjjii",
+          "jjjjjjjjjjj8jjii",
+          "iiiiiiiiiiiii8ii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "eeeeeeeee.......",
+          "eeeeeeeeeeeeef..",
+          "eeeeeeeeeeeee...",
+          ".8..............",
+          "...8............",
+          ".....8..........",
+          "iiiiiii8iiiiiiii",
+          "jjjjjjjjj8jjjjii",
+          "jjjjjjjjjjj8jjii",
+          "iiiiiiiiiiiii8ii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ],
+        [
+          "................",
+          "................",
+          "eeeeeeeee.......",
+          "eeeeeeeee.......",
+          "eeeeeeeeeeeeef..",
+          ".8.......eeee...",
+          "...8............",
+          ".....8..........",
+          "iiiiiii8iiiiiiii",
+          "jjjjjjjjj8jjjjii",
+          "jjjjjjjjjjj8jjii",
+          "iiiiiiiiiiiii8ii",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "hhhhhhhhhhhhhhhh",
+          "qqqqqqqqqqqqqqqq"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-ship-3-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "hh..............",
+          "hh..............",
+          "hh..............",
+          "qq.............."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "hh..............",
+          "hh..............",
+          "hh..............",
+          "qq.............."
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "hh..............",
+          "hh..............",
+          "hh..............",
+          "qq.............."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "hh..............",
+          "hh..............",
+          "hh..............",
+          "qq.............."
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-ship-0-1",
+      "frames": [
+        [
+          "............6688",
+          "..88........6666",
+          ".6886.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          "....777777777777",
+          "....777777777777",
+          "....778888888888",
+          "....777777777777",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "..........qqqqqq",
+          "..........q55555",
+          "................"
+        ],
+        [
+          "............6688",
+          "..88........6666",
+          ".6886.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          "....777777777777",
+          "....777777777777",
+          "....778888888888",
+          "....777777777777",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "..........qqqqqq",
+          "..........q55555",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "............6688",
+          "..88........6666",
+          ".6886.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          "....777777777777",
+          "....777777777777",
+          "....778888888888",
+          "....777777777777",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "..........qqqqqq",
+          "..........q55555",
+          "................"
+        ],
+        [
+          "............6688",
+          "..88........6666",
+          ".6886.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          ".6666.......6666",
+          "....777777777777",
+          "....777777777777",
+          "....778888888888",
+          "....777777777777",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "......qqqqqqqqqq",
+          "..........qqqqqq",
+          "..........q55555",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-ship-1-1",
+      "frames": [
+        [
+          "8888888888888888",
+          "6666666666666666",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "qeqtqfqcqhqsqiqe",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "8888888888888888",
+          "6666666666666666",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "qeqtqfqcqhqsqiqe",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "8888888888888888",
+          "6666666666666666",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "qeqtqfqcqhqsqiqe",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "8888888888888888",
+          "6666666666666666",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "eettffcchhssiiee",
+          "qeqtqfqcqhqsqiqe",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-ship-2-1",
+      "frames": [
+        [
+          "8888888888888866",
+          "6666666666666666",
+          "ttdd99ff66qqqq66",
+          "ttdd99ff66quuq66",
+          "ttdd99ff66quuq66",
+          "qtqdq9qf66qqqq66",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "8888888888888866",
+          "6666666666666666",
+          "ttdd99ff66qqqq66",
+          "ttdd99ff66quuq66",
+          "ttdd99ff66quuq66",
+          "qtqdq9qf66qqqq66",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "8888888888888866",
+          "6666666666666666",
+          "ttdd99ff66qqqq66",
+          "ttdd99ff66qffq66",
+          "ttdd99ff66qffq66",
+          "qtqdq9qf66qqqq66",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "8888888888888866",
+          "6666666666666666",
+          "ttdd99ff66qqqq66",
+          "ttdd99ff66qffq66",
+          "ttdd99ff66qffq66",
+          "qtqdq9qf66qqqq66",
+          "7777777777777777",
+          "7777777777777777",
+          "8888888888888888",
+          "7777777777777777",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "qqqqqqqqqqqqqqqq",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-ship-3-1",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "..........q.....",
+          ".........sss....",
+          ".........sss....",
+          "777777777sss....",
+          "777777777777....",
+          "888888888877....",
+          "777777777777....",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqq..........",
+          "55555q..........",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "..........q.....",
+          ".........sss....",
+          ".........sss....",
+          "777777777sss....",
+          "777777777777....",
+          "888888888877....",
+          "777777777777....",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqq..........",
+          "55555q..........",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "..........q.....",
+          ".........fff....",
+          ".........fff....",
+          "777777777fff....",
+          "777777777777....",
+          "888888888877....",
+          "777777777777....",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqq..........",
+          "55555q..........",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "..........q.....",
+          ".........fff....",
+          ".........fff....",
+          "777777777fff....",
+          "777777777777....",
+          "888888888877....",
+          "777777777777....",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqqqqqq......",
+          "qqqqqq..........",
+          "55555q..........",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "book-rack-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          ".666666666666666",
+          ".666666666666666",
+          "..77.ti8iii..ei8",
+          "..77.ik8iii..ik8",
+          "..77.ii8iki..ii8",
+          "..77.ii8iii..ii8",
+          "..qqqqqqqqqqqii8",
+          "..77............",
+          "..77.66666666666",
+          "..77.6qeeeqttttq",
+          "..77.6qeeeqttttq",
+          "..77.66666666666",
+          "..55555555555555"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          ".666666666666666",
+          ".666666666666666",
+          "..77.ti8iii..ei8",
+          "..77.ik8iii..ik8",
+          "..77.ii8iki..ii8",
+          "..77.ii8iii..ii8",
+          "..qqqii8iiiqqqqq",
+          "..77............",
+          "..77.66666666666",
+          "..77.6qeeeqttttq",
+          "..77.6qeeeqttttq",
+          "..77.66666666666",
+          "..55555555555555"
+        ]
+      ],
+      "frameMs": 700
+    },
+    {
+      "id": "book-rack-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "666666666666666.",
+          "666666666666666.",
+          "iii..ti8iii.77..",
+          "iii..ik8iii.77..",
+          "iki..ii8iki.77..",
+          "iii..ii8iii.77..",
+          "iiiqqqqqqqqqqq..",
+          "............77..",
+          "66666666666.77..",
+          "fffqccccqq6.77..",
+          "fffqccccqq6.77..",
+          "66666666666.77..",
+          "55555555555555.."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "666666666666666.",
+          "666666666666666.",
+          "iii..ti8iii.77..",
+          "iii..ik8iii.77..",
+          "iki..ii8iki.77..",
+          "iii..ii8iii.77..",
+          "qqqqqii8iiiqqq..",
+          "............77..",
+          "66666666666.77..",
+          "fffqccccqq6.77..",
+          "fffqccccqq6.77..",
+          "66666666666.77..",
+          "55555555555555.."
+        ]
+      ],
+      "frameMs": 700
+    },
+    {
+      "id": "glass-kiln-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........333333",
+          "........88888888",
+          "........88888888",
+          "........88888888",
+          "......4444444444",
+          "......4444444444",
+          "......4444444444",
+          "....777777777777",
+          "....777777777777"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........333333",
+          "........88888888",
+          "........88888888",
+          "........88888888",
+          "......4444444444",
+          "......4444444444",
+          "......4444444444",
+          "....777777777777",
+          "....777777777777"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........333333",
+          "........88888888",
+          "........88888888",
+          "........88888888",
+          "......4444444444",
+          "......4444444444",
+          "......4444444444",
+          "....777777777777",
+          "....777777777777"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........333333",
+          "........88888888",
+          "........88888888",
+          "........88888888",
+          "......4444444444",
+          "......4444444444",
+          "......4444444444",
+          "....777777777777",
+          "....777777777777"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........333333",
+          "........88888888",
+          "........88888888",
+          "........88888888",
+          "......4444444444",
+          "......4444444444",
+          "......4444444444",
+          "....777777777777",
+          "....777777777777"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........333333",
+          "........88888888",
+          "........88888888",
+          "........88888888",
+          "......4444444444",
+          "......4444444444",
+          "......4444444444",
+          "....777777777777",
+          "....777777777777"
+        ]
+      ],
+      "frameMs": 450
+    },
+    {
+      "id": "glass-kiln-1-0",
+      "frames": [
+        [
+          "...qqqqoqqqqq...",
+          "...qqqqqqqqqq...",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "3333333333333333",
+          "8888888888888888",
+          "8888888888888888",
+          "8888888888888888",
+          "4444444444444444",
+          "4444444444444444",
+          "4444444444444444",
+          "7777777777777777",
+          "7777777777777777"
+        ],
+        [
+          "...qqqqqoqqqq...",
+          "...qqqqqqqqqq...",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "3333333333333333",
+          "8888888888888888",
+          "8888888888888888",
+          "8888888888888888",
+          "4444444444444444",
+          "4444444444444444",
+          "4444444444444444",
+          "7777777777777777",
+          "7777777777777777"
+        ],
+        [
+          "...qqqqqqoqqq...",
+          "...qqqqqqqqqq...",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "3333333333333333",
+          "8888888888888888",
+          "8888888888888888",
+          "8888888888888888",
+          "4444444444444444",
+          "4444444444444444",
+          "4444444444444444",
+          "7777777777777777",
+          "7777777777777777"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "...qqqqsqqqqq...",
+          "...qqqqqqqqqq...",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "3333333333333333",
+          "8888888888888888",
+          "8888888888888888",
+          "8888888888888888",
+          "4444444444444444",
+          "4444444444444444",
+          "4444444444444444",
+          "7777777777777777",
+          "7777777777777777"
+        ],
+        [
+          "...qqqqqsqqqq...",
+          "...qqqqqqqqqq...",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "3333333333333333",
+          "8888888888888888",
+          "8888888888888888",
+          "8888888888888888",
+          "4444444444444444",
+          "4444444444444444",
+          "4444444444444444",
+          "7777777777777777",
+          "7777777777777777"
+        ],
+        [
+          "...qqqqqqsqqq...",
+          "...qqqqqqqqqq...",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "....43344444....",
+          "3333333333333333",
+          "8888888888888888",
+          "8888888888888888",
+          "8888888888888888",
+          "4444444444444444",
+          "4444444444444444",
+          "4444444444444444",
+          "7777777777777777",
+          "7777777777777777"
+        ]
+      ],
+      "frameMs": 450
+    },
+    {
+      "id": "glass-kiln-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "4444444444......",
+          "4444444444......",
+          "4444444444......",
+          "777777777777....",
+          "777777777777...."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "4444444444......",
+          "4444444444......",
+          "4444444444......",
+          "777777777777....",
+          "777777777777...."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "4444444444......",
+          "4444444444......",
+          "4444444444......",
+          "777777777777....",
+          "777777777777...."
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "4444444444......",
+          "4444444444......",
+          "4444444444......",
+          "777777777777....",
+          "777777777777...."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "4444444444......",
+          "4444444444......",
+          "4444444444......",
+          "777777777777....",
+          "777777777777...."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "333333..........",
+          "4444444444......",
+          "4444444444......",
+          "4444444444......",
+          "777777777777....",
+          "777777777777...."
+        ]
+      ],
+      "frameMs": 450
+    },
+    {
+      "id": "glass-kiln-0-1",
+      "frames": [
+        [
+          ".....44444444444",
+          ".....44444444444",
+          ".....3j33333j333",
+          ".....333ut333333",
+          ".....333tt3gg333",
+          ".....33jtt3ggj33",
+          ".....33666666633",
+          ".....33666666633",
+          ".....3j33333j333",
+          ".....33333333333",
+          ".....33333333333",
+          ".....33j33333j33",
+          ".....33333333333",
+          "....444444444444",
+          "....555555555555",
+          "................"
+        ],
+        [
+          ".....44444444444",
+          ".....44444444444",
+          ".....3j33333j333",
+          ".....333ut333333",
+          ".....333tt3gg333",
+          ".....33jtt3ggj33",
+          ".....33666666633",
+          ".....33666666633",
+          ".....3j33333j333",
+          ".....33333333333",
+          ".....33333333333",
+          ".....33j33333j33",
+          ".....33333333333",
+          "....444444444444",
+          "....555555555555",
+          "................"
+        ],
+        [
+          ".....44444444444",
+          ".....44444444444",
+          ".....3j33333j333",
+          ".....333ut333333",
+          ".....333tt3gg333",
+          ".....33jtt3ggj33",
+          ".....33666666633",
+          ".....33666666633",
+          ".....3j33333j333",
+          ".....33333333333",
+          ".....33333333333",
+          ".....33j33333j33",
+          ".....33333333333",
+          "....444444444444",
+          "....555555555555",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          ".....44444444444",
+          ".....44444444444",
+          ".....3j33333j333",
+          ".....333ut333333",
+          ".....333tt3gg333",
+          ".....33jtt3ggj33",
+          ".....33666666633",
+          ".....33666666633",
+          ".....3j33333j333",
+          ".....33333333333",
+          ".....33333333333",
+          ".....33j33333j33",
+          ".....33333333333",
+          "....444444444444",
+          "....555555555555",
+          "................"
+        ],
+        [
+          ".....44444444444",
+          ".....44444444444",
+          ".....3j33333j333",
+          ".....333ut333333",
+          ".....333tt3gg333",
+          ".....33jtt3ggj33",
+          ".....33666666633",
+          ".....33666666633",
+          ".....3j33333j333",
+          ".....33333333333",
+          ".....33333333333",
+          ".....33j33333j33",
+          ".....33333333333",
+          "....444444444444",
+          "....555555555555",
+          "................"
+        ],
+        [
+          ".....44444444444",
+          ".....44444444444",
+          ".....3j33333j333",
+          ".....333ut333333",
+          ".....333tt3gg333",
+          ".....33jtt3ggj33",
+          ".....33666666633",
+          ".....33666666633",
+          ".....3j33333j333",
+          ".....33333333333",
+          ".....33333333333",
+          ".....33j33333j33",
+          ".....33333333333",
+          "....444444444444",
+          "....555555555555",
+          "................"
+        ]
+      ],
+      "frameMs": 450
+    },
+    {
+      "id": "glass-kiln-1-1",
+      "frames": [
+        [
+          "4444444444444444",
+          "4444444444444444",
+          "33j33333j33333j3",
+          "qqqqqqqqqqqqqqqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvssssssssssvqq",
+          "qqvssffffffssvqq",
+          "qqvssffffffssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "4444444444444444",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "4444444444444444",
+          "4444444444444444",
+          "33j33333j33333j3",
+          "qqqqqqqqqqqqqqqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqveeeeeeeeeevqq",
+          "qqveeeeeeeeeevqq",
+          "qqveesssssseevqq",
+          "qqveesiiiiseevqq",
+          "qqveesiiiiseevqq",
+          "qqveesiiiiseevqq",
+          "qqveesssssseevqq",
+          "4444444444444444",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "4444444444444444",
+          "4444444444444444",
+          "33j33333j33333j3",
+          "qqqqqqqqqqqqqqqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvssssssssssvqq",
+          "qqvssffffffssvqq",
+          "qqvssffffffssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "4444444444444444",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "4444444444444444",
+          "4444444444444444",
+          "33j33333j33333j3",
+          "qqqqqqqqqqqqqqqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvssssssssssvqq",
+          "qqvssffffffssvqq",
+          "qqvssffffffssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "4444444444444444",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "4444444444444444",
+          "4444444444444444",
+          "33j33333j33333j3",
+          "qqqqqqqqqqqqqqqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqveeeeeeeeeevqq",
+          "qqveeeeeeeeeevqq",
+          "qqveesssssseevqq",
+          "qqveesiiiiseevqq",
+          "qqveesiiiiseevqq",
+          "qqveesiiiiseevqq",
+          "qqveesssssseevqq",
+          "4444444444444444",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "4444444444444444",
+          "4444444444444444",
+          "33j33333j33333j3",
+          "qqqqqqqqqqqqqqqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvvvvvvvvvvvvqq",
+          "qqvssssssssssvqq",
+          "qqvssffffffssvqq",
+          "qqvssffffffssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "qqvssfiiiifssvqq",
+          "4444444444444444",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "frameMs": 450
+    },
+    {
+      "id": "glass-kiln-2-1",
+      "frames": [
+        [
+          "44444444444.....",
+          "44444444444.....",
+          "3333j333333.....",
+          "333gg3ut333.....",
+          "333gg3tt333.....",
+          "333ggjtt333.....",
+          "33666666633.....",
+          "33666666633.....",
+          "3333j333333.....",
+          "33333333333.....",
+          "33333333333.....",
+          "33333j33333.....",
+          "33333333333.....",
+          "444444444444....",
+          "555555555555....",
+          "................"
+        ],
+        [
+          "44444444444.....",
+          "44444444444.....",
+          "3333j333333.....",
+          "333gg3ut333.....",
+          "333gg3tt333.....",
+          "333ggjtt333.....",
+          "33666666633.....",
+          "33666666633.....",
+          "3333j333333.....",
+          "33333333333.....",
+          "33333333333.....",
+          "33333j33333.....",
+          "33333333333.....",
+          "444444444444....",
+          "555555555555....",
+          "................"
+        ],
+        [
+          "44444444444.....",
+          "44444444444.....",
+          "3333j333333.....",
+          "333gg3ut333.....",
+          "333gg3tt333.....",
+          "333ggjtt333.....",
+          "33666666633.....",
+          "33666666633.....",
+          "3333j333333.....",
+          "33333333333.....",
+          "33333333333.....",
+          "33333j33333.....",
+          "33333333333.....",
+          "444444444444....",
+          "555555555555....",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "44444444444.....",
+          "44444444444.....",
+          "3333j333333.....",
+          "333gg3ut333.....",
+          "333gg3tt333.....",
+          "333ggjtt333.....",
+          "33666666633.....",
+          "33666666633.....",
+          "3333j333333.....",
+          "33333333333.....",
+          "33333333333.....",
+          "33333j33333.....",
+          "33333333333.....",
+          "444444444444....",
+          "555555555555....",
+          "................"
+        ],
+        [
+          "44444444444.....",
+          "44444444444.....",
+          "3333j333333.....",
+          "333gg3ut333.....",
+          "333gg3tt333.....",
+          "333ggjtt333.....",
+          "33666666633.....",
+          "33666666633.....",
+          "3333j333333.....",
+          "33333333333.....",
+          "33333333333.....",
+          "33333j33333.....",
+          "33333333333.....",
+          "444444444444....",
+          "555555555555....",
+          "................"
+        ],
+        [
+          "44444444444.....",
+          "44444444444.....",
+          "3333j333333.....",
+          "333gg3ut333.....",
+          "333gg3tt333.....",
+          "333ggjtt333.....",
+          "33666666633.....",
+          "33666666633.....",
+          "3333j333333.....",
+          "33333333333.....",
+          "33333333333.....",
+          "33333j33333.....",
+          "33333333333.....",
+          "444444444444....",
+          "555555555555....",
+          "................"
+        ]
+      ],
+      "frameMs": 450
+    },
+    {
+      "id": "chime-rack-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          ".666666666666666",
+          ".666666666666666",
+          "..77..8...8...8.",
+          "..77..ut...ug.uu",
+          "..77..tt...gg.uu",
+          "..77..tt...gg.uu",
+          "..77..tt...gg.uu",
+          "..77..i....gg.i.",
+          "..77.......i....",
+          "..77............",
+          "..77............",
+          "..77............",
+          "..55555555555555",
+          "..55555555555555"
+        ],
+        [
+          "................",
+          "................",
+          ".666666666666666",
+          ".666666666666666",
+          "..77..8...8...8.",
+          "..77...ut.ug...u",
+          "..77...tt.gg...u",
+          "..77...tt.gg...u",
+          "..77...tt.gg...u",
+          "..77...i..gg...i",
+          "..77......i.....",
+          "..77............",
+          "..77............",
+          "..77............",
+          "..55555555555555",
+          "..55555555555555"
+        ]
+      ],
+      "frameMs": 600
+    },
+    {
+      "id": "chime-rack-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "666666666666666.",
+          "666666666666666.",
+          "..8...8...8.77..",
+          "...uo.ut...ug7..",
+          "...oo.tt...gg7..",
+          "...oo.tt...gg7..",
+          "...oo.tt...gg7..",
+          "...oo.i....gg7..",
+          "...i.......i77..",
+          "............77..",
+          "............77..",
+          "............77..",
+          "55555555555555..",
+          "55555555555555.."
+        ],
+        [
+          "................",
+          "................",
+          "666666666666666.",
+          "666666666666666.",
+          "..8...8...8.77..",
+          "u.uo...ut.ug77..",
+          "u.oo...tt.gg77..",
+          "u.oo...tt.gg77..",
+          "u.oo...tt.gg77..",
+          "..oo...i..gg77..",
+          "..i.......i.77..",
+          "............77..",
+          "............77..",
+          "............77..",
+          "55555555555555..",
+          "55555555555555.."
+        ]
+      ],
+      "frameMs": 600
+    },
+    {
+      "id": "conch-gazebo-0-0",
+      "frames": [
+        [
+          "..............ff",
+          "..........ooooff",
+          "..........oooooo",
+          "..........oooooo",
+          "......iiiiiiiiii",
+          "......niiiiiniii",
+          "......niiiiiniii",
+          "......niiiiiniii",
+          "...jjjnjjjjjnjjj",
+          "...jjjnjjjjjnjjj",
+          "...jjjnjjjjjnjjj",
+          "...jjjnjjjjjnjjj",
+          ".gggggngggggnggg",
+          ".gggggngggggnggg",
+          ".gggggngggggnggg",
+          ".ggggggggggggggg"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "..............uu",
+          "..........oooouu",
+          "..........oooooo",
+          "..........oooooo",
+          "......iiiiiiiiii",
+          "......niiiiiniii",
+          "......niiiiiniii",
+          "......niiiiiniii",
+          "...jjjnjjjjjnjjj",
+          "...jjjnjjjjjnjjj",
+          "...jjjnjjjjjnjjj",
+          "...jjjnjjjjjnjjj",
+          ".gggggngggggnggg",
+          ".gggggngggggnggg",
+          ".gggggngggggnggg",
+          ".ggggggggggggggg"
+        ]
+      ]
+    },
+    {
+      "id": "conch-gazebo-1-0",
+      "frames": [
+        [
+          "ff..............",
+          "ffoooo..........",
+          "oooooo..........",
+          "oooooo..........",
+          "iiiiiiiiii......",
+          "iiniiiiini......",
+          "iiniiiiini......",
+          "iiniiiiini......",
+          "jjnjjjjjnjjjj...",
+          "jjnjjjjjnjjjj...",
+          "jjnjjjjjnjjjj...",
+          "jjnjjjjjnjjjj...",
+          "ggngggggngggggg.",
+          "ggngggggngggggg.",
+          "ggngggggngggggg.",
+          "ggggggggggggggg."
+        ]
+      ],
+      "nightFrames": [
+        [
+          "uu..............",
+          "uuoooo..........",
+          "oooooo..........",
+          "oooooo..........",
+          "iiiiiiiiii......",
+          "iiniiiiini......",
+          "iiniiiiini......",
+          "iiniiiiini......",
+          "jjnjjjjjnjjjj...",
+          "jjnjjjjjnjjjj...",
+          "jjnjjjjjnjjjj...",
+          "jjnjjjjjnjjjj...",
+          "ggngggggngggggg.",
+          "ggngggggngggggg.",
+          "ggngggggngggggg.",
+          "ggggggggggggggg."
+        ]
+      ]
+    },
+    {
+      "id": "conch-gazebo-0-1",
+      "frames": [
+        [
+          "....jj..........",
+          "....jj........tt",
+          "....jj........ti",
+          "....jj........tt",
+          "....jj........tt",
+          "....jj..........",
+          "....jj..........",
+          "....jj6666666666",
+          "....jj6666666666",
+          "....jj8888888888",
+          "....jj8888888888",
+          "....jj..........",
+          "..33333333333333",
+          "..33333333333333",
+          "..44444444444444",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "....jj..........",
+          "....jj........uu",
+          "....jj........ui",
+          "....jj........uu",
+          "....jj........uu",
+          "....jj..........",
+          "....jj..........",
+          "....jj6666666666",
+          "....jj6666666666",
+          "....jj8888888888",
+          "....jj8888888888",
+          "....jj..........",
+          "..33333333333333",
+          "..33333333333333",
+          "..44444444444444",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "conch-gazebo-1-1",
+      "frames": [
+        [
+          "k.........jj....",
+          "tt........jj....",
+          "tt........jj....",
+          "tt........jj....",
+          "tt........jj....",
+          "..........jj....",
+          "..........jj....",
+          "6666666666jj....",
+          "6666666666jj....",
+          "8888888888jj....",
+          "8888888888jj....",
+          "..........jj....",
+          "33333333333333..",
+          "33333333333333..",
+          "44444444444444..",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "k.........jj....",
+          "uu........jj....",
+          "uu........jj....",
+          "uu........jj....",
+          "uu........jj....",
+          "..........jj....",
+          "..........jj....",
+          "6666666666jj....",
+          "6666666666jj....",
+          "8888888888jj....",
+          "8888888888jj....",
+          "..........jj....",
+          "33333333333333..",
+          "33333333333333..",
+          "44444444444444..",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tide-pool-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          ".....44444444444",
+          ".....44444444444",
+          "...4444444444444",
+          "...4333333333333",
+          "...431nnnnnnnnnn",
+          "...431nnnnnnnnnn",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntuuuuutt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttttttg",
+          "...431nntttttttt"
+        ],
+        [
+          "................",
+          "................",
+          ".....44444444444",
+          ".....44444444444",
+          "...4444444444444",
+          "...4333333333333",
+          "...431nnnnnnnnnn",
+          "...431nnnnnnnnnn",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttuuuuu",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttttttg"
+        ]
+      ],
+      "frameMs": 650
+    },
+    {
+      "id": "tide-pool-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "44444444444.....",
+          "44444444444.....",
+          "4444444444444...",
+          "3333333333334...",
+          "nnnnnnnnnn334...",
+          "nnnnnnnnnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttfittnnp34...",
+          "ttttffttnnp34...",
+          "ttttttttnnp34...",
+          "gtttttttnnp34...",
+          "ttttttttnnp34..."
+        ],
+        [
+          "................",
+          "................",
+          "44444444444.....",
+          "44444444444.....",
+          "4444444444444...",
+          "3333333333334...",
+          "nnnnnnnnnn334...",
+          "nnnnnnnnnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttfittnnp34...",
+          "ttttffttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "gtttttttnnp34..."
+        ]
+      ],
+      "frameMs": 650
+    },
+    {
+      "id": "tide-pool-0-1",
+      "frames": [
+        [
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntteeettt",
+          "...431nntteiettt",
+          "...431nntteeettt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...433nnnnnnnnnn",
+          "...433nnnnnnnnnn",
+          "...4333333333333",
+          "...4444444444444",
+          ".....45555555555",
+          ".....44444444444",
+          "................",
+          "................"
+        ],
+        [
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntteeettt",
+          "...431nntteietoo",
+          "...431nntteeettt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...431nntttttttt",
+          "...433nnnnnnnnnn",
+          "...433nnnnnnnnnn",
+          "...4333333333333",
+          "...4444444444444",
+          ".....45555555555",
+          ".....44444444444",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 650
+    },
+    {
+      "id": "tide-pool-1-1",
+      "frames": [
+        [
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "oooooottnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnn334...",
+          "nnnnnnnnnn334...",
+          "nnnnnnnnnn334...",
+          "3333333333334...",
+          "4444444444444...",
+          "55555555554.....",
+          "44444444444.....",
+          "................",
+          "................"
+        ],
+        [
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "oooottttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnnp34...",
+          "ttttttttnn334...",
+          "nnnnnnnnnn334...",
+          "nnnnnnnnnn334...",
+          "3333333333334...",
+          "4444444444444...",
+          "55555555554.....",
+          "44444444444.....",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 650
+    },
+    {
+      "id": "meadow-windmill-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........iijiij",
+          "..........iiiiii"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..............ii",
+          ".............ii.",
+          ".............iii",
+          "............77.i",
+          "..............7i",
+          "..............77",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..........iijiij",
+          "..........iiiiii"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..............ii",
+          ".............ii.",
+          ".............iii",
+          "............77.i",
+          "..............7i",
+          "..............77",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "........7iii....",
+          "........7iii....",
+          "........7iij....",
+          "........7iii....",
+          "........7iii....",
+          "...999997iij9...",
+          "...999997iii9...",
+          "...999997iii9...",
+          "...999997iij9...",
+          ".aaaaaaa7iiiaaa.",
+          ".aaaaaaa7iiiaaa.",
+          "iijiijii7iijaaa.",
+          "iiiiiiqqqqiiaaa."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "....i...........",
+          "..iii...........",
+          ".7ii.j..........",
+          ".7.ii.i.........",
+          "..7.iij.........",
+          "...7ii9i99999...",
+          "...79iii99999...",
+          "...97ii9j9999...",
+          "...979iii9999...",
+          ".aaaa7iiaijaaaa.",
+          ".aaaa7aiiiiaaaa7",
+          ".aaaaa77iiaia77i",
+          ".aaaaiqqqqi77ii."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............7",
+          "...............7",
+          "..............7.",
+          "j..99999999997.i",
+          "ii.99999999997ii",
+          "i.ji999999997.ii",
+          "iii9ij9999997ii.",
+          ".iiiiaiiaaa7aiii",
+          "77aiiiijiaa7iiai",
+          ".a77aiiiai7aiij.",
+          ".aaa77qqqqaiiai."
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "........7iii....",
+          "........7iii....",
+          "........7iij....",
+          "........7iii....",
+          "........7iii....",
+          "...999997iij9...",
+          "...999997iii9...",
+          "...999997iii9...",
+          "...999997iij9...",
+          ".aaaaaaa7iiiaaa.",
+          ".aaaaaaa7iiiaaa.",
+          "iijiijii7iijaaa.",
+          "iiiiiiqqqqiiaaa."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "....i...........",
+          "..iii...........",
+          ".7ii.j..........",
+          ".7.ii.i.........",
+          "..7.iij.........",
+          "...7ii9i99999...",
+          "...79iii99999...",
+          "...97ii9j9999...",
+          "...979iii9999...",
+          ".aaaa7iiaijaaaa.",
+          ".aaaa7aiiiiaaaa7",
+          ".aaaaa77iiaia77i",
+          ".aaaaiqqqqi77ii."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............7",
+          "...............7",
+          "..............7.",
+          "j..99999999997.i",
+          "ii.99999999997ii",
+          "i.ji999999997.ii",
+          "iii9ij9999997ii.",
+          ".iiiiaiiaaa7aiii",
+          "77aiiiijiaa7iiai",
+          ".a77aiiiai7aiij.",
+          ".aaa77qqqqaiiai."
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-2-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "....7...........",
+          "..77i...........",
+          ".7ii.i..........",
+          "7iiiii..........",
+          "i.iji...........",
+          "iiii............"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "ii..............",
+          "iii.............",
+          "i.i.............",
+          ".j..............",
+          "i...............",
+          "j...............",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "....7...........",
+          "..77i...........",
+          ".7ii.i..........",
+          "7iiiii..........",
+          "i.iji...........",
+          "iiii............"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "ii..............",
+          "iii.............",
+          "i.i.............",
+          ".j..............",
+          "i...............",
+          "j...............",
+          "................",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-0-1",
+      "frames": [
+        [
+          "..........iiiiii",
+          "..........777777",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............j"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "..............ij",
+          ".............jii",
+          "...........iii.i",
+          "...........ii.i7",
+          "............ii7.",
+          "............77..",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............j"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............j",
+          "..............i.",
+          "..............ii",
+          "...............i",
+          "................",
+          "................",
+          "...............j"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "..........iiiiii",
+          "..........777777",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............j"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "..............ij",
+          ".............jii",
+          "...........iii.i",
+          "...........ii.i7",
+          "............ii7.",
+          "............77..",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............j"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "...............j",
+          "..............i.",
+          "..............ii",
+          "...............i",
+          "................",
+          "................",
+          "...............j"
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-1-1",
+      "frames": [
+        [
+          "iiiiiiqffqiiaaa.",
+          "777777qffq777777",
+          ".iiiiiqqqqiiiiii",
+          ".iiiiiii7iiiiiii",
+          ".iiiijii7iijiiji",
+          ".iiiiiii7iiiiii.",
+          ".iiiiiii7iiiiii.",
+          ".iiiijii7iiiiii.",
+          ".iiiiiii7iiiiii.",
+          ".6666iii7666666.",
+          ".6666jii7666666.",
+          ".iiiiiii7tiiiii.",
+          ".iiiiiii7tiiiii.",
+          ".iiiijii7tiiiii.",
+          ".iiiiiii7tiiiii.",
+          "jjjjjiii7jjjjjjj"
+        ],
+        [
+          ".aaaiiqffq7iiaii",
+          ".ijiiiqffqiiiiji",
+          "iiiiiiqqqqiiiii.",
+          "iiiii7iii7iijii.",
+          ".ii77iiiii7iiii.",
+          "i77iiiiiiii7iii.",
+          "7iiiiiiiiii7iii.",
+          ".iiiiiiijiii7ii.",
+          ".iiiiiiiiiii7ii.",
+          ".66666666ii6i76.",
+          ".666666666jii76.",
+          ".iiiiittttiiii7.",
+          ".iiiiittttijiii7",
+          ".iiiiittttiiiii7",
+          ".iiiiittttiiiii.",
+          "jjjjjjjjjjjjjjjj"
+        ],
+        [
+          ".aaaa7qffqiiaia.",
+          ".iiiiiqffqiiiii.",
+          ".iiijiqqqq7iiii.",
+          ".iiiiii7iii7iii.",
+          ".ijiii77iiii77i.",
+          ".iiiii7iiiiiii77",
+          ".iiii7iiiiiiiiii",
+          ".jiii7iiiiiijii.",
+          "iiii7iiiiiiiiiii",
+          ".ii676666666666j",
+          "ii6766666666666.",
+          "ii7iiittttiiiii.",
+          "i7iiiittttiiiii.",
+          ".7iiiittttiiiii.",
+          ".iiiiittttiiiii.",
+          "jjjjjjjjjjjjjjjj"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "iiiiiiqffqiiaaa.",
+          "777777qffq777777",
+          ".iiiiiqqqqiiiiii",
+          ".iiiiiii7iiiiiii",
+          ".iiiijii7iijiiji",
+          ".iiiiiii7iiiiii.",
+          ".iiiiiii7iiiiii.",
+          ".iiiijii7iiiiii.",
+          ".iiiiiii7iiiiii.",
+          ".6666iii7666666.",
+          ".6666jii7666666.",
+          ".iiiiiii7fiiiii.",
+          ".iiiiiii7fiiiii.",
+          ".iiiijii7fiiiii.",
+          ".iiiiiii7fiiiii.",
+          "jjjjjiii7jjjjjjj"
+        ],
+        [
+          ".aaaiiqffq7iiaii",
+          ".ijiiiqffqiiiiji",
+          "iiiiiiqqqqiiiii.",
+          "iiiii7iii7iijii.",
+          ".ii77iiiii7iiii.",
+          "i77iiiiiiii7iii.",
+          "7iiiiiiiiii7iii.",
+          ".iiiiiiijiii7ii.",
+          ".iiiiiiiiiii7ii.",
+          ".66666666ii6i76.",
+          ".666666666jii76.",
+          ".iiiiiffffiiii7.",
+          ".iiiiiffffijiii7",
+          ".iiiiiffffiiiii7",
+          ".iiiiiffffiiiii.",
+          "jjjjjjjjjjjjjjjj"
+        ],
+        [
+          ".aaaa7qffqiiaia.",
+          ".iiiiiqffqiiiii.",
+          ".iiijiqqqq7iiii.",
+          ".iiiiii7iii7iii.",
+          ".ijiii77iiii77i.",
+          ".iiiii7iiiiiii77",
+          ".iiii7iiiiiiiiii",
+          ".jiii7iiiiiijii.",
+          "iiii7iiiiiiiiiii",
+          ".ii676666666666j",
+          "ii6766666666666.",
+          "ii7iiiffffiiiii.",
+          "i7iiiiffffiiiii.",
+          ".7iiiiffffiiiii.",
+          ".iiiiiffffiiiii.",
+          "jjjjjjjjjjjjjjjj"
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-2-1",
+      "frames": [
+        [
+          "................",
+          "7777777.........",
+          "iiiiiii.........",
+          "iiiiiii.........",
+          "ijiijii.........",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "j..............."
+        ],
+        [
+          "ij..............",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "j..............."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "77..............",
+          "ii7.............",
+          "i.i77...........",
+          "ii.ii...........",
+          ".jii............",
+          "..ii............",
+          "................",
+          "................",
+          "................",
+          "j..............."
+        ]
+      ],
+      "nightFrames": [
+        [
+          "................",
+          "7777777.........",
+          "iiiiiii.........",
+          "iiiiiii.........",
+          "ijiijii.........",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "j..............."
+        ],
+        [
+          "ij..............",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "j..............."
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "77..............",
+          "ii7.............",
+          "i.i77...........",
+          "ii.ii...........",
+          ".jii............",
+          "..ii............",
+          "................",
+          "................",
+          "................",
+          "j..............."
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-0-2",
+      "frames": [
+        [
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............6",
+          "...............6",
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............j",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          ".............555",
+          "................"
+        ],
+        [
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............6",
+          "...............6",
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............j",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          ".............555",
+          "................"
+        ],
+        [
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............6",
+          "...............6",
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............j",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          ".............555",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............6",
+          "...............6",
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............j",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          ".............555",
+          "................"
+        ],
+        [
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............6",
+          "...............6",
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............j",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          ".............555",
+          "................"
+        ],
+        [
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............6",
+          "...............6",
+          "...............j",
+          "...............j",
+          "...............j",
+          "...............j",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          "..............33",
+          ".............555",
+          "................"
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-1-2",
+      "frames": [
+        [
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "6666666666666666",
+          "6666666666666666",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjj777777jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "333337qqqq733333",
+          "333337qqqf733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "6666666666666666",
+          "6666666666666666",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjj777777jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "333337qqqq733333",
+          "333337qqqf733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "6666666666666666",
+          "6666666666666666",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjj777777jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "333337qqqq733333",
+          "333337qqqf733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "6666666666666666",
+          "6666666666666666",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjj777777jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "333337qqqq733333",
+          "333337qqqf733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "6666666666666666",
+          "6666666666666666",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjj777777jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "333337qqqq733333",
+          "333337qqqf733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "5555555555555555",
+          "................"
+        ],
+        [
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjjjjjjjjjjjjj",
+          "6666666666666666",
+          "6666666666666666",
+          "jjjjjjjjjjjjjjjj",
+          "jjjjj777777jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "jjjjj7qqqq7jjjjj",
+          "333337qqqq733333",
+          "333337qqqf733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "333337qqqq733333",
+          "5555555555555555",
+          "................"
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "meadow-windmill-2-2",
+      "frames": [
+        [
+          "j...............",
+          "j...............",
+          "j...............",
+          "6...............",
+          "6...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "555.............",
+          "................"
+        ],
+        [
+          "j...............",
+          "j...............",
+          "j...............",
+          "6...............",
+          "6...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "555.............",
+          "................"
+        ],
+        [
+          "j...............",
+          "j...............",
+          "j...............",
+          "6...............",
+          "6...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "555.............",
+          "................"
+        ]
+      ],
+      "nightFrames": [
+        [
+          "j...............",
+          "j...............",
+          "j...............",
+          "6...............",
+          "6...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "555.............",
+          "................"
+        ],
+        [
+          "j...............",
+          "j...............",
+          "j...............",
+          "6...............",
+          "6...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "555.............",
+          "................"
+        ],
+        [
+          "j...............",
+          "j...............",
+          "j...............",
+          "6...............",
+          "6...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "j...............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "33..............",
+          "555.............",
+          "................"
+        ]
+      ],
+      "frameMs": 420
+    },
+    {
+      "id": "flower-shed-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "...9999999999999",
+          "...9999999999999",
+          "...9999999999999",
+          "...9999999999999",
+          ".999999999999999",
+          ".999999999999999",
+          ".999999999999999",
+          ".999999999999999",
+          ".999999999999999",
+          ".aaaaaaaaaaaaaaa",
+          ".aaaaaaaaaaaaaaa",
+          "..qqqqqqqqqqqqqq",
+          "...77ccc...ccc..",
+          "...77eee...fff.."
+        ]
+      ]
+    },
+    {
+      "id": "flower-shed-1-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "9999999999999...",
+          "9999999999999...",
+          "9999999999999...",
+          "9999999999999...",
+          "999999999999999.",
+          "999999999999999.",
+          "999999999999999.",
+          "999999999999999.",
+          "999999999999999.",
+          "aaaaaaaaaaaaaaa.",
+          "aaaaaaaaaaaaaaa.",
+          "qqqqqqqqqqqqqq..",
+          ".ccc...ccc.77...",
+          ".eee...fff.77..."
+        ]
+      ]
+    },
+    {
+      "id": "flower-shed-0-1",
+      "frames": [
+        [
+          "...77eee...fff..",
+          "...77eee...fff..",
+          "...77eee...fff..",
+          "...77.d.....d...",
+          "...77...........",
+          "...77...ccccc.ee",
+          "...77...ccccc.ee",
+          "...77.6666666666",
+          "...77.6666666666",
+          "...77.6666666666",
+          "...77..77.......",
+          "...77..77.......",
+          "...77..77.......",
+          "...5555555555555",
+          "...5555555555555",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "flower-shed-1-1",
+      "frames": [
+        [
+          ".eee...fff.77...",
+          ".eee...fff.77...",
+          ".eee...fff.77...",
+          "..d.....d..77...",
+          "...........77...",
+          "ee.fffff...77...",
+          "ee.fffff...77...",
+          "6666666666.77...",
+          "6666666666.77...",
+          "6666666666.77...",
+          ".......77..77...",
+          ".......77..77...",
+          ".......77..77...",
+          "5555555555555...",
+          "5555555555555...",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "spring-keeper-0-0",
+      "frames": [
+        [
+          "................",
+          ".....iiiiii.....",
+          "....iiiiiijj....",
+          "....qiiiiiiq....",
+          "....q888888q....",
+          "....q8v88v8q....",
+          "....q888888q....",
+          "....q8s88s8q....",
+          "....qss99ssq....",
+          "....q999999q....",
+          "....q99ii99q....",
+          "....q999999q....",
+          "....q999999q....",
+          ".....qq99qq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "warm-cat-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "....q...q.......",
+          "....qsqqsq......",
+          "...qssssssq.....",
+          "...qsvssvsq..q..",
+          "...qsseessq.qsq.",
+          "...qssqsssq.qsq.",
+          "....qssssqqqssq.",
+          "....qssssqssssq.",
+          "....qssqqqqssq..",
+          "....qqq...qqq...",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "....q...q.......",
+          "....qsqqsq...q..",
+          "...qssssssq.qsq.",
+          "...qsvssvsq.qsq.",
+          "...qsseessq.qsq.",
+          "...qssqsssqqqsq.",
+          "....qssssqsssq..",
+          "....qssssqssssq.",
+          "....qssqqqqssq..",
+          "....qqq...qqq...",
+          "................"
+        ]
+      ],
+      "frameMs": 650
+    },
+    {
+      "id": "book-mender-0-0",
+      "frames": [
+        [
+          "................",
+          ".....777777.....",
+          "....77777777....",
+          "....q777777q....",
+          "....q888888q....",
+          "....qkv88vkq....",
+          "....q888888q....",
+          "....qq8888qq....",
+          "....q88ii88q....",
+          "....q888888q....",
+          "...qe888888q....",
+          "...qe88ii88q....",
+          "....q888888q....",
+          ".....qq77qq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "shell-gull-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "......qqq.......",
+          ".....qoooq......",
+          "....qovooqqss...",
+          "....qooooqqs....",
+          "...qqoooooqq....",
+          "..qoojoooooq....",
+          "..qojjjooooq....",
+          "...qqooooqq.....",
+          "......s.s.......",
+          ".....ss.ss......",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "......qqq.......",
+          ".....qoooq......",
+          "....qovooqqss...",
+          "....qooooqqs....",
+          "...qqoooooqq....",
+          "..qoojoooooq....",
+          ".qqojjjooooq....",
+          "...qqooooqq.....",
+          "......s.s.......",
+          ".....ss.ss......",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "glass-artisan-0-0",
+      "frames": [
+        [
+          "................",
+          ".....qqqqqq.....",
+          "....qqfqqfqq....",
+          "....qkuqqukq....",
+          "....q888888q....",
+          "....q8v88v8q....",
+          "....q888888q....",
+          "....qq8888qq....",
+          "....qttttttq....",
+          "....qttiittq....",
+          "....qttttttq....",
+          "....qttttttq....",
+          "....qttttttq....",
+          ".....qqttqq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "shell-elder-0-0",
+      "frames": [
+        [
+          "................",
+          ".....888888.....",
+          "...8888888888...",
+          "..qqqeeeeeeqqq..",
+          "....q888888q....",
+          "....q8v88v8q....",
+          "....q888888q....",
+          "....qii88iiq....",
+          "....qmmffmmq....",
+          "....qmmmmmmq....",
+          "....qmmmmmmq....",
+          "....qmmmmmmq....",
+          "....qmmmmmmq....",
+          ".....qqmmqq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "tide-crab-0-0",
+      "frames": [
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..qq........qq..",
+          ".qeeq..qq..qeeq.",
+          ".qeq.qeeeeq.qeq.",
+          "..qqqevvvevqqq..",
+          "...qeeeeeeeeg...",
+          "...qeeeeeeeeg...",
+          "..q.qeq..qeq.q..",
+          ".q..q..qq..q..q.",
+          "................",
+          "................"
+        ],
+        [
+          "................",
+          "................",
+          "................",
+          "................",
+          "................",
+          "..qq........qq..",
+          ".qeeq......qeeq.",
+          ".qeq..qqqq..qeq.",
+          "..qqqeeeeeeqqq..",
+          "...qevvvevveq...",
+          "...qeeeeeeeeg...",
+          "..q.qeeeeeq..q..",
+          ".q..q.q..q.q..q.",
+          "................",
+          "................",
+          "................"
+        ]
+      ],
+      "frameMs": 550
+    },
+    {
+      "id": "meadow-farmer-0-0",
+      "frames": [
+        [
+          "................",
+          ".....ffffff.....",
+          "...fffffffff8...",
+          "..qqq888888qqq..",
+          "....q888888q....",
+          "....q8v88v8q....",
+          "....q888888q....",
+          "....qq8888qq....",
+          "....qbbbbbbq....",
+          "....qbbffbbq....",
+          "....qbbbbbbq....",
+          "....qbbccbbq....",
+          "....qbbbbbbq....",
+          ".....qqbbqq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "sea-musician-0-0",
+      "frames": [
+        [
+          "................",
+          "....eeeeeee.....",
+          "...eeeeeeeee....",
+          "....qqqqqqqq....",
+          "....q888888q....",
+          "....q8v88v8q....",
+          "....q888888q....",
+          "....qq8888qq....",
+          "....qeeeeeeq....",
+          "...qiifeeiiq....",
+          "...qikfeeikq....",
+          "....qeeeeeeq....",
+          "....qeeeeeeq....",
+          ".....qqeeqq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
+    },
+    {
+      "id": "sea-cartographer-0-0",
+      "frames": [
+        [
+          "................",
+          "...qqqqqqqqqq...",
+          "..qqfqqqqqqfqq..",
+          "...qqaaaaaaqq...",
+          "....q888888q....",
+          "....q8v88v8q....",
+          "....q888888q....",
+          "....qq8888qq....",
+          "....qaaaaaaq....",
+          "....qaaffaaq.q..",
+          "....qaaaaaaqiq..",
+          "....qaaaaaaqiq..",
+          "....qaaaaaaq.q..",
+          ".....qqaaqq.....",
+          ".....qq..qq.....",
+          "................"
+        ]
+      ]
     }
   ],
   "prefabs": [
@@ -5003,6 +9316,572 @@
         {
           "shape": "tile",
           "ref": "sea-botanist-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "hotspring-pool",
+      "label": "青石汤池",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "hotspring-pool-0-0",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-pool-1-0",
+          "at": [1, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-pool-2-0",
+          "at": [2, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-pool-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-pool-1-1",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-pool-2-1",
+          "at": [2, 1]
+        }
+      ],
+      "footprint": [
+        [0, 0],
+        [1, 0],
+        [2, 0],
+        [0, 1],
+        [1, 1],
+        [2, 1]
+      ],
+      "lights": [
+        {
+          "at": [24, 18],
+          "radius": 24,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "hotspring-house",
+      "label": "听泉汤屋",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "hotspring-house-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-house-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-house-2-0",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-house-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-house-1-1",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "hotspring-house-2-1",
+          "at": [2, 1]
+        }
+      ],
+      "footprint": [
+        [0, 1],
+        [1, 1],
+        [2, 1]
+      ],
+      "lights": [
+        {
+          "at": [24, 22],
+          "radius": 22,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "pine-tree",
+      "label": "雾林松树",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "pine-tree-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "pine-tree-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "pine-tree-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "pine-tree-1-1",
+          "at": [1, 1]
+        }
+      ],
+      "footprint": [
+        [0, 1],
+        [1, 1]
+      ]
+    },
+    {
+      "id": "book-ship",
+      "label": "旧书木船",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "book-ship-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "book-ship-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "book-ship-2-0",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "book-ship-3-0",
+          "at": [3, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "book-ship-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "book-ship-1-1",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "book-ship-2-1",
+          "at": [2, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "book-ship-3-1",
+          "at": [3, 1]
+        }
+      ],
+      "footprint": [
+        [0, 1],
+        [1, 1],
+        [2, 1],
+        [3, 1]
+      ],
+      "lights": [
+        {
+          "at": [30, 20],
+          "radius": 24,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "book-rack",
+      "label": "晾书木架",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "book-rack-0-0",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "book-rack-1-0",
+          "at": [1, 0]
+        }
+      ],
+      "footprint": [
+        [0, 0],
+        [1, 0]
+      ]
+    },
+    {
+      "id": "glass-kiln",
+      "label": "海风玻璃窑",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "glass-kiln-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "glass-kiln-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "glass-kiln-2-0",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "glass-kiln-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "glass-kiln-1-1",
+          "at": [1, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "glass-kiln-2-1",
+          "at": [2, 1]
+        }
+      ],
+      "footprint": [
+        [0, 1],
+        [1, 1],
+        [2, 1]
+      ],
+      "lights": [
+        {
+          "at": [24, 24],
+          "radius": 26,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "chime-rack",
+      "label": "贝壳风铃架",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "chime-rack-0-0",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "chime-rack-1-0",
+          "at": [1, 0]
+        }
+      ],
+      "footprint": [
+        [0, 0],
+        [1, 0]
+      ],
+      "lights": [
+        {
+          "at": [16, 8],
+          "radius": 14,
+          "kind": "star"
+        }
+      ]
+    },
+    {
+      "id": "conch-gazebo",
+      "label": "听潮海螺亭",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "conch-gazebo-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "conch-gazebo-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "conch-gazebo-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "conch-gazebo-1-1",
+          "at": [1, 1]
+        }
+      ],
+      "footprint": [
+        [0, 1],
+        [1, 1]
+      ],
+      "lights": [
+        {
+          "at": [16, 18],
+          "radius": 18,
+          "kind": "star"
+        }
+      ]
+    },
+    {
+      "id": "tide-pool",
+      "label": "浅湾潮池",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "tide-pool-0-0",
+          "at": [0, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "tide-pool-1-0",
+          "at": [1, 0]
+        },
+        {
+          "shape": "tile",
+          "ref": "tide-pool-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "tide-pool-1-1",
+          "at": [1, 1]
+        }
+      ],
+      "footprint": [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [1, 1]
+      ]
+    },
+    {
+      "id": "meadow-windmill",
+      "label": "晚风风车",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-2-0",
+          "at": [2, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-0-1",
+          "at": [0, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-1-1",
+          "at": [1, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-2-1",
+          "at": [2, 1],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-0-2",
+          "at": [0, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-1-2",
+          "at": [1, 2]
+        },
+        {
+          "shape": "tile",
+          "ref": "meadow-windmill-2-2",
+          "at": [2, 2]
+        }
+      ],
+      "footprint": [[1, 2]],
+      "lights": [
+        {
+          "at": [24, 38],
+          "radius": 20,
+          "kind": "warm"
+        }
+      ]
+    },
+    {
+      "id": "flower-shed",
+      "label": "晒花凉棚",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "flower-shed-0-0",
+          "at": [0, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "flower-shed-1-0",
+          "at": [1, 0],
+          "layer": "overhead"
+        },
+        {
+          "shape": "tile",
+          "ref": "flower-shed-0-1",
+          "at": [0, 1]
+        },
+        {
+          "shape": "tile",
+          "ref": "flower-shed-1-1",
+          "at": [1, 1]
+        }
+      ],
+      "footprint": [
+        [0, 1],
+        [1, 1]
+      ]
+    },
+    {
+      "id": "spring-keeper",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "spring-keeper-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "warm-cat",
+      "label": "暖石狸花猫",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "warm-cat-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "book-mender",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "book-mender-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "shell-gull",
+      "label": "衔贝白鸥",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "shell-gull-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "glass-artisan",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "glass-artisan-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "shell-elder",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "shell-elder-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "tide-crab",
+      "label": "潮池小蟹",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "tide-crab-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "meadow-farmer",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "meadow-farmer-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "sea-musician",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "sea-musician-0-0",
+          "at": [0, 0]
+        }
+      ]
+    },
+    {
+      "id": "sea-cartographer",
+      "parts": [
+        {
+          "shape": "tile",
+          "ref": "sea-cartographer-0-0",
           "at": [0, 0]
         }
       ]

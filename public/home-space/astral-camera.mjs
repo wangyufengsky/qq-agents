@@ -31,7 +31,7 @@ function spiralPoint(slot) {
   return { x: x * 256, y: y * 206 };
 }
 
-function arrange(places, marketId, town) {
+function arrange(places, marketId, town, archipelago) {
   const fixed = new Map([
     ["living", [0, 0]],
     ["hall", [0, 0]],
@@ -43,6 +43,11 @@ function arrange(places, marketId, town) {
     [town?.street, [699, -166]],
     [town?.reef, [678, 226]],
     [town?.post, [960, 78]],
+    [archipelago?.hotspring, [706, -360]],
+    [archipelago?.windmill, [968, -210]],
+    [archipelago?.kiln, [1228, -96]],
+    [archipelago?.bookshop, [1224, 152]],
+    [archipelago?.cove, [946, 294]],
   ]);
   const rooms = [
     [-299, -86],
@@ -219,8 +224,14 @@ export function createAstralCamera({
     return view;
   }
 
-  function setLayout(mapPlaces, visibleIslands, { marketId, town }) {
-    startPositions = restorePositions(arrange(mapPlaces, marketId, town));
+  function setLayout(
+    mapPlaces,
+    visibleIslands,
+    { marketId, town, archipelago },
+  ) {
+    startPositions = restorePositions(
+      arrange(mapPlaces, marketId, town, archipelago),
+    );
     const arranged = restorePositions(startPositions, manual);
     positions = new Map([...arranged].filter(([id]) => visibleIslands.has(id)));
     // An empty region needs a new fit when it next receives an island.

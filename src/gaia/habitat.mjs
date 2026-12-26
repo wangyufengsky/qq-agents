@@ -272,6 +272,9 @@ export function projectHabitat(runtime, agentId, view, ctx) {
             ...(donation ? ["donate"] : []),
             ...(npc.feedable && canManage ? ["feed"] : []),
             ...(npc.snack?.available && canManage ? ["taste"] : []),
+            ...(npc.soak?.available ? ["soak"] : []),
+            ...(npc.browse?.available ? ["browse"] : []),
+            ...(npc.listen?.available ? ["listen"] : []),
           ];
     if (donation) pastryDonation = donation;
     if (npc.bubble?.suggestedAction && !operations.includes("reserve"))

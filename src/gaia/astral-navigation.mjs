@@ -104,6 +104,11 @@ export function astralDeparture(edge, at, wait = edge.requiresBoat) {
     departure = day + (hour < 6 ? 6 : 30) * HOUR;
   if (edge.openWhen === "night" && hour >= 6 && hour < 18)
     departure = day + 18 * HOUR;
+  if (edge.openWhen === "low-tide") {
+    const cycle = 12 * HOUR;
+    const phase = at % cycle;
+    if (phase >= 6 * HOUR) departure = at - phase + cycle;
+  }
   return departure === at || wait ? departure : undefined;
 }
 
@@ -215,7 +220,9 @@ export function planPublicAstralRoute(db, options) {
       const departure = astralDeparture(
         edge,
         ready,
-        waitForWindows || edge.requiresBoat,
+        waitForWindows ||
+          edge.requiresBoat ||
+          Boolean(npc && edge.openWhen === "low-tide"),
       );
       if (departure === undefined) continue;
       const travel =
