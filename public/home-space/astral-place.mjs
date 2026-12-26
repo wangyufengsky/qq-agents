@@ -232,7 +232,8 @@ export function createAstralPlace({
   let visitDialogues = [];
   let placeDialogues = [];
   let dialogueRequest;
-  let dialogueKey = "";
+  let dialogueTimer;
+  let dialoguePlaceId;
   const feedTimeFormat = new Intl.DateTimeFormat("zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
@@ -266,31 +267,42 @@ export function createAstralPlace({
     if (npcVisit) revokeNpcVisit(npcVisit);
     npcCommand?.controller?.abort();
     dialogueRequest?.abort();
-    npcVisit = npcCommand = dialogueRequest = undefined;
+    clearTimeout(dialogueTimer);
+    npcVisit = npcCommand = dialogueRequest = dialogueTimer = undefined;
+    dialoguePlaceId = undefined;
     npcDraft = "";
     visitDialogues = [];
     placeDialogues = [];
-    dialogueKey = "";
     npcCard++;
     const input = placeView?.npcDetails.querySelector("[data-npc-text]");
     if (input) input.value = "";
     if (placeView) placeView.npcFeedback.textContent = "";
   }
 
+  function schedulePlaceDialogues(placeId, renderer) {
+    clearTimeout(dialogueTimer);
+    dialogueTimer = undefined;
+    if (document.hidden || dialoguePlaceId !== placeId) return;
+    dialogueTimer = setTimeout(() => {
+      dialogueTimer = undefined;
+      const latest = data.current?.viewPlaces.get(placeId);
+      if (latest && latest.npcs?.length)
+        void refreshPlaceDialogues(latest, renderer);
+    }, 5000);
+  }
+
   async function refreshPlaceDialogues(place, renderer) {
     const token = data.authorizedToken();
-    if (!token || !placeView) return;
-    if (!place.npcs?.length) return;
-    const worldId = data.current?.world.worldId;
-    const requestKey = [
-      worldId,
-      place.id,
-      place.logicalMs ?? "",
-      place.npcs?.map((n) => n.id + ":" + (n.bubble?.seq ?? 0)).join(",") ?? "",
-      (place.npcDialogues ?? []).map((d) => d.id).join(","),
-    ].join("|");
-    if (requestKey === dialogueKey) return;
-    dialogueKey = requestKey;
+    if (!token || !placeView || document.hidden) return;
+    if (!place.npcs?.length) {
+      clearTimeout(dialogueTimer);
+      dialogueTimer = undefined;
+      dialoguePlaceId = undefined;
+      return;
+    }
+    dialoguePlaceId = place.id;
+    clearTimeout(dialogueTimer);
+    dialogueTimer = undefined;
     dialogueRequest?.abort();
     const controller = new AbortController();
     dialogueRequest = controller;
@@ -340,11 +352,24 @@ export function createAstralPlace({
     } catch {
       // Keep existing public moments when the dialogue refresh fails transiently.
     } finally {
-      if (dialogueRequest === controller) dialogueRequest = undefined;
+      if (dialogueRequest === controller) {
+        dialogueRequest = undefined;
+        schedulePlaceDialogues(place.id, renderer);
+      }
     }
   }
 
   window.addEventListener("pagehide", leaveNpcPlace);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearTimeout(dialogueTimer);
+      dialogueTimer = undefined;
+    } else if (dialoguePlaceId && data.current) {
+      const latest = data.current.viewPlaces.get(dialoguePlaceId);
+      if (latest && latest.npcs?.length)
+        void refreshPlaceDialogues(latest, data.current.scene);
+    }
+  });
 
   async function npcVisitId(placeId, worldId, token) {
     if (npcVisit?.deadline > performance.now() + 6000) return npcVisit.id;
@@ -1112,8 +1137,15 @@ export function createAstralPlace({
           : place.npcDialogues,
       });
       renderLiveFeed(place);
-      void refreshPlaceDialogues(place, renderer);
       placeView.activity = activity;
+    }
+    if (place.npcs?.length) {
+      if (dialoguePlaceId !== place.id || (!dialogueRequest && !dialogueTimer))
+        void refreshPlaceDialogues(place, renderer);
+    } else {
+      clearTimeout(dialogueTimer);
+      dialogueTimer = undefined;
+      dialoguePlaceId = undefined;
     }
     const blackboard = place.surfaces?.find(({ id }) => id === "tea-stall");
     const boardState = JSON.stringify([blackboard?.notes, blackboard?.news]);

@@ -314,5 +314,17 @@ test("Chromium shows atmosphere HUD, island whispers, live feed, hover-pinnable 
   await feed.getByText("早上好掌柜！").waitFor();
   await feed.getByRole("button", { name: "全部" }).click();
 
+  // Same-seq model reply update arrives via the independent dialogue poll and updates the stage bubble.
+  f.world()
+    .db.prepare(
+      "UPDATE astral_npc_turns SET reply=? WHERE npc_id='seed-keeper' AND owner<>'administrator'",
+    )
+    .run(JSON.stringify({ text: "刚换上了新的绣球种子！" }));
+  await page
+    .locator('.astral-pixel-bubbles span[data-bubble-kind="npc"]')
+    .getByText("刚换上了新的绣球种子！")
+    .waitFor();
+  await feed.getByText("刚换上了新的绣球种子！").waitFor();
+
   assert.deepEqual(errors, []);
 });

@@ -557,8 +557,14 @@ export function renderAstralPixelScene(
       actor.pulseSeq = message.seq;
       if (actor.pending || actor.bubble) return;
     } else if (message.source === "dialogue") {
-      if (message.seq <= (actor.dialogueSeq ?? 0)) return;
+      if (
+        message.seq < (actor.dialogueSeq ?? 0) ||
+        (message.seq === (actor.dialogueSeq ?? 0) &&
+          message.text === actor.dialogueText)
+      )
+        return;
       actor.dialogueSeq = message.seq;
+      actor.dialogueText = message.text;
     } else {
       if (
         message.seq < actor.bubbleSeq ||
