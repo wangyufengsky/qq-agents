@@ -2560,3 +2560,772 @@ body:has(#astral-home:not([hidden])) {
   align-items: center;
   margin-bottom: 0.6rem;
 }
+
+/* =====================================================================
+   星海灯火·昼夜呼吸感 — Unified Theme Tokens, Aligned Controls & Live Feed
+   ===================================================================== */
+body:has(#astral-home:not([hidden])) {
+  background: var(--astral-sky-c, #11162a);
+}
+
+#astral-home {
+  --astral-ink: #f6efe7;
+  --astral-ink-soft: #dfd5e8;
+  --astral-muted: #b1a6c6;
+  --astral-accent: #f3c987;
+  --astral-accent-strong: #ffe0a8;
+  --astral-accent-ink: #241911;
+  --astral-star: #c9b8f7;
+  --astral-teal: #7fd4c0;
+  --astral-rose: #ff8aa8;
+  --astral-line: rgba(226, 212, 250, 0.16);
+  --astral-line-strong: rgba(243, 201, 135, 0.36);
+  --astral-panel: rgba(18, 21, 37, 0.8);
+  --astral-panel-solid: #171a2e;
+  --astral-glass-card: rgba(255, 255, 255, 0.048);
+  --astral-sky-a: #1a2846;
+  --astral-sky-b: #3d2c4f;
+  --astral-sky-c: #12172c;
+  --astral-ambient-glow: rgba(243, 182, 118, 0.2);
+  --astral-btn-h: 36px;
+  --astral-btn-sm: 32px;
+  --astral-shadow: 0 12px 36px rgba(5, 7, 18, 0.44);
+  background:
+    radial-gradient(
+      ellipse 70% 52% at 50% 0%,
+      var(--astral-ambient-glow),
+      transparent 70%
+    ),
+    linear-gradient(
+      165deg,
+      var(--astral-sky-a),
+      var(--astral-sky-b) 48%,
+      var(--astral-sky-c)
+    );
+  transition: background 450ms ease;
+}
+
+#astral-home[data-phase="dawn"],
+#astral-home[data-phase="morning"] {
+  --astral-sky-a: #224466;
+  --astral-sky-b: #386585;
+  --astral-sky-c: #172a43;
+  --astral-ambient-glow: rgba(255, 224, 158, 0.22);
+}
+
+#astral-home[data-phase="afternoon"] {
+  --astral-sky-a: #1c3f66;
+  --astral-sky-b: #28567e;
+  --astral-sky-c: #152a46;
+  --astral-ambient-glow: rgba(164, 218, 255, 0.16);
+}
+
+#astral-home[data-phase="dusk"] {
+  --astral-sky-a: #1b2745;
+  --astral-sky-b: #492f4f;
+  --astral-sky-c: #13192f;
+  --astral-ambient-glow: rgba(247, 172, 110, 0.24);
+}
+
+#astral-home[data-phase="night"] {
+  --astral-sky-a: #0f162c;
+  --astral-sky-b: #1c2240;
+  --astral-sky-c: #0a0f20;
+  --astral-ambient-glow: rgba(243, 201, 135, 0.14);
+}
+
+#astral-home :focus-visible {
+  outline: 2px solid var(--astral-accent-strong);
+  outline-offset: 2px;
+}
+
+/* Sleek Frosted Top World HUD */
+.astral-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  min-height: 64px;
+  background: rgba(15, 18, 33, 0.78);
+  border-bottom: 1px solid var(--astral-line);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  box-shadow: 0 8px 28px rgba(5, 7, 18, 0.28);
+}
+
+.astral-signature svg {
+  color: var(--astral-accent);
+  filter: drop-shadow(0 0 8px rgba(243, 201, 135, 0.35));
+}
+
+.astral-header nav a {
+  color: var(--astral-ink-soft);
+  font-size: 14px;
+  transition: color 140ms ease;
+}
+
+.astral-header nav a:hover,
+.astral-header nav a[aria-current] {
+  color: var(--astral-accent-strong);
+}
+
+.astral-header nav a[aria-current]::after {
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--astral-accent),
+    transparent
+  );
+}
+
+.astral-atmosphere-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--astral-line-strong);
+  background: rgba(10, 12, 24, 0.48);
+  color: var(--astral-accent-strong);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.astral-atmosphere-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--astral-accent);
+  box-shadow: 0 0 8px var(--astral-accent);
+  flex-shrink: 0;
+}
+
+#astral-home-directory summary,
+.astral-console {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--astral-btn-h);
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--astral-ink-soft);
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+#astral-home-directory summary:hover,
+.astral-console:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--astral-ink);
+}
+
+#astral-home-directory ul {
+  min-width: 150px;
+  border-radius: 12px;
+  background: rgba(19, 22, 38, 0.96);
+  border-color: var(--astral-line-strong);
+  box-shadow: var(--astral-shadow);
+  backdrop-filter: blur(18px);
+}
+
+#astral-home-directory button {
+  border-radius: 8px;
+  min-height: 36px;
+  font-size: 13px;
+}
+
+/* Unified Button & Toolbar Alignment System */
+.astral-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.astral-actions a,
+.astral-actions button,
+.astral-workshop-sources button,
+.astral-workshop-tools button,
+.astral-place-tools a,
+.astral-place-tools button,
+.astral-npc-card button,
+.astral-pieces button,
+.astral-chat-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 36px;
+  min-height: var(--astral-btn-h);
+  margin: 0;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--astral-line);
+  background: rgba(255, 255, 255, 0.065);
+  color: var(--astral-ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: middle;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease,
+    transform 100ms ease;
+}
+
+.astral-actions a:hover,
+.astral-actions button:hover,
+.astral-workshop-sources button:hover,
+.astral-workshop-tools button:hover,
+.astral-place-tools a:hover,
+.astral-place-tools button:hover,
+.astral-npc-card button:hover,
+.astral-pieces button:hover,
+.astral-chat-control:hover {
+  background: rgba(243, 201, 135, 0.16);
+  border-color: var(--astral-line-strong);
+  color: var(--astral-accent-strong) !important;
+}
+
+.astral-actions button:active:not(:disabled),
+.astral-place-tools button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Primary Lantern-Gold CTA */
+#astral-home #astral-place-chat-open {
+  background: linear-gradient(135deg, #f6d59d, #e7b16a);
+  color: var(--astral-accent-ink) !important;
+  border-color: rgba(255, 240, 210, 0.45);
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(243, 192, 114, 0.24);
+}
+
+#astral-home #astral-place-chat-open:hover {
+  background: linear-gradient(135deg, #ffe3b5, #f0bf7c);
+  color: var(--astral-accent-ink) !important;
+  box-shadow: 0 6px 18px rgba(243, 192, 114, 0.34);
+}
+
+#astral-place-chat-open .astral-unread {
+  background: #c82e5c;
+  box-shadow: 0 0 8px rgba(200, 46, 92, 0.65);
+}
+
+/* Ghost Secondary Buttons in Place Title Toolbar */
+.astral-place-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.astral-place-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.astral-place-tools .astral-place-ghost {
+  margin: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--astral-ink-soft);
+}
+
+.astral-place-tools .astral-place-ghost:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--astral-line);
+  color: var(--astral-accent-strong) !important;
+}
+
+.astral-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  margin-bottom: 10px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--astral-muted);
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.astral-back:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--astral-accent-strong);
+}
+
+/* Segmented Map View Switcher */
+.astral-views {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  margin-inline-end: 6px;
+  border-radius: 999px;
+  background: rgba(9, 12, 24, 0.5);
+  border: 1px solid var(--astral-line);
+}
+
+.astral-views button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--astral-muted);
+  font-size: 12.5px;
+}
+
+.astral-views button + button {
+  border-left: 0;
+}
+
+.astral-views button[aria-pressed="true"] {
+  background: rgba(243, 201, 135, 0.22);
+  color: var(--astral-accent-strong) !important;
+  box-shadow: inset 0 0 0 1px rgba(243, 201, 135, 0.34);
+}
+
+/* Map Panel & Floating Island Whispers */
+.astral-map-panel {
+  background:
+    radial-gradient(
+      ellipse at 50% 60%,
+      rgba(56, 98, 136, 0.45),
+      transparent 68%
+    ),
+    linear-gradient(155deg, rgba(25, 48, 76, 0.72), rgba(16, 26, 48, 0.86) 74%);
+}
+
+.astral-map-toolbar {
+  padding: 10px var(--astral-gutter) 16px;
+  background: rgba(14, 17, 32, 0.62);
+  border-top: 1px solid var(--astral-line);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.astral-sidebar,
+.astral-place-aside {
+  background: var(--astral-panel);
+  border-left: 1px solid var(--astral-line);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+.astral-island span {
+  border: 1px solid rgba(226, 212, 250, 0.24);
+  background: rgba(18, 21, 37, 0.86);
+  color: var(--astral-ink);
+  font-size: 13.5px;
+  box-shadow: 0 4px 12px rgba(6, 8, 18, 0.42);
+}
+
+.astral-island:focus-visible span,
+.astral-island:hover span {
+  background: var(--astral-accent);
+  border-color: var(--astral-accent-strong);
+  color: var(--astral-accent-ink);
+}
+
+.astral-island-whisper {
+  position: absolute;
+  bottom: calc(100% - 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 196px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgba(24, 23, 40, 0.92);
+  border: 1px solid rgba(243, 201, 135, 0.42);
+  color: var(--astral-ink);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 8px 20px rgba(6, 8, 18, 0.46);
+  z-index: 2;
+}
+
+.astral-island-whisper[data-whisper-kind="npc"] {
+  background: rgba(45, 34, 24, 0.94);
+  border-color: rgba(243, 201, 135, 0.58);
+  color: #fff2d6;
+}
+
+.astral-island-whisper::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -5px;
+  border: 5px solid transparent;
+  border-top-color: rgba(243, 201, 135, 0.48);
+}
+
+/* Place Stage Frame */
+.astral-place-grid {
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--astral-line);
+  box-shadow: var(--astral-shadow);
+  background: rgba(16, 19, 34, 0.55);
+}
+
+.astral-stage {
+  background: radial-gradient(
+    ellipse at 50% 56%,
+    rgba(64, 72, 118, 0.5),
+    rgba(16, 18, 34, 0.92) 78%
+  );
+}
+
+.astral-place-aside section {
+  padding-bottom: 18px;
+  border-bottom: 1px solid rgba(226, 212, 250, 0.09);
+}
+
+.astral-place-aside section:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.astral-place-aside section + section,
+#astral-residents > section {
+  margin-top: 18px;
+}
+
+/* Enhanced Stage Speech Bubbles (Hover-pinnable) */
+.astral-pixel-bubbles span {
+  pointer-events: auto;
+  cursor: default;
+  max-width: min(15.5rem, 48%);
+  padding: 6px 11px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.42;
+  box-shadow: 0 10px 24px rgba(6, 8, 18, 0.45);
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.astral-pixel-bubbles span:hover {
+  transform: translate(-50%, -104%) scale(1.02);
+  box-shadow: 0 12px 28px rgba(6, 8, 18, 0.58);
+  z-index: 6;
+}
+
+.astral-pixel-bubbles span::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -5px;
+  border: 5px solid transparent;
+}
+
+.astral-pixel-bubbles span[data-bubble-kind="npc"],
+.astral-pixel-bubbles span:not([data-bubble-kind]):not([data-ambient]) {
+  color: #352414;
+  background: #fff3da;
+  border: 1px solid #c99a56;
+}
+
+.astral-pixel-bubbles span[data-bubble-kind="npc"]::after,
+.astral-pixel-bubbles span:not([data-bubble-kind]):not([data-ambient])::after {
+  border-top-color: #c99a56;
+}
+
+.astral-pixel-bubbles span[data-bubble-kind="resident"] {
+  color: var(--astral-ink);
+  background: rgba(23, 26, 46, 0.94);
+  border: 1px solid rgba(201, 184, 247, 0.52);
+  backdrop-filter: blur(10px);
+}
+
+.astral-pixel-bubbles span[data-bubble-kind="resident"]::after {
+  border-top-color: rgba(201, 184, 247, 0.52);
+}
+
+.astral-pixel-bubbles span[data-ambient],
+.astral-pixel-bubbles span[data-bubble-kind="ambient"] {
+  padding: 4px 8px;
+  color: #46321f;
+  background: rgba(244, 232, 206, 0.94);
+  border: 1px dashed #b99463;
+  font-size: 11.5px;
+}
+
+.astral-pixel-bubbles span[data-ambient]::after,
+.astral-pixel-bubbles span[data-bubble-kind="ambient"]::after {
+  border-top-color: #b99463;
+}
+
+.astral-pixel-bubbles .astral-bubble-speaker {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  opacity: 0.78;
+  margin-bottom: 1px;
+}
+
+/* Subtle Hover Name Tags on Pixel Stage Hotspots */
+.astral-pixel-residents button[data-actor-label]:hover::after,
+.astral-pixel-residents button[data-actor-label]:focus-visible::after {
+  content: attr(data-actor-label);
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 18, 32, 0.9);
+  border: 1px solid var(--astral-line-strong);
+  color: var(--astral-accent-strong);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* Unified Place Live Dialogue Feed */
+.astral-live-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.astral-feed-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.astral-feed-filters button {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--astral-line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--astral-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.astral-feed-filters button:hover {
+  color: var(--astral-ink);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.astral-feed-filters button[aria-pressed="true"] {
+  background: rgba(243, 201, 135, 0.18);
+  border-color: var(--astral-line-strong);
+  color: var(--astral-accent-strong);
+}
+
+.astral-feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.astral-feed-card {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--astral-glass-card);
+  border: 1px solid var(--astral-line);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.astral-exchange-card {
+  background: linear-gradient(
+    155deg,
+    rgba(243, 201, 135, 0.11),
+    rgba(40, 31, 28, 0.45)
+  );
+  border-color: rgba(243, 201, 135, 0.3);
+}
+
+.astral-encounter-card {
+  background: rgba(127, 212, 192, 0.07);
+  border: 1px dashed rgba(127, 212, 192, 0.32);
+}
+
+.astral-chat-preview-card {
+  background: rgba(201, 184, 247, 0.08);
+  border-color: rgba(201, 184, 247, 0.28);
+}
+
+.astral-feed-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--astral-accent);
+}
+
+.astral-encounter-card .astral-feed-meta {
+  color: var(--astral-teal);
+}
+
+.astral-chat-preview-card .astral-feed-meta {
+  color: var(--astral-star);
+}
+
+.astral-feed-ask {
+  margin-bottom: 5px;
+  color: var(--astral-ink-soft);
+}
+
+.astral-feed-reply {
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(14, 16, 28, 0.46);
+  border-left: 2px solid var(--astral-accent);
+  color: var(--astral-ink);
+}
+
+.astral-feed-empty {
+  font-size: 12.5px;
+  color: var(--astral-muted);
+}
+
+/* Polished NPC Card & Tea Blackboard */
+.astral-npc-card {
+  border-radius: 14px;
+  background: rgba(34, 29, 48, 0.72);
+  border: 1px solid var(--astral-line-strong);
+  box-shadow: 0 8px 24px rgba(6, 8, 18, 0.28);
+}
+
+.astral-npc-card input[data-npc-text] {
+  border-radius: 999px;
+  padding: 6px 12px;
+  min-height: var(--astral-btn-h);
+  background: rgba(16, 18, 32, 0.72);
+  border-color: var(--astral-line);
+}
+
+.astral-diy-note[data-blackboard] {
+  border-radius: 12px;
+  background: rgba(24, 34, 33, 0.86);
+  border: 1px solid rgba(164, 194, 174, 0.24);
+}
+
+/* Right-Docked Floating World Chat Drawer */
+#astral-chat-window[open] {
+  inset: auto 14px 14px auto;
+  width: min(430px, 44vw);
+  height: min(600px, calc(100svh - 90px));
+  border-radius: 18px;
+  background: rgba(17, 20, 36, 0.92);
+  border: 1px solid var(--astral-line-strong);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: 0 22px 54px rgba(5, 7, 18, 0.62);
+  z-index: 35;
+}
+
+#astral-chat-page {
+  background: rgba(16, 18, 33, 0.84);
+}
+
+#astral-chat-page button,
+#astral-chat-window button,
+.astral-chat-members button {
+  min-height: var(--astral-btn-h);
+  border-radius: 999px;
+  border-color: var(--astral-line);
+  background: rgba(255, 255, 255, 0.065);
+}
+
+#astral-chat-page button:hover,
+#astral-chat-window button:hover,
+.astral-chat-members button:hover,
+#astral-chat-page button[aria-pressed="true"],
+#astral-chat-window button[aria-pressed="true"],
+.astral-chat-directory a[aria-current="page"] {
+  background: rgba(243, 201, 135, 0.18);
+  border-color: var(--astral-line-strong);
+  color: var(--astral-accent-strong);
+}
+
+.astral-chat-bubble {
+  border-radius: 4px 14px 14px 14px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.is-admin .astral-chat-bubble {
+  border-radius: 14px 4px 14px 14px;
+  background: rgba(201, 184, 247, 0.17);
+  border-color: rgba(201, 184, 247, 0.3);
+}
+
+/* Cohesive Dialogs */
+.astral-dialog {
+  border-radius: 18px;
+  border: 1px solid var(--astral-line-strong);
+  background: rgba(19, 22, 38, 0.96);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 24px 64px rgba(4, 6, 16, 0.65);
+}
+
+.astral-dialog::backdrop {
+  background: rgba(8, 10, 20, 0.62);
+  backdrop-filter: blur(6px);
+}
+
+@media (max-width: 760px) {
+  .astral-atmosphere-pill {
+    display: none;
+  }
+  #astral-home-directory summary,
+  .astral-console,
+  .astral-back,
+  .astral-views button,
+  .astral-actions a,
+  .astral-actions button,
+  .astral-place-tools a,
+  .astral-place-tools button,
+  .astral-npc-card button,
+  .astral-chat-control,
+  #astral-chat-page button,
+  #astral-chat-window button,
+  .astral-chat-members button {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}

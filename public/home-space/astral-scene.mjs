@@ -26,6 +26,7 @@ import { renderAstralResident } from "./astral-pet.mjs";
 import { pixelHeight, pixelWidth } from "./astral-tiles.mjs";
 import {
   renderAstralPixelScene,
+  showAstralPixelBubble,
   updateAstralPixelActivity,
   updateAstralPixelResidents,
 } from "./astral-pixel-scene.mjs";
@@ -55,6 +56,16 @@ export function updateAstralSceneActivity(scene, place) {
   if (scene.classList.contains("astral-pixel-scene"))
     updateAstralPixelActivity(scene, place);
   else scene.querySelector("[data-astral-npcs]")?.updateNpcs(place.npcs ?? []);
+}
+export function showAstralSceneBubble(
+  scene,
+  actorKey,
+  text,
+  kind = "npc",
+  speaker,
+) {
+  if (scene?.classList.contains("astral-pixel-scene"))
+    showAstralPixelBubble(scene, actorKey, text, kind, speaker);
 }
 const viewBox = "-175 -154 350 266";
 const p = (values) => values.map((value) => Number(value.toFixed(2))).join(" ");

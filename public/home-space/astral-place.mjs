@@ -1,3 +1,4 @@
+import { homeRequestSignal } from "./projection-poll.mjs";
 import { seriesButton, pastSeries } from "./astral-series-panel.mjs";
 import { updateSitePanel } from "./astral-site-panel.mjs";
 import { updateGamePanel } from "./astral-game-panel.mjs";
@@ -227,6 +228,21 @@ export function createAstralPlace({
   let npcVisit,
     npcDraft = "",
     npcCard = 0;
+  let feedFilter = "all";
+  let visitDialogues = [];
+  let placeDialogues = [];
+  let dialogueRequest;
+  let dialogueKey = "";
+  const feedTimeFormat = new Intl.DateTimeFormat("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const feedFilters = [
+    ["all", "全部"],
+    ["resident", "居民会话"],
+    ["npc", "NPC 对话"],
+    ["encounter", "偶遇见闻"],
+  ];
   const npcActionLabels = {
     talk: "搭话",
     reserve: "留一包",
@@ -249,12 +265,78 @@ export function createAstralPlace({
   function leaveNpcPlace() {
     if (npcVisit) revokeNpcVisit(npcVisit);
     npcCommand?.controller?.abort();
-    npcVisit = npcCommand = undefined;
+    dialogueRequest?.abort();
+    npcVisit = npcCommand = dialogueRequest = undefined;
     npcDraft = "";
+    visitDialogues = [];
+    placeDialogues = [];
+    dialogueKey = "";
     npcCard++;
     const input = placeView?.npcDetails.querySelector("[data-npc-text]");
     if (input) input.value = "";
     if (placeView) placeView.npcFeedback.textContent = "";
+  }
+
+  async function refreshPlaceDialogues(place, renderer) {
+    const token = data.authorizedToken();
+    if (!token || !placeView) return;
+    if (!place.npcs && !place.canDesign) return;
+    const worldId = data.current?.world.worldId;
+    const requestKey = [
+      worldId,
+      place.id,
+      place.logicalMs ?? "",
+      place.npcs?.map((n) => n.id + ":" + (n.bubble?.seq ?? 0)).join(",") ?? "",
+      (place.npcDialogues ?? []).map((d) => d.id).join(","),
+    ].join("|");
+    if (requestKey === dialogueKey && placeDialogues.length > 0) return;
+    dialogueKey = requestKey;
+    dialogueRequest?.abort();
+    const controller = new AbortController();
+    dialogueRequest = controller;
+    try {
+      const response = await fetch(
+        "/api/gaia/astral-npc-dialogues?placeId=" +
+          encodeURIComponent(place.id),
+        {
+          headers: { "x-admin-token": token },
+          signal: homeRequestSignal(controller.signal),
+          cache: "no-store",
+        },
+      );
+      if (
+        controller.signal.aborted ||
+        token !== data.authorizedToken() ||
+        routePlace() !== place.id
+      )
+        return;
+      if ([401, 403].includes(response.status)) {
+        data.hideAccess();
+        return;
+      }
+      if (!response.ok) return;
+      const result = await response.json();
+      if (
+        controller.signal.aborted ||
+        result.worldId !== data.current?.world.worldId ||
+        routePlace() !== place.id ||
+        !placeView
+      )
+        return;
+      placeDialogues = Array.isArray(result.dialogues) ? result.dialogues : [];
+      const currentPlace = data.current.viewPlaces.get(place.id);
+      if (currentPlace) {
+        renderer.updateAstralSceneActivity(placeView.scene, {
+          ...currentPlace,
+          npcDialogues: placeDialogues,
+        });
+        renderLiveFeed(currentPlace);
+      }
+    } catch {
+      // Keep existing public moments when the dialogue refresh fails transiently.
+    } finally {
+      if (dialogueRequest === controller) dialogueRequest = undefined;
+    }
   }
 
   window.addEventListener("pagehide", leaveNpcPlace);
@@ -356,8 +438,8 @@ export function createAstralPlace({
         (receipt.status || (reason && reason !== "GAIA_BACKLOG_PENDING"))
       )
         npcCommand = undefined;
-      if (stillViewing())
-        placeView.npcFeedback.textContent =
+      if (stillViewing()) {
+        const messageText =
           receipt.status === "succeeded"
             ? (receipt.message ??
               (receipt.reservation?.status === "waiting"
@@ -374,6 +456,38 @@ export function createAstralPlace({
                 GAIA_BACKLOG_PENDING: "时钟正在追赶，请沿用原按钮重试。",
                 GAIA_TARGET_UNAVAILABLE: "现在无法办理，请查看店门牌。",
               }[reason] ?? "这次操作暂未完成。");
+        placeView.npcFeedback.textContent = messageText;
+        if (
+          receipt.status === "succeeded" &&
+          operation === "talk" &&
+          receipt.message
+        ) {
+          const npcInfo = data.current.places
+            .get(place)
+            ?.npcs?.find((entry) => entry.id === id);
+          const npcLabel = npcInfo?.label ?? id;
+          data.current.scene.showAstralSceneBubble?.(
+            placeView.scene,
+            "npc:" + id,
+            receipt.message,
+            "npc",
+            npcLabel,
+          );
+          visitDialogues = [
+            ...visitDialogues,
+            {
+              id: "visit:" + sent.requestId,
+              kind: "admin-npc",
+              atMs: Date.now(),
+              npcId: id,
+              npcLabel,
+              ask: sent.text || "（打了个招呼）",
+              reply: receipt.message,
+            },
+          ].slice(-12);
+          renderLiveFeed(data.current.viewPlaces.get(place));
+        }
+      }
       if (stillViewing()) await data.refresh();
     } catch {
       if (stillViewing())
@@ -707,6 +821,131 @@ export function createAstralPlace({
     return { parent, areas, neighbors };
   }
 
+  function renderLiveFeed(place) {
+    if (!placeView?.liveFeed || !place) return;
+    const isRealPlace = data.current.places.has(place.id);
+    const publicDialogues = place.npcDialogues ?? [];
+    const summary = place.chatSummary;
+    const showPanel = isRealPlace || publicDialogues.length > 0;
+    placeView.liveFeed.hidden = !showPanel;
+    if (!showPanel) return;
+
+    const filterBtns = placeView.liveFeedFilters.querySelectorAll("button");
+    for (const button of filterBtns)
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.feedFilter === feedFilter),
+      );
+
+    const nodes = [];
+    if (
+      summary?.preview &&
+      (feedFilter === "all" || feedFilter === "resident")
+    ) {
+      const card = element("article", {
+        class: "astral-feed-card astral-chat-preview-card",
+      });
+      const meta = element("div", { class: "astral-feed-meta" });
+      meta.append(
+        element("strong", {}, "居民世界会话"),
+        summary.lastAtMs
+          ? element(
+              "time",
+              {},
+              feedTimeFormat.format(new Date(summary.lastAtMs)),
+            )
+          : element("span", {}, ""),
+      );
+      card.append(meta, element("p", {}, summary.preview));
+      if (isRealPlace) {
+        const openBtn = element(
+          "button",
+          { type: "button", class: "astral-chat-control" },
+          "展开对话",
+        );
+        openBtn.style.marginTop = "6px";
+        openBtn.onclick = () => chatPage.openFloat(place, openBtn);
+        card.append(openBtn);
+      }
+      nodes.push(card);
+    }
+
+    const seenIds = new Set();
+    const combined = [];
+    for (const entry of [
+      ...(placeDialogues.length ? placeDialogues : (place.npcDialogues ?? [])),
+      ...visitDialogues,
+    ]) {
+      if (seenIds.has(entry.id)) continue;
+      seenIds.add(entry.id);
+      combined.push(entry);
+    }
+    for (const entry of combined) {
+      const bucket = entry.kind === "npc-moment" ? "encounter" : "npc";
+      if (feedFilter !== "all" && feedFilter !== bucket) continue;
+      if (entry.kind === "npc-moment") {
+        const card = element("article", {
+          class: "astral-feed-card astral-encounter-card",
+        });
+        const meta = element("div", { class: "astral-feed-meta" });
+        meta.append(element("strong", {}, "偶遇见闻 · " + entry.npcLabel));
+        card.append(
+          meta,
+          element("p", {}, entry.reply || entry.momentText || ""),
+        );
+        nodes.push(card);
+      } else {
+        const card = element("article", {
+          class: "astral-feed-card astral-exchange-card",
+        });
+        const meta = element("div", { class: "astral-feed-meta" });
+        meta.append(
+          element(
+            "strong",
+            {},
+            entry.kind === "admin-npc"
+              ? "本次搭话 · " + entry.npcLabel
+              : "居民 ↔ NPC · " + entry.npcLabel,
+          ),
+        );
+        card.append(meta);
+        if (entry.ask) {
+          const speaker =
+            entry.kind === "admin-npc"
+              ? "管理员"
+              : entry.speakerName || entry.speakerAgentId || "居民";
+          card.append(
+            element(
+              "p",
+              { class: "astral-feed-ask" },
+              speaker + "：" + entry.ask,
+            ),
+          );
+        }
+        if (entry.reply) {
+          card.append(
+            element(
+              "p",
+              { class: "astral-feed-reply" },
+              entry.npcLabel + "：" + entry.reply,
+            ),
+          );
+        }
+        nodes.push(card);
+      }
+    }
+
+    if (!nodes.length)
+      nodes.push(
+        element(
+          "p",
+          { class: "astral-feed-empty" },
+          "当前筛选下还没有对话记录。",
+        ),
+      );
+    placeView.liveFeedList.replaceChildren(...nodes);
+  }
+
   function updatePlaceActivity(place, { scene: renderer, world }) {
     for (const button of placeView.privateDoor?.children ?? [])
       button.setAttribute(
@@ -835,6 +1074,7 @@ export function createAstralPlace({
     }
     const activity = JSON.stringify([
       place.npcs,
+      place.npcDialogues,
       place.weather,
       place.dayPhase,
       place.season,
@@ -854,7 +1094,14 @@ export function createAstralPlace({
       residents,
     ]);
     if (activity !== placeView.activity) {
-      renderer.updateAstralSceneActivity(placeView.scene, place);
+      renderer.updateAstralSceneActivity(placeView.scene, {
+        ...place,
+        npcDialogues: placeDialogues.length
+          ? placeDialogues
+          : place.npcDialogues,
+      });
+      renderLiveFeed(place);
+      void refreshPlaceDialogues(place, renderer);
       placeView.activity = activity;
     }
     const blackboard = place.surfaces?.find(({ id }) => id === "tea-stall");
@@ -1332,6 +1579,32 @@ export function createAstralPlace({
     });
     stage.append(scene);
     const aside = element("aside", { class: "astral-place-aside" });
+    const liveFeed = panel("现场对话与街坊动态");
+    liveFeed.className = "astral-live-feed";
+    const liveFeedFilters = element("div", {
+      class: "astral-feed-filters",
+      role: "group",
+      "aria-label": "对话筛选",
+    });
+    for (const [value, label] of feedFilters) {
+      const filterBtn = element(
+        "button",
+        {
+          type: "button",
+          "data-feed-filter": value,
+          "aria-pressed": String(feedFilter === value),
+        },
+        label,
+      );
+      filterBtn.onclick = () => {
+        feedFilter = value;
+        renderLiveFeed(data.current.viewPlaces.get(place.id));
+      };
+      liveFeedFilters.append(filterBtn);
+    }
+    const liveFeedList = element("div", { class: "astral-feed-list" });
+    liveFeed.append(liveFeedFilters, liveFeedList);
+    aside.append(liveFeed);
     const exhibitionPanel = element("section", { class: "astral-exhibitions" });
     const piecePanel = element("section", { class: "astral-pieces" });
     const gamePanel = element("section", { class: "astral-games" });
@@ -1385,6 +1658,9 @@ export function createAstralPlace({
     placeView = {
       scene,
       aside,
+      liveFeed,
+      liveFeedFilters,
+      liveFeedList,
       exhibitionPanel,
       piecePanel,
       shelfPanel,
@@ -1447,7 +1723,7 @@ export function createAstralPlace({
         chronicle,
         element(
           "a",
-          { href: todayHref("place", place.id), class: "astral-back" },
+          { href: todayHref("place", place.id), class: "astral-place-ghost" },
           "地点往事",
         ),
       );
@@ -1608,6 +1884,7 @@ export function createAstralPlace({
         ownerStatus,
         chatSummary,
         npcs,
+        npcDialogues,
         weather,
         dayPhase,
         season,

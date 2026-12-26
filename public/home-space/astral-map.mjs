@@ -316,12 +316,40 @@ export function createAstralMap({ worldPage, data, editorSlot, announce }) {
         });
     }
     for (const [id, island] of islands) {
-      const { name, kind } = places.get(id);
+      const place = places.get(id);
+      const { name, kind } = place;
       const type = areaKind(kind).label;
       const heading = name === type ? name : `${name}，${type}`;
       const label = `${heading}，${counts.get(id)} 位居民`;
       if (island.getAttribute("aria-label") !== label)
         island.setAttribute("aria-label", label);
+      const latestNpc = place.npcDialogues?.at(-1);
+      const whisperData = latestNpc
+        ? {
+            kind: latestNpc.kind === "npc-talk" ? "npc" : "ambient",
+            text:
+              (latestNpc.npcLabel ? latestNpc.npcLabel + "：" : "") +
+              (latestNpc.reply || latestNpc.momentText || ""),
+          }
+        : place.chatSummary?.preview
+          ? {
+              kind: "resident",
+              text: place.chatSummary.preview,
+            }
+          : null;
+      let whisper = island.querySelector(".astral-island-whisper");
+      if (whisperData?.text) {
+        if (!whisper) {
+          whisper = element("div", {
+            class: "astral-island-whisper",
+            "aria-hidden": "true",
+          });
+          island.append(whisper);
+        }
+        whisper.dataset.whisperKind = whisperData.kind;
+        if (whisper.textContent !== whisperData.text)
+          whisper.textContent = whisperData.text;
+      } else if (whisper) whisper.remove();
     }
     const signature = JSON.stringify(entries);
     if (signature === residentDirectory) return;

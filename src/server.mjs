@@ -8,6 +8,7 @@ import { actionCount } from "./core/stamina.mjs";
 import { residentLifeMode } from "./gaia/life-policy.mjs";
 import { worldMembership, updateWorldMembership } from "./gaia/membership.mjs";
 import {
+  astralAdminNpcDialogues,
   astralChatDirectory,
   astralWorld,
   chatResident,
@@ -2211,6 +2212,14 @@ export function createServer({
             todayQuery.parse(Object.fromEntries(url.searchParams)),
           ),
         );
+      }
+      if (url.pathname === "/api/gaia/astral-npc-dialogues") {
+        if (req.method !== "GET") return deny("METHOD", 405);
+        const placeId = url.searchParams.get("placeId")?.trim() || "";
+        if (!placeId) return deny("INVALID_REQUEST", 400);
+        const result = astralAdminNpcDialogues(runtime, placeId);
+        if (!result) return deny("NOT_FOUND", 404);
+        return send(result);
       }
       if (url.pathname === "/api/gaia/astral-town-chronicle") {
         if (req.method !== "GET") return deny("METHOD", 405);
