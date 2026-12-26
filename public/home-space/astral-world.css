@@ -2922,8 +2922,6 @@ body:has(#astral-home:not([hidden])) {
 .astral-place-aside {
   background: var(--astral-panel);
   border-left: 1px solid var(--astral-line);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 
 .astral-island span {
@@ -2981,7 +2979,6 @@ body:has(#astral-home:not([hidden])) {
 /* Place Stage Frame */
 .astral-place-grid {
   border-radius: 18px;
-  overflow: hidden;
   border: 1px solid var(--astral-line);
   box-shadow: var(--astral-shadow);
   background: rgba(16, 19, 34, 0.55);
@@ -3299,16 +3296,17 @@ body:has(#astral-home:not([hidden])) {
   border-radius: 18px;
   border: 1px solid var(--astral-line-strong);
   background: rgba(19, 22, 38, 0.96);
-  backdrop-filter: blur(20px);
   box-shadow: 0 24px 64px rgba(4, 6, 16, 0.65);
 }
 
 .astral-dialog::backdrop {
-  background: rgba(8, 10, 20, 0.62);
-  backdrop-filter: blur(6px);
+  background: rgba(8, 10, 20, 0.66);
 }
 
 @media (max-width: 760px) {
+  .astral-header {
+    position: static;
+  }
   .astral-atmosphere-pill {
     display: none;
   }

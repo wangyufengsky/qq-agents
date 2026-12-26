@@ -280,7 +280,7 @@ export function createAstralPlace({
   async function refreshPlaceDialogues(place, renderer) {
     const token = data.authorizedToken();
     if (!token || !placeView) return;
-    if (!place.npcs && !place.canDesign) return;
+    if (!place.npcs?.length) return;
     const worldId = data.current?.world.worldId;
     const requestKey = [
       worldId,
@@ -289,7 +289,7 @@ export function createAstralPlace({
       place.npcs?.map((n) => n.id + ":" + (n.bubble?.seq ?? 0)).join(",") ?? "",
       (place.npcDialogues ?? []).map((d) => d.id).join(","),
     ].join("|");
-    if (requestKey === dialogueKey && placeDialogues.length > 0) return;
+    if (requestKey === dialogueKey) return;
     dialogueKey = requestKey;
     dialogueRequest?.abort();
     const controller = new AbortController();
@@ -323,7 +323,12 @@ export function createAstralPlace({
         !placeView
       )
         return;
-      placeDialogues = Array.isArray(result.dialogues) ? result.dialogues : [];
+      const nextDialogues = Array.isArray(result.dialogues)
+        ? result.dialogues
+        : [];
+      if (JSON.stringify(nextDialogues) === JSON.stringify(placeDialogues))
+        return;
+      placeDialogues = nextDialogues;
       const currentPlace = data.current.viewPlaces.get(place.id);
       if (currentPlace) {
         renderer.updateAstralSceneActivity(placeView.scene, {
