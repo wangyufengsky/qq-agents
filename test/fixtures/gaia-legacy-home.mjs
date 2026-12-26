@@ -56,6 +56,8 @@ export async function createLegacyHomeFixture({
     load("src/home/garden-console.mjs"),
   ]);
   const settings = config(agentCount);
+  // Keep this configuration within the frozen source schema.
+  delete settings.sharedWorkspaces;
   settings.board.enabled = true;
   settings.homeSocial = { ...settings.homeSocial, enabled: true };
   settings.gaia = {

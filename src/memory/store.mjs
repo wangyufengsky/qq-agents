@@ -67,6 +67,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import { initializeProjectWork } from "./project-work.mjs";
+import { initializeWorkspaceTables } from "../workspace/store.mjs";
 import {
   createDraftTables,
   MEMORY_DRAFT_SCHEMA_VERSION,
@@ -231,6 +232,7 @@ export class MemoryStore {
       this.due = new ConversationDue(this.db);
       this.transaction(() => {
         initializeProjectWork(this.db);
+        initializeWorkspaceTables(this.db);
         this.due.initialize();
         const hadDreamPurge = this.db
           .prepare(

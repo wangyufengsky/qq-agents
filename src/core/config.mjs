@@ -9,6 +9,7 @@ import {
 } from "../tools/names.mjs";
 import { appsPolicySchema } from "../apps/policy.mjs";
 import { githubPolicySchema } from "../github/policy.mjs";
+import { sharedWorkspacesSchema } from "../workspace/policy.mjs";
 import {
   selfPolicySchema,
   contextPolicySchema,
@@ -315,6 +316,7 @@ export const configSchema = z
       })
       .prefault({}),
     desktopHome: desktopHomePolicy,
+    sharedWorkspaces: sharedWorkspacesSchema,
     board: z
       .object({
         // Missing persisted fields retain the legacy disabled policy; new installs set true explicitly.
@@ -861,9 +863,14 @@ export function qqAccountId(config, agent) {
 
 export function validateConfig(input) {
   const c = configSchema.parse(withoutRetiredConfig(input));
-  for (const rows of [c.connections, c.backends, c.agents])
+  for (const rows of [c.connections, c.backends, c.agents, c.sharedWorkspaces])
     if (new Set(rows.map((r) => r.id)).size !== rows.length)
       throw Error("DUPLICATE_ID");
+  for (const workspace of c.sharedWorkspaces)
+    if (
+      workspace.roles.some((roleId) => !c.agents.some((a) => a.id === roleId))
+    )
+      throw Error("INVALID_REFERENCE");
   if (
     new Set(c.connections.map((r) => r.accountId)).size !== c.connections.length
   )

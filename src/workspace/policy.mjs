@@ -1,0 +1,97 @@
+// @ts-check
+import path from "node:path";
+import { z } from "zod";
+import { WORLD } from "../core/world-scope.mjs";
+import { DESKTOP_CONVERSATION } from "../home/desktop-decision.mjs";
+
+export const WORKSPACE_SCOPES = Object.freeze([
+  "subject",
+  "desktop",
+  "world",
+  "qq",
+]);
+
+export const WORKSPACE_TOOLS = Object.freeze([
+  "workspace_list",
+  "workspace_read",
+  "workspace_write",
+  "workspace_delete",
+  "workspace_history",
+]);
+
+const workspaceId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+
+export const sharedWorkspaceSchema = z.strictObject({
+  id: workspaceId,
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(2000).default(""),
+  root: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1000)
+    .refine((p) => path.isAbsolute(p), "Absolute directory path required"),
+  enabled: z.boolean().default(true),
+  roles: z.array(workspaceId).max(100).default([]),
+  scopes: z
+    .array(z.enum(WORKSPACE_SCOPES))
+    .min(1)
+    .max(4)
+    .default(() => [...WORKSPACE_SCOPES])
+    .refine((v) => new Set(v).size === v.length, "Duplicate workspace scope"),
+  allowDelete: z.boolean().default(false),
+  allowImportAsset: z.boolean().default(true),
+  maxFileBytes: z
+    .number()
+    .int()
+    .min(1024)
+    .max(20 * 1024 * 1024)
+    .default(2 * 1024 * 1024),
+});
+
+export const sharedWorkspacesSchema = z
+  .array(sharedWorkspaceSchema)
+  .max(32)
+  .default([]);
+
+/**
+ * @typedef {z.infer<typeof sharedWorkspaceSchema>} SharedWorkspaceConfig
+ * @typedef {typeof WORKSPACE_SCOPES[number]} WorkspaceScope
+ */
+
+/** @param {string} conversation @returns {WorkspaceScope | null} */
+export function workspaceScopeForConversation(conversation) {
+  if (conversation === "@subject") return "subject";
+  if (conversation === WORLD) return "world";
+  if (conversation === DESKTOP_CONVERSATION) return "desktop";
+  if (/^(group|private):\d+$/.test(conversation)) return "qq";
+  return null;
+}
+
+/**
+ * @param {SharedWorkspaceConfig | undefined} workspace
+ * @param {string} agentId
+ * @param {string} conversation
+ */
+export function workspaceAllows(workspace, agentId, conversation) {
+  if (!workspace || !workspace.enabled) return false;
+  const scope = workspaceScopeForConversation(conversation);
+  if (!scope || !workspace.scopes.includes(scope)) return false;
+  if (workspace.roles.length > 0 && !workspace.roles.includes(agentId))
+    return false;
+  return true;
+}
+
+/**
+ * @param {{sharedWorkspaces?: SharedWorkspaceConfig[]} | undefined} config
+ * @param {string} agentId
+ * @param {string} conversation
+ * @returns {SharedWorkspaceConfig[]}
+ */
+export function accessibleWorkspaces(config, agentId, conversation) {
+  const list = config?.sharedWorkspaces;
+  if (!Array.isArray(list) || !list.length) return [];
+  return list.filter((workspace) =>
+    workspaceAllows(workspace, agentId, conversation),
+  );
+}

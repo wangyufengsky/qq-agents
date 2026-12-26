@@ -71,6 +71,7 @@ const browserScripts = {
   "role-atlas.js": ["renderAtlas"],
   "activity-ui.js": ["activityAgentId", "renderActivity"],
   "board-ui.js": ["renderBoard", "createBoardView"],
+  "workspaces-ui.js": ["renderWorkspaces"],
   "garden-weather-ui.js": [
     "gardenWeatherSettingsMarkup",
     "gardenWeatherTrialMarkup",
