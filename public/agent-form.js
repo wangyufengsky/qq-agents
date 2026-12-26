@@ -230,6 +230,8 @@ const AGENT_TOOL_GROUPS = [
       workspace_write: "创建、修订、重命名或导入共享工作区资产",
       workspace_delete: "删除共享工作区文件（需工作区开启）",
       workspace_history: "查看共享工作区编辑历史与 diff",
+      workspace_git_read: "只读查看共享工作区 Git 状态、差异与 PR",
+      workspace_git_contribute: "在共享工作区协作分支提交、推送并创建 PR",
     },
   },
   {

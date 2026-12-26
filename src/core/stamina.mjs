@@ -10,6 +10,7 @@ const lightReads = new Set([
   "workspace_list",
   "workspace_read",
   "workspace_history",
+  "workspace_git_read",
   "memory_search",
   "memory_read",
   "room_read",

@@ -7,6 +7,7 @@ import { openNoFollow } from "../core/no-follow.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { snapshotRoot } from "../tools/files.mjs";
 import { unifiedDiff } from "./diff.mjs";
+import { SharedWorkspaceGit } from "./git.mjs";
 import { accessibleWorkspaces, workspaceAllows } from "./policy.mjs";
 import {
   SharedWorkspaceStore,
@@ -386,6 +387,7 @@ export class SharedWorkspaceService {
     this.store = new SharedWorkspaceStore(runtime.memory.db);
     /** @type {Map<string, Promise<unknown>>} */
     this.locks = new Map();
+    this.git = new SharedWorkspaceGit(this);
   }
 
   /** @returns {SharedWorkspaceConfig[]} */
@@ -393,6 +395,20 @@ export class SharedWorkspaceService {
     return Array.isArray(this.runtime.config?.sharedWorkspaces)
       ? this.runtime.config.sharedWorkspaces
       : [];
+  }
+
+  /** @returns {string} */
+  nowIso() {
+    return this.#nowIso();
+  }
+
+  /**
+   * @param {WorkspaceCaller} actor
+   * @param {string} workspaceId
+   * @returns {SharedWorkspaceConfig}
+   */
+  resolveWorkspace(actor, workspaceId) {
+    return this.#resolveWorkspace(actor, workspaceId);
   }
 
   /** @returns {string} */
@@ -727,6 +743,18 @@ export class SharedWorkspaceService {
           allowDelete: ws.allowDelete,
           allowImportAsset: ws.allowImportAsset,
           maxFileBytes: ws.maxFileBytes,
+          git: {
+            enabled: ws.git.enabled,
+            allowCommit: ws.git.allowCommit,
+            allowPushAndPr: ws.git.allowPushAndPr,
+            branchPrefix: ws.git.branchPrefix,
+            ...(ws.git.baseBranch ? { baseBranch: ws.git.baseBranch } : {}),
+            remote: ws.git.remote,
+            auth: ws.git.auth,
+            ...(actor.type === "administrator"
+              ? { tokenEnv: ws.git.tokenEnv }
+              : {}),
+          },
           rootValid,
           ...(actor.type === "administrator" ? { root: ws.root } : {}),
           latestEdit: latest

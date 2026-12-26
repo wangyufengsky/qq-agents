@@ -6,6 +6,13 @@
 
 ## 未发布
 
+### 共享工作区新增 Git 分支提交与 GitHub PR 协作
+
+- **按工作区配置 Git 与认证**：`sharedWorkspaces[].git` 新增 `enabled`（默认 `false`）、`allowCommit`（默认 `true`）、`allowPushAndPr`（默认 `false`）、`branchPrefix`（默认 `collab/`）、`baseBranch`、`remote`（默认 `origin`）、`auth`（`token` / `gh`）与 `tokenEnv`（默认 `QQ_GITHUB_WORKSPACE_TOKEN`）。权限变更纳入 `configImpact`，支持私有仓库。
+- **分支隔离协作工具**：新增 `workspace_git_read`（`status` / `diff` / `log` / `show` / `branches` / `pr_list` / `pr_view`）和 `workspace_git_contribute`（`branch` / `commit` / `push` / `pr_create`）。角色只能在 `<branchPrefix><agentId>/<slug>` 分支提交、非强制推送和创建 PR；禁止直推默认分支、操作他人分支或自行合并 PR。执行 Git 强制禁用仓库 hooks 与 `protocol.file` 子传输，推送凭据仅经环境变量临时注入请求头，提交和 PR 均经过凭据拦截并写入编辑历史。
+- **管理台与隐私提示**：新增 `GET /api/workspaces/git` 和 `POST /api/workspaces/git/credential`（保存 Fine-grained Token 至私有 `secrets.json`，不回显）；「共享工作区」页面新增 Git 状态、提交历史、PR 列表及密码框配置，同时开启 Git 与 QQ 场景时显示隐私提醒。角色编辑器同步补齐两个工具标签。
+- **兼容性**：默认 `git.enabled: false`，不影响既有共享工作区与角色权限；无需数据库迁移。
+
 ### 新增共享工作区（第一阶段：读写协作、编辑历史与管理台）（[#635](https://github.com/wangyufengsky/qq-agents/pull/635)）
 
 - **多命名共享工作区配置**：顶层新增 `sharedWorkspaces`（默认 `[]`，兼容旧配置），支持配置多个共享本机目录，按工作区设置名称、创作说明、参与角色（留空默认全部角色）、访问场景（默认全场景：主人格空闲、桌面小窝、星屿世界、已准入 QQ 聊天）、是否允许角色删除、是否允许导入文件库资产与单文件大小上限。配置变更涉及权限收紧或目录变更时，会自动取消受影响角色的在途回合。

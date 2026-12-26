@@ -11,15 +11,49 @@ export const WORKSPACE_SCOPES = Object.freeze([
   "qq",
 ]);
 
+export const WORKSPACE_GIT_TOOLS = Object.freeze([
+  "workspace_git_read",
+  "workspace_git_contribute",
+]);
+
 export const WORKSPACE_TOOLS = Object.freeze([
   "workspace_list",
   "workspace_read",
   "workspace_write",
   "workspace_delete",
   "workspace_history",
+  ...WORKSPACE_GIT_TOOLS,
 ]);
 
 const workspaceId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+
+export const workspaceGitSchema = z
+  .strictObject({
+    enabled: z.boolean().default(false),
+    allowCommit: z.boolean().default(true),
+    allowPushAndPr: z.boolean().default(false),
+    branchPrefix: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9_-]{0,30}\/$/, "Branch prefix must end with /")
+      .default("collab/"),
+    baseBranch: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9._/-]{1,100}$/)
+      .optional(),
+    remote: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9._-]{1,64}$/)
+      .default("origin"),
+    auth: z.enum(["token", "gh"]).default("token"),
+    tokenEnv: z
+      .string()
+      .regex(/^QQ_GITHUB_[A-Z0-9_]{1,90}$/)
+      .default("QQ_GITHUB_WORKSPACE_TOKEN"),
+  })
+  .prefault({});
 
 export const sharedWorkspaceSchema = z.strictObject({
   id: workspaceId,
@@ -47,6 +81,7 @@ export const sharedWorkspaceSchema = z.strictObject({
     .min(1024)
     .max(20 * 1024 * 1024)
     .default(2 * 1024 * 1024),
+  git: workspaceGitSchema,
 });
 
 export const sharedWorkspacesSchema = z
@@ -56,6 +91,7 @@ export const sharedWorkspacesSchema = z
 
 /**
  * @typedef {z.infer<typeof sharedWorkspaceSchema>} SharedWorkspaceConfig
+ * @typedef {z.infer<typeof workspaceGitSchema>} WorkspaceGitConfig
  * @typedef {typeof WORKSPACE_SCOPES[number]} WorkspaceScope
  */
 
@@ -93,5 +129,29 @@ export function accessibleWorkspaces(config, agentId, conversation) {
   if (!Array.isArray(list) || !list.length) return [];
   return list.filter((workspace) =>
     workspaceAllows(workspace, agentId, conversation),
+  );
+}
+
+/**
+ * @param {{sharedWorkspaces?: SharedWorkspaceConfig[]} | undefined} config
+ * @param {string} agentId
+ * @param {string} conversation
+ */
+export function workspaceGitReadable(config, agentId, conversation) {
+  return accessibleWorkspaces(config, agentId, conversation).some(
+    (ws) => ws.git?.enabled === true,
+  );
+}
+
+/**
+ * @param {{sharedWorkspaces?: SharedWorkspaceConfig[]} | undefined} config
+ * @param {string} agentId
+ * @param {string} conversation
+ */
+export function workspaceGitContributable(config, agentId, conversation) {
+  return accessibleWorkspaces(config, agentId, conversation).some(
+    (ws) =>
+      ws.git?.enabled === true &&
+      (ws.git.allowCommit === true || ws.git.allowPushAndPr === true),
   );
 }

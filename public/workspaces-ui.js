@@ -17,6 +17,10 @@ const wsState = {
   workspaces: [],
   tree: null,
   history: null,
+  gitStatus: null,
+  gitLog: null,
+  gitPrs: null,
+  gitError: null,
   drafts: null,
 };
 
@@ -31,6 +35,10 @@ const wsActionLabels = {
   external_create: "本机新增",
   external_edit: "本机更新",
   external_delete: "本机移除",
+  git_branch: "切换分支",
+  git_commit: "Git 提交",
+  git_push: "Git 推送",
+  git_pr_create: "创建 PR",
 };
 
 const wsScopeLabels = {
@@ -109,12 +117,137 @@ function wsRenderDiff(diffText) {
   return pre;
 }
 
+function wsDefaultGit() {
+  return {
+    enabled: false,
+    allowCommit: true,
+    allowPushAndPr: false,
+    branchPrefix: "collab/",
+    baseBranch: "",
+    remote: "origin",
+    auth: "token",
+    tokenEnv: "QQ_GITHUB_WORKSPACE_TOKEN",
+  };
+}
+
 function wsCloneConfigs() {
   return (config.sharedWorkspaces || []).map((w) => ({
     ...w,
     roles: [...(w.roles || [])],
     scopes: [...(w.scopes || ["subject", "desktop", "world", "qq"])],
+    git: { ...wsDefaultGit(), ...(w.git || {}) },
   }));
+}
+
+function wsGitPanelEl(content, ws) {
+  const section = wsEl("section", { className: "card ws-pane" });
+  const head = wsEl("div", { className: "ws-toolbar" }, [
+    wsEl("h3", { text: "Git 与 PR" }),
+    wsEl("button", {
+      type: "button",
+      className: "ghost",
+      text: "刷新 Git 状态",
+      onclick: () =>
+        action(async () => {
+          await wsLoadGit(ws);
+          wsPaint(content);
+        }),
+    }),
+  ]);
+  section.append(head);
+  if (wsState.gitError) {
+    section.append(wsEl("p", { className: "hint", text: wsState.gitError }));
+    return section;
+  }
+  const st = wsState.gitStatus;
+  if (!st) {
+    section.append(
+      wsEl("p", { className: "hint", text: "正在读取 Git 状态…" }),
+    );
+    return section;
+  }
+  const badges = wsEl("div", { className: "ws-toolbar-group" }, [
+    wsEl("span", {
+      className: "pill accent",
+      text: `分支：${st.branch || "游离 HEAD"}`,
+    }),
+    wsEl("span", {
+      className: "pill",
+      text: `默认分支：${st.baseBranch}`,
+    }),
+    st.remoteRepo
+      ? wsEl("span", { className: "pill", text: st.remoteRepo })
+      : null,
+    wsEl("span", {
+      className: st.clean ? "pill" : "pill warn",
+      text: st.clean ? "工作区干净" : `未提交变更 ${st.changes.length} 项`,
+    }),
+  ]);
+  section.append(badges);
+
+  const commits = wsState.gitLog?.items || [];
+  const commitList = wsEl("div", { className: "ws-list" });
+  commitList.append(wsEl("strong", { text: "最近提交" }));
+  if (!commits.length) {
+    commitList.append(wsEl("p", { className: "hint", text: "暂无提交记录。" }));
+  } else {
+    for (const c of commits.slice(0, 8)) {
+      commitList.append(
+        wsEl("div", { className: "ws-history-head" }, [
+          wsActorBadge(c.author),
+          wsEl("code", { text: c.shortHash || "" }),
+          wsEl("span", { text: c.subject || "" }),
+          wsEl("span", { className: "hint", text: wsFormatTime(c.at) }),
+        ]),
+      );
+    }
+  }
+  section.append(commitList);
+
+  if (st.remoteRepo) {
+    const prBox = wsEl("div", { className: "ws-list" });
+    prBox.append(
+      wsEl("strong", { text: "打开的 Pull Requests（由管理员审阅合并）" }),
+    );
+    const prs = wsState.gitPrs?.items || [];
+    if (!prs.length) {
+      prBox.append(
+        wsEl("p", {
+          className: "hint",
+          text: wsState.gitPrs
+            ? "暂无打开的 PR。"
+            : "未获取 PR 列表（可能未配置 GitHub 凭据）。",
+        }),
+      );
+    } else {
+      for (const pr of prs) {
+        const safeUrl =
+          typeof pr.url === "string" && /^https:\/\/github\.com\//.test(pr.url)
+            ? pr.url
+            : "";
+        prBox.append(
+          wsEl("div", { className: "ws-history-head" }, [
+            wsEl("span", { className: "pill", text: `#${pr.number}` }),
+            safeUrl
+              ? wsEl("a", {
+                  href: safeUrl,
+                  target: "_blank",
+                  rel: "noopener noreferrer",
+                  className: "ws-git-link",
+                  text: pr.title,
+                })
+              : wsEl("span", { text: pr.title }),
+            wsEl("span", {
+              className: "hint",
+              text: `${pr.head} → ${pr.base}`,
+            }),
+          ]),
+        );
+      }
+    }
+    section.append(prBox);
+  }
+  return section;
 }
 
 function wsBreadcrumbEl(content) {
@@ -616,6 +749,7 @@ function wsSettingsEl(content) {
                 if (e.target.checked) set.add(key);
                 else set.delete(key);
                 w.scopes = [...set];
+                if (w.git?.enabled) wsPaint(content);
               },
             }),
             label,
@@ -740,6 +874,141 @@ function wsSettingsEl(content) {
               "允许角色导入文件库资产",
             ]),
           ]),
+          (() => {
+            const git = w.git || (w.git = wsDefaultGit());
+            const tokenInput = wsEl("input", {
+              type: "password",
+              autocomplete: "off",
+              placeholder: "github_pat_...（仅写入私有 secrets.json，不回显）",
+            });
+            const privacyWarn =
+              git.enabled && (w.scopes || []).includes("qq")
+                ? wsEl("div", {
+                    className: "ws-privacy-warn",
+                    text: "注意：同时开启 Git 协作与「已准入 QQ 聊天」场景时，角色在群聊/私聊中也能读取该仓库（含私有库）内容。如需限制范围，请取消勾选 QQ 场景。",
+                  })
+                : null;
+            return wsEl("div", { className: "ws-git-section" }, [
+              wsEl("strong", { text: "Git / GitHub 协作（支持私有库 PR）" }),
+              privacyWarn,
+              wsEl("div", { className: "ws-checks" }, [
+                wsEl("label", {}, [
+                  wsEl("input", {
+                    type: "checkbox",
+                    checked: Boolean(git.enabled),
+                    onchange: (e) => {
+                      git.enabled = e.target.checked;
+                      wsPaint(content);
+                    },
+                  }),
+                  "启用 Git 协作",
+                ]),
+                wsEl("label", {}, [
+                  wsEl("input", {
+                    type: "checkbox",
+                    checked: git.allowCommit !== false,
+                    onchange: (e) => {
+                      git.allowCommit = e.target.checked;
+                    },
+                  }),
+                  "允许角色在协作分支提交",
+                ]),
+                wsEl("label", {}, [
+                  wsEl("input", {
+                    type: "checkbox",
+                    checked: Boolean(git.allowPushAndPr),
+                    onchange: (e) => {
+                      git.allowPushAndPr = e.target.checked;
+                    },
+                  }),
+                  "允许角色推送并创建 PR（禁止直推默认分支与合并）",
+                ]),
+              ]),
+              wsEl("div", { className: "ws-form-grid" }, [
+                wsEl("label", {}, [
+                  "协作分支前缀（以 / 结尾）",
+                  wsEl("input", {
+                    value: git.branchPrefix || "collab/",
+                    placeholder: "collab/",
+                    oninput: (e) => {
+                      git.branchPrefix = e.target.value;
+                    },
+                  }),
+                ]),
+                wsEl("label", {}, [
+                  "默认分支（留空自动识别）",
+                  wsEl("input", {
+                    value: git.baseBranch || "",
+                    placeholder: "main",
+                    oninput: (e) => {
+                      git.baseBranch = e.target.value;
+                    },
+                  }),
+                ]),
+                wsEl("label", {}, [
+                  "GitHub 认证方式",
+                  wsEl(
+                    "select",
+                    {
+                      value: git.auth || "token",
+                      onchange: (e) => {
+                        git.auth = e.target.value;
+                        wsPaint(content);
+                      },
+                    },
+                    [
+                      wsEl("option", {
+                        value: "token",
+                        selected: (git.auth || "token") === "token",
+                        text: "专用 Fine-grained Token",
+                      }),
+                      wsEl("option", {
+                        value: "gh",
+                        selected: git.auth === "gh",
+                        text: "本机 gh CLI 登录",
+                      }),
+                    ],
+                  ),
+                ]),
+                wsEl("label", {}, [
+                  "Token 环境变量名",
+                  wsEl("input", {
+                    value: git.tokenEnv || "QQ_GITHUB_WORKSPACE_TOKEN",
+                    placeholder: "QQ_GITHUB_WORKSPACE_TOKEN",
+                    oninput: (e) => {
+                      git.tokenEnv = e.target.value;
+                    },
+                  }),
+                ]),
+              ]),
+              git.auth !== "gh"
+                ? wsEl("div", { className: "ws-inline-form" }, [
+                    tokenInput,
+                    wsEl("button", {
+                      type: "button",
+                      className: "ghost",
+                      text: "保存令牌",
+                      onclick: () =>
+                        action(async () => {
+                          const tokenVal = tokenInput.value.trim();
+                          if (!tokenVal) {
+                            notice("请先输入 fine-grained GitHub Token。");
+                            return;
+                          }
+                          await api("/api/workspaces/git/credential", {
+                            workspaceId: (w.id || "").trim(),
+                            token: tokenVal,
+                          });
+                          tokenInput.value = "";
+                          notice(
+                            "已安全保存 GitHub Token（请先确保工作区配置已保存且启用 Git）。",
+                          );
+                        }),
+                    }),
+                  ])
+                : null,
+            ]);
+          })(),
         ]),
       );
     });
@@ -781,6 +1050,7 @@ function wsSettingsEl(content) {
               allowDelete: false,
               allowImportAsset: true,
               maxFileBytes: 2 * 1024 * 1024,
+              git: wsDefaultGit(),
             });
             wsPaint(content);
           },
@@ -792,18 +1062,35 @@ function wsSettingsEl(content) {
           onclick: () =>
             action(async () => {
               const next = structuredClone(config);
-              next.sharedWorkspaces = (wsState.drafts || []).map((w) => ({
-                id: (w.id || "").trim(),
-                name: (w.name || "").trim(),
-                description: (w.description || "").trim(),
-                root: (w.root || "").trim(),
-                enabled: w.enabled !== false,
-                roles: [...(w.roles || [])],
-                scopes: [...(w.scopes || [])],
-                allowDelete: Boolean(w.allowDelete),
-                allowImportAsset: w.allowImportAsset !== false,
-                maxFileBytes: w.maxFileBytes || 2 * 1024 * 1024,
-              }));
+              next.sharedWorkspaces = (wsState.drafts || []).map((w) => {
+                const git = w.git || wsDefaultGit();
+                return {
+                  id: (w.id || "").trim(),
+                  name: (w.name || "").trim(),
+                  description: (w.description || "").trim(),
+                  root: (w.root || "").trim(),
+                  enabled: w.enabled !== false,
+                  roles: [...(w.roles || [])],
+                  scopes: [...(w.scopes || [])],
+                  allowDelete: Boolean(w.allowDelete),
+                  allowImportAsset: w.allowImportAsset !== false,
+                  maxFileBytes: w.maxFileBytes || 2 * 1024 * 1024,
+                  git: {
+                    enabled: Boolean(git.enabled),
+                    allowCommit: git.allowCommit !== false,
+                    allowPushAndPr: Boolean(git.allowPushAndPr),
+                    branchPrefix: (git.branchPrefix || "collab/").trim(),
+                    ...((git.baseBranch || "").trim()
+                      ? { baseBranch: git.baseBranch.trim() }
+                      : {}),
+                    remote: (git.remote || "origin").trim(),
+                    auth: git.auth === "gh" ? "gh" : "token",
+                    tokenEnv: (
+                      git.tokenEnv || "QQ_GITHUB_WORKSPACE_TOKEN"
+                    ).trim(),
+                  },
+                };
+              });
               const result = await api(
                 "/api/config",
                 { config: next, revision },
@@ -970,6 +1257,7 @@ function wsPaint(content) {
     page.append(
       headerCard,
       layout,
+      ...(ws?.git?.enabled ? [wsGitPanelEl(content, ws)] : []),
       wsEl("section", { className: "card ws-pane" }, [wsHistoryEl(content)]),
     );
   }
@@ -1003,10 +1291,43 @@ async function wsLoadData() {
   if (!wsState.id) {
     wsState.tree = null;
     wsState.history = null;
+    wsState.gitStatus = null;
+    wsState.gitLog = null;
+    wsState.gitPrs = null;
+    wsState.gitError = null;
     return;
   }
+  const activeWs = wsState.workspaces.find((w) => w.id === wsState.id);
   await wsLoadTree();
+  await wsLoadGit(activeWs);
   await wsLoadHistory();
+}
+
+async function wsLoadGit(activeWs) {
+  wsState.gitStatus = null;
+  wsState.gitLog = null;
+  wsState.gitPrs = null;
+  wsState.gitError = null;
+  if (!activeWs?.rootValid || !activeWs?.git?.enabled) return;
+  try {
+    wsState.gitStatus = await api(
+      `/api/workspaces/git?id=${encodeURIComponent(activeWs.id)}&kind=status`,
+    );
+    wsState.gitLog = await api(
+      `/api/workspaces/git?id=${encodeURIComponent(activeWs.id)}&kind=log&limit=8`,
+    );
+    if (wsState.gitStatus?.remoteRepo) {
+      try {
+        wsState.gitPrs = await api(
+          `/api/workspaces/git?id=${encodeURIComponent(activeWs.id)}&kind=pr_list&state=open&limit=10`,
+        );
+      } catch {
+        wsState.gitPrs = null;
+      }
+    }
+  } catch (err) {
+    wsState.gitError = err.message || "无法读取 Git 状态。";
+  }
 }
 
 async function wsLoadHistory() {
