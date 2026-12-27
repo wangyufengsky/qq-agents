@@ -312,6 +312,19 @@ test("end-to-end branch, commit, push to bare remote, private GitHub PR read/cre
   });
   assert.match(commit.commit, /^[a-f0-9]{40}$/);
 
+  const beforePushStatus = await dispatchTool(
+    runtime,
+    ctxA,
+    "workspace_git_read",
+    {
+      kind: "status",
+      workspaceId: "story-git",
+    },
+  );
+  assert.equal(beforePushStatus.hasUpstream, false);
+  assert.equal(beforePushStatus.ahead, null);
+  assert.equal(beforePushStatus.behind, null);
+
   const push = await dispatchTool(runtime, ctxA, "workspace_git_contribute", {
     action: "push",
     workspaceId: "story-git",
@@ -321,6 +334,56 @@ test("end-to-end branch, commit, push to bare remote, private GitHub PR read/cre
   const remoteHeads = gitSync(bareDir, ["branch", "--list"]);
   assert.match(remoteHeads, /collab\/agent-0\/lighthouse/);
 
+  const afterPushStatus = await dispatchTool(
+    runtime,
+    ctxA,
+    "workspace_git_read",
+    {
+      kind: "status",
+      workspaceId: "story-git",
+    },
+  );
+  assert.equal(afterPushStatus.hasUpstream, true);
+  assert.equal(afterPushStatus.ahead, 0);
+  assert.equal(afterPushStatus.behind, 0);
+
+  // Staged rename auto-commit must include both origPath and destination path
+  fs.writeFileSync(path.join(repoDir, "old-doc.md"), "旧文档\n");
+  await dispatchTool(runtime, ctxA, "workspace_git_contribute", {
+    action: "commit",
+    workspaceId: "story-git",
+    message: "add old-doc",
+  });
+  const aheadStatus = await dispatchTool(runtime, ctxA, "workspace_git_read", {
+    kind: "status",
+    workspaceId: "story-git",
+  });
+  assert.equal(aheadStatus.hasUpstream, true);
+  assert.equal(aheadStatus.ahead, 1);
+  assert.equal(aheadStatus.behind, 0);
+
+  gitSync(repoDir, ["mv", "old-doc.md", "new-doc.md"]);
+  await dispatchTool(runtime, ctxA, "workspace_git_contribute", {
+    action: "commit",
+    workspaceId: "story-git",
+    message: "commit staged rename",
+  });
+  const treeFiles = gitSync(repoDir, ["ls-tree", "-r", "--name-only", "HEAD"])
+    .split("\n")
+    .filter(Boolean);
+  assert.ok(!treeFiles.includes("old-doc.md"));
+  assert.ok(treeFiles.includes("new-doc.md"));
+  const postRenameStatus = await dispatchTool(
+    runtime,
+    ctxA,
+    "workspace_git_read",
+    {
+      kind: "status",
+      workspaceId: "story-git",
+    },
+  );
+  assert.equal(postRenameStatus.clean, true);
+
   // Inspect log, show, branches, and diff
   const log = await dispatchTool(runtime, ctxA, "workspace_git_read", {
     kind: "log",
@@ -328,7 +391,7 @@ test("end-to-end branch, commit, push to bare remote, private GitHub PR read/cre
   });
   assert.equal(log.items[0].author.type, "agent");
   assert.equal(log.items[0].author.name, "角色0");
-  assert.equal(log.items[1].author.type, "administrator");
+  assert.equal(log.items.at(-1).author.type, "administrator");
 
   const show = await dispatchTool(runtime, ctxA, "workspace_git_read", {
     kind: "show",

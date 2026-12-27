@@ -28,6 +28,18 @@ const SAFE_ENV_KEYS = [
   "LANG",
   "LANGUAGE",
   "LC_ALL",
+  // Windows system environment required by Git for Windows / MSYS2 runtime.
+  "SYSTEMROOT",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+  "USERPROFILE",
+  "LOCALAPPDATA",
+  "APPDATA",
+  "PROGRAMDATA",
+  "SYSTEMDRIVE",
+  "HOMEDRIVE",
+  "HOMEPATH",
 ];
 
 const PROXY_ENV_KEYS = [
@@ -43,6 +55,9 @@ const PROXY_ENV_KEYS = [
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
 ];
+
+const SAFE_ENV_UPPER = new Set(SAFE_ENV_KEYS.map((k) => k.toUpperCase()));
+const PROXY_ENV_UPPER = new Set(PROXY_ENV_KEYS.map((k) => k.toUpperCase()));
 
 /** @param {unknown} value */
 const fingerprintOf = (value) =>
@@ -82,7 +97,8 @@ function isLocalBareRemote(remoteUrl) {
   const trimmed = String(remoteUrl || "").trim();
   if (!trimmed) return false;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return false;
-  if (trimmed.includes("@") && trimmed.includes(":")) return false;
+  // Reject SCP-style SSH remotes (e.g. git@github.com:org/repo.git) without rejecting Windows drive paths.
+  if (/^[^/\\]+@[^/\\]+:/.test(trimmed)) return false;
   return path.isAbsolute(trimmed);
 }
 
@@ -93,12 +109,14 @@ function buildGitEnv(includeNetwork = false) {
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "/bin/false",
   };
-  for (const key of SAFE_ENV_KEYS) {
-    if (process.env[key] !== undefined) env[key] = process.env[key];
-  }
-  if (includeNetwork) {
-    for (const key of PROXY_ENV_KEYS) {
-      if (process.env[key] !== undefined) env[key] = process.env[key];
+  for (const key of Object.keys(process.env)) {
+    const upper = key.toUpperCase();
+    if (
+      (SAFE_ENV_UPPER.has(upper) ||
+        (includeNetwork && PROXY_ENV_UPPER.has(upper))) &&
+      process.env[key] !== undefined
+    ) {
+      env[key] = process.env[key];
     }
   }
   return env;
@@ -265,13 +283,22 @@ export class SharedWorkspaceGit {
       { allowFailure: true },
     );
     if (!top.ok || !top.stdout.trim()) throw Error("WORKSPACE_GIT_NOT_REPO");
-    let realTop;
+    let topStat;
     try {
-      realTop = fs.realpathSync(top.stdout.trim());
+      const realTop = fs.realpathSync(top.stdout.trim());
+      topStat = fs.lstatSync(realTop, { bigint: true });
     } catch (error) {
       throw Error("WORKSPACE_GIT_NOT_REPO", { cause: error });
     }
-    if (realTop !== rootSnap.realPath) throw Error("WORKSPACE_GIT_NOT_REPO");
+    // Compare device/inode instead of raw path strings because Windows 8.3 short
+    // paths and drive-letter casing can differ between Node realpath and Git output.
+    if (
+      !topStat.isDirectory() ||
+      topStat.dev !== rootSnap.dev ||
+      topStat.ino !== rootSnap.ino
+    ) {
+      throw Error("WORKSPACE_GIT_NOT_REPO");
+    }
     return rootSnap;
   }
 
@@ -496,19 +523,35 @@ export class SharedWorkspaceGit {
         "-uall",
       ]);
       const changes = parsePorcelainZ(st.stdout);
-      let ahead = 0;
-      let behind = 0;
+      /** @type {number | null} */
+      let ahead = null;
+      /** @type {number | null} */
+      let behind = null;
+      let hasUpstream = false;
       if (currentBranch) {
-        const ab = await this.#git(
+        let ab = await this.#git(
           cwd,
           ["rev-list", "--left-right", "--count", `HEAD...@{upstream}`],
           { allowFailure: true },
         );
+        if (!ab.ok) {
+          ab = await this.#git(
+            cwd,
+            [
+              "rev-list",
+              "--left-right",
+              "--count",
+              `HEAD...refs/remotes/${ws.git.remote}/${currentBranch}`,
+            ],
+            { allowFailure: true },
+          );
+        }
         if (ab.ok && ab.stdout.trim()) {
           const [a, b] = ab.stdout.trim().split(/\s+/).map(Number);
           if (Number.isFinite(a) && Number.isFinite(b)) {
             ahead = a;
             behind = b;
+            hasUpstream = true;
           }
         }
       }
@@ -520,6 +563,7 @@ export class SharedWorkspaceGit {
         remote: ws.git.remote,
         remoteRepo: remote.github?.fullName ?? null,
         hasRemote: Boolean(remote.url),
+        hasUpstream,
         clean: changes.length === 0,
         changes,
         ahead,
@@ -851,44 +895,63 @@ export class SharedWorkspaceGit {
             throw Error("WORKSPACE_GIT_CONTRIBUTE_DISABLED");
           const branch = await this.#currentBranch(cwd);
           assertAgentBranch(ws, actor.id, branch || "", baseBranch);
+          const st = await this.#git(cwd, [
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "-uall",
+          ]);
+          const changes = parsePorcelainZ(st.stdout);
+          const workTreeDirty = new Set(
+            changes.filter((c) => c.workTreeStatus !== " ").map((c) => c.path),
+          );
           /** @type {string[]} */
-          let stagePaths;
+          let commitPaths;
+          /** @type {string[]} */
+          let addPaths;
           if (Array.isArray(payload.paths) && payload.paths.length > 0) {
-            stagePaths = payload.paths.map((/** @type {string} */ p) =>
-              normalizeRelPath(p),
-            );
+            commitPaths = [
+              ...new Set(
+                payload.paths.map((/** @type {string} */ p) =>
+                  normalizeRelPath(p),
+                ),
+              ),
+            ];
+            addPaths = commitPaths.filter((p) => workTreeDirty.has(p));
           } else {
-            const st = await this.#git(cwd, [
-              "status",
-              "--porcelain=v1",
-              "-z",
-              "-uall",
-            ]);
-            stagePaths = parsePorcelainZ(st.stdout).map((c) => c.path);
+            const pathSet = new Set();
+            for (const c of changes) {
+              if (c.origPath) pathSet.add(c.origPath);
+              pathSet.add(c.path);
+            }
+            commitPaths = [...pathSet];
+            addPaths = [...new Set([...workTreeDirty])];
           }
-          if (!stagePaths.length)
+          if (!commitPaths.length)
             throw Error("WORKSPACE_GIT_NOTHING_TO_COMMIT");
-          for (const p of stagePaths) {
+          for (const p of commitPaths) {
             if (p.split("/").some((seg) => isSensitiveWorkspaceEntry(seg))) {
               throw Error("WORKSPACE_PATH_DENIED");
             }
           }
-          await this.#git(cwd, ["add", "--", ...stagePaths]);
+          if (addPaths.length > 0) {
+            await this.#git(cwd, ["add", "--", ...addPaths]);
+          }
           const stagedDiff = await this.#git(cwd, [
             "diff",
             "--cached",
             "--no-color",
             "--",
-            ...stagePaths,
+            ...commitPaths,
           ]);
           if (!stagedDiff.stdout.trim()) {
-            await this.#unstage(cwd, stagePaths);
+            await this.#unstage(cwd, commitPaths);
             throw Error("WORKSPACE_GIT_NOTHING_TO_COMMIT");
           }
           try {
             this.runtime.assertSafeOutput(actor.ctx, stagedDiff.stdout);
           } catch (error) {
-            await this.#unstage(cwd, stagePaths);
+            await this.#unstage(cwd, commitPaths);
             throw error;
           }
           const authorEmail = `${actor.id}@workspace.local`;
@@ -905,7 +968,7 @@ export class SharedWorkspaceGit {
             "-m",
             message,
             "--",
-            ...stagePaths,
+            ...commitPaths,
           ]);
           const head = await this.#git(cwd, ["rev-parse", "HEAD"]);
           const diffBound = boundText(stagedDiff.stdout, MAX_DIFF_CHARS);
@@ -915,11 +978,11 @@ export class SharedWorkspaceGit {
               action: "commit",
               branch,
               commit: head.stdout.trim(),
-              paths: stagePaths,
+              paths: commitPaths,
               message,
             },
             {
-              relPath: stagePaths[0],
+              relPath: commitPaths[0],
               action: "git_commit",
               summary: `[${branch}] ${message}`,
               diffText: diffBound.text,
@@ -951,12 +1014,43 @@ export class SharedWorkspaceGit {
                 GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
               },
             });
+            // Track the pushed remote ref locally without persisting any credential in git config.
+            const head = await this.#git(
+              cwd,
+              ["rev-parse", `refs/heads/${branch}`],
+              { allowFailure: true },
+            );
+            if (head.ok && head.stdout.trim()) {
+              await this.#git(
+                cwd,
+                [
+                  "update-ref",
+                  `refs/remotes/${ws.git.remote}/${branch}`,
+                  head.stdout.trim(),
+                ],
+                { allowFailure: true },
+              );
+            }
+            await this.#git(
+              cwd,
+              ["config", `branch.${branch}.remote`, ws.git.remote],
+              { allowFailure: true },
+            );
+            await this.#git(
+              cwd,
+              ["config", `branch.${branch}.merge`, `refs/heads/${branch}`],
+              { allowFailure: true },
+            );
           } else {
             // Only enable file transport for an explicit administrator-configured
             // absolute local bare remote (never for arbitrary GitHub pushes or submodules).
-            await this.#git(cwd, ["push", remote.url, refspec], {
-              allowFileProtocol: true,
-            });
+            await this.#git(
+              cwd,
+              ["push", "--set-upstream", ws.git.remote, refspec],
+              {
+                allowFileProtocol: true,
+              },
+            );
           }
           return finish(
             {
