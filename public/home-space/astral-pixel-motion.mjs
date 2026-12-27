@@ -24,6 +24,20 @@ export function visualPath(walkable, previous, goal, now, instant) {
   };
 }
 
+// World and dialogue polls can repeat the same segment, even after arrival.
+// A newer world position may advance the walk, but a stale one must never rewind it.
+export function visualWalk(trip, previous, logicalMs, now) {
+  const key = JSON.stringify([trip.start, trip.end, trip.path]);
+  const startedAt = now - (logicalMs - trip.start);
+  if (previous?.key === key && previous.startedAt <= startedAt) return previous;
+  return {
+    key,
+    points: trip.path.map(tileCenter),
+    startedAt,
+    duration: trip.end - trip.start,
+  };
+}
+
 export function visualFrame({ points, startedAt, duration }, now) {
   const elapsed = Math.max(0, now - startedAt);
   if (elapsed >= duration) return { at: points.at(-1), remaining: 0 };

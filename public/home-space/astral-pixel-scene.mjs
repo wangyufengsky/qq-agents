@@ -12,6 +12,7 @@ import {
   tileCenter,
   visualFrame,
   visualPath,
+  visualWalk,
 } from "./astral-pixel-motion.mjs";
 import { npcIllustrations } from "./astral-npc-view.mjs";
 import { paintedSignFrame } from "./astral-sign-art.mjs";
@@ -569,14 +570,12 @@ export function renderAstralPixelScene(
     const previous = actors.get(id);
     const goal = entry.at;
     const trip = entry.journey;
+    const walk =
+      trip?.kind === "walk" && !instant() && atmosphere.clockMoving
+        ? visualWalk(trip, previous?.walk, atmosphere.logicalMs, time())
+        : undefined;
     const motion = trip
-      ? trip.kind === "walk" &&
-        !instant() &&
-        atmosphere.clockMoving && {
-          points: trip.path.map(tileCenter),
-          startedAt: time() - (atmosphere.logicalMs - trip.start),
-          duration: trip.end - trip.start,
-        }
+      ? walk
       : goal && visualPath(walkable, previous, goal, time(), instant());
     const [x, y] = positionAt;
     const actor = Object.assign(previous ?? { id, bubbleSeq: 0 }, {
@@ -585,7 +584,8 @@ export function renderAstralPixelScene(
       state: entry.state,
       cart: entry.cart,
       goal,
-      end: trip?.kind === "walk" && motion ? motion.points.at(-1) : positionAt,
+      end: walk ? walk.points.at(-1) : positionAt,
+      walk,
       motion,
       ...(motion ? {} : { x, y, hop: 0 }),
     });

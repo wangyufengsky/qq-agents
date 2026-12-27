@@ -1731,6 +1731,25 @@ test("publishing the pixel market drives the live scene and the current-island P
     .getByText("我已经到茶摊了。")
     .waitFor();
   await moving.waitFor({ state: "detached" });
+  // A dialogue refresh can deliver the same walk after it already finished.
+  const replayed = await page.evaluate(
+    async ({ token, placeId }) => {
+      const { places } = await fetch("/api/gaia/astral-world", {
+        headers: { "x-admin-token": token },
+      }).then((response) => response.json());
+      const place = places.find(({ id }) => id === placeId);
+      const { updateAstralSceneActivity } =
+        await import("/home-space/astral-scene.mjs");
+      const stage = document.querySelector("#astral-place .astral-pixel-scene");
+      updateAstralSceneActivity(stage, place);
+      return {
+        walk: place.npcs.some(({ journey }) => journey?.kind === "walk"),
+        moving: stage.hasAttribute("data-astral-moving"),
+      };
+    },
+    { token, placeId },
+  );
+  assert.deepEqual(replayed, { walk: true, moving: false });
   assert.equal(await canvas.getAttribute("data-fixture-canvas"), "same-node");
   saveAstralTopology(f.runtime, {
     action: "connect",

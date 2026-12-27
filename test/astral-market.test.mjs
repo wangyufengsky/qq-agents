@@ -58,6 +58,7 @@ import {
   greetingOffset,
   visualFrame,
   visualPath,
+  visualWalk,
   bubbleDelay,
 } from "../public/home-space/astral-pixel-motion.mjs";
 import { pixelWalkable } from "../public/home-space/astral-tiles.mjs";
@@ -4176,6 +4177,46 @@ test("greeting gestures lean toward the other actor and return to rest", () => {
   assert.equal(offset("hop", 600)[1], -3);
   for (const gesture of ["lean", "nod", "hop"])
     assert.equal(offset(gesture, 800), undefined);
+});
+
+test("repeated dialogue refreshes cannot rewind a walk or restart it after arrival", () => {
+  const trip = {
+    start: 10000,
+    end: 14000,
+    path: [
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ],
+  };
+  const first = visualWalk(trip, undefined, trip.start, 200);
+  const same = visualWalk(structuredClone(trip), first, trip.start, 2200);
+  assert.deepEqual(visualFrame(same, 2200).at, [40, 56]);
+  const done = visualWalk(trip, same, trip.start, 4300);
+  assert.deepEqual(visualFrame(done, 4300), { at: [56, 56], remaining: 0 });
+  const ahead = visualWalk(trip, same, 13000, 2200);
+  assert.deepEqual(visualFrame(ahead, 2200).at, [48, 56]);
+  const redirected = visualWalk(
+    {
+      ...trip,
+      path: [
+        [1, 3],
+        [1, 4],
+        [1, 5],
+      ],
+    },
+    done,
+    trip.start,
+    4300,
+  );
+  assert.deepEqual(visualFrame(redirected, 4300).at, [24, 56]);
+  const later = visualWalk(
+    { ...trip, start: 20000, end: 24000 },
+    done,
+    20000,
+    9000,
+  );
+  assert.equal(visualFrame(later, 9000).remaining, 2);
 });
 
 test("visual retargeting follows the same walkable cells, with a bounded bubble delay", () => {
