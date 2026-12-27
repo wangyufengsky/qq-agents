@@ -3074,6 +3074,20 @@ body:has(#astral-home:not([hidden])) {
   border-top-color: #b99463;
 }
 
+.astral-pixel-bubbles span[data-gesture] {
+  width: max-content;
+  box-sizing: border-box;
+}
+.astral-pixel-bubbles span[data-gesture][data-below] {
+  transform: translateX(-50%);
+}
+.astral-pixel-bubbles span[data-gesture][data-below]::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: #b99463;
+}
+
 .astral-pixel-bubbles .astral-bubble-speaker {
   display: block;
   font-size: 10.5px;
@@ -3176,6 +3190,26 @@ body:has(#astral-home:not([hidden])) {
 .astral-encounter-card {
   background: rgba(127, 212, 192, 0.07);
   border: 1px dashed rgba(127, 212, 192, 0.32);
+}
+
+.astral-encounter-card .astral-feed-meta span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--astral-muted);
+}
+
+.astral-encounter-line {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.astral-encounter-line + .astral-encounter-line {
+  margin-top: 4px;
+}
+
+.astral-encounter-line strong {
+  margin-right: 0.45em;
+  color: var(--astral-teal);
 }
 
 .astral-chat-preview-card {

@@ -1,4 +1,5 @@
 // @ts-check
+import { familiarity } from "./astral-encounters.mjs";
 import { DAY, HOUR } from "./ecology-cultivated.mjs";
 
 /** @typedef {import("node:sqlite").DatabaseSync} Db */
@@ -97,17 +98,9 @@ export function npcRelationship(db, npc, owner, animal) {
       )
       .get(npc, owner)?.interactions ?? 0,
   );
-  const stage = animal
-    ? count >= 6
-      ? "粘人"
-      : count >= 2
-        ? "认熟"
-        : "警惕"
-    : count >= 6
-      ? "老街坊"
-      : count >= 2
-        ? "熟络"
-        : "初识";
+  const stage = (
+    animal ? ["警惕", "认熟", "粘人"] : ["初识", "熟络", "老街坊"]
+  )[familiarity(count)];
   const memories = db
     .prepare(
       "SELECT event_seq AS eventSeq,fact FROM astral_npc_memories WHERE npc_id=? AND owner=? ORDER BY event_seq DESC LIMIT 3",
@@ -244,7 +237,9 @@ export function recordNpcMoment(
 export function npcJournal(db, npc, now) {
   return db
     .prepare(
-      `SELECT m.journal,e.seq AS seq,e.at_ms AS at,m.bubble FROM astral_npc_moments m
+      `SELECT m.journal,e.seq AS seq,e.at_ms AS at,m.bubble,
+      e.type='astral.npc-met' AND json_type(e.payload,'$.encounter') IS NOT NULL AS paired
+    FROM astral_npc_moments m
     JOIN events e ON e.seq=m.event_seq
     WHERE m.npc_id=? AND e.at_ms>=? AND e.at_ms<=? ORDER BY e.seq DESC LIMIT 6`,
     )

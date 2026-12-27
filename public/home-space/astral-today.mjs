@@ -34,7 +34,7 @@ export function appendExhibits(row, show) {
   return row;
 }
 const day = 86400000;
-function time(ms, dayOnly = false) {
+export function time(ms, dayOnly = false) {
   const date = "第 " + (Math.floor(ms / day) + 1) + " 日";
   const digits = (n) => String(Math.floor(n)).padStart(2, "0");
   return dayOnly

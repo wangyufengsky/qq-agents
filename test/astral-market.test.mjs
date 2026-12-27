@@ -55,6 +55,7 @@ import { restoreExport } from "../src/memory/migrate.mjs";
 import { listWorldIntentions } from "../src/memory/world-intentions.mjs";
 import { GAIA_INTENTION, GAIA_TOOLS } from "../src/tools/names.mjs";
 import {
+  greetingOffset,
   visualFrame,
   visualPath,
   bubbleDelay,
@@ -2634,6 +2635,15 @@ test("Wave 2 review: a frozen rainy calendar cannot attest to weather at a later
     .map(({ fact }) => fact);
   assert.ok(facts.some((fact) => fact.includes("碰过面")));
   assert.ok(facts.every((fact) => !fact.includes("听过檐上的雨")));
+  const scenes = db
+    .prepare(
+      `SELECT json_extract(payload,'$.encounter') AS greeting FROM events
+     WHERE type='astral.npc-met' AND at_ms=? AND json_type(payload,'$.encounter')='object'`,
+    )
+    .all(at);
+  assert.equal(scenes.length, 1);
+  const { lead, reply } = JSON.parse(scenes[0].greeting);
+  assert.doesNotMatch(lead.text + reply.text, /雨|淋/);
   assert.deepEqual(rainNews.all(), []);
   assert.equal(
     db
@@ -4155,6 +4165,18 @@ for (const refill of ["expired hold", "unchanged daily shelf"]) {
     );
   });
 }
+
+test("greeting gestures lean toward the other actor and return to rest", () => {
+  const at = 100;
+  const offset = (gesture, elapsed) =>
+    greetingOffset({ gesture, at, toward: -1 }, at + elapsed);
+  assert.deepEqual(offset("lean", 400), [-3, 1]);
+  assert.deepEqual(offset("nod", 400), [0, 2]);
+  assert.equal(offset("hop", 200)[1], -4);
+  assert.equal(offset("hop", 600)[1], -3);
+  for (const gesture of ["lean", "nod", "hop"])
+    assert.equal(offset(gesture, 800), undefined);
+});
 
 test("visual retargeting follows the same walkable cells, with a bounded bubble delay", () => {
   const board = loadAstralContent().blueprints.get("tide-market");

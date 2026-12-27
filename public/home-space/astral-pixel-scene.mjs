@@ -8,6 +8,7 @@ import {
 } from "./astral-tiles.mjs";
 import {
   bubbleDelay,
+  greetingOffset,
   tileCenter,
   visualFrame,
   visualPath,
@@ -438,27 +439,39 @@ export function renderAstralPixelScene(
       atmosphere.marketActive || atmosphere.shops?.length
         ? layers.standing.filter(({ id }) => !npcIllustrations.has(id))
         : layers.standing;
-    const spritesForNpcs = npcs.flatMap((actor) => {
-      if (actor.pixels?.length) return [actor];
+    const spritesForNpcs = [];
+    const perched = [];
+    for (const actor of npcs) {
+      // A roosting bird is sitting on the canopy, above its overhead tiles.
+      const layer = actor.perched && !actor.motion ? perched : spritesForNpcs;
+      const [dx, dy] = actor.offset ?? [0, 0];
+      const x = actor.x + dx;
+      const y = actor.y + dy;
+      if (actor.pixels?.length) {
+        layer.push({ ...actor, x, y });
+        continue;
+      }
       const parts = prefabs.get(actor.sprite)?.parts ?? [];
       const cart =
         actor.cart && ["walking", "trade"].includes(actor.state)
           ? (prefabs.get(actor.cart)?.parts ?? [])
           : [];
-      return [
+      for (const part of [
         ...parts,
         ...cart.map((part) => ({ ...part, at: [part.at[0] + 1, part.at[1]] })),
-      ].map((part) => ({
-        id: actor.id,
-        ref: part.ref,
-        sortY: actor.y,
-        x: (actor.x - tileSize / 2) / tileSize + part.at[0],
-        y: (actor.y - tileSize / 2 - (actor.hop ?? 0)) / tileSize + part.at[1],
-      }));
-    });
+      ])
+        layer.push({
+          id: actor.id,
+          ref: part.ref,
+          sortY: actor.y,
+          x: (x - tileSize / 2) / tileSize + part.at[0],
+          y: (y - tileSize / 2 - (actor.hop ?? 0)) / tileSize + part.at[1],
+        });
+    }
     const ordered = [...fixtures, ...residents, ...spritesForNpcs].sort(
       (a, b) => a.sortY - b.sortY || a.id.localeCompare(b.id),
     );
+    ordered.push(...layers.overhead, ...perched);
     for (const { ref, x, y, image, pixels, hop = 0 } of ordered) {
       if (ref) {
         drawPart({ ref, x, y });
@@ -486,7 +499,6 @@ export function renderAstralPixelScene(
         paint.fillRect(x + 1, y - 6, 1, 1);
       }
     }
-    layers.overhead.forEach(drawPart);
     drawTown(ambient);
     for (const { at, state } of atmosphere.shops ?? []) {
       const [x, y] = tileCenter(at);
@@ -635,6 +647,17 @@ export function renderAstralPixelScene(
   }
   function positionBubble(node, x, y) {
     if (!node) return;
+    if (node.dataset.gesture) {
+      // Absolute auto-width shrinks to the space on the right of the actor.
+      // Keep the whole exchange on the canvas, even at the edge of a phone.
+      const half = "min(25%, 8rem)";
+      const below = y < pixelHeight * 0.24;
+      node.toggleAttribute("data-below", below);
+      position(node, x, below ? y + 26 : y);
+      node.style.left =
+        "clamp(" + half + "," + node.style.left + ",100% - " + half + ")";
+      return;
+    }
     const clampedX = Math.max(
       pixelWidth * 0.16,
       Math.min(pixelWidth * 0.84, x),
@@ -642,8 +665,91 @@ export function renderAstralPixelScene(
     const clampedY = Math.max(pixelHeight * 0.16, y);
     position(node, clampedX, clampedY);
   }
+  // Dialogue polling may race the world view. Only play fresh, co-located
+  // encounters once, and never turn a historical card into a live conversation.
+  let lastEncounter = 0;
+  let exchange;
+  function updateEncounter(next, present) {
+    const latest = next.npcDialogues?.findLast((entry) => entry.encounter);
+    if (!latest || latest.atMs > next.logicalMs) {
+      exchange = undefined;
+      return;
+    }
+    const { lead, reply, anchor } = latest.encounter;
+    const together = [lead, reply].every(({ id, label }) =>
+      present.some(
+        (npc) =>
+          npc.id === id &&
+          npc.label === label &&
+          npc.anchor === anchor &&
+          !npc.journey,
+      ),
+    );
+    if (
+      !next.clockMoving ||
+      document.hidden ||
+      !together ||
+      next.logicalMs - latest.atMs >= 20000
+    ) {
+      exchange = undefined;
+      lastEncounter = Math.max(lastEncounter, latest.seq);
+      return;
+    }
+    if (latest.seq <= lastEncounter) return;
+    lastEncounter = latest.seq;
+    exchange = {
+      seq: latest.seq,
+      lines: [lead, reply],
+      index: 0,
+      started: time(),
+    };
+  }
+  function playEncounter(now) {
+    if (!exchange) return;
+    const { seq, lines, index, started } = exchange;
+    const [actor, other] = [lines[index], lines[1 - index]].map(({ id }) =>
+      actors.get("npc:" + id),
+    );
+    if (
+      !actor ||
+      !other ||
+      document.hidden ||
+      now - started >= 10000 ||
+      actor.pulseSeq >= seq ||
+      other.pulseSeq > seq
+    ) {
+      exchange = undefined;
+      return;
+    }
+    if (
+      actor.motion ||
+      other.motion ||
+      actor.pending ||
+      other.pending ||
+      actor.bubble ||
+      other.bubble
+    )
+      return;
+    const { label, text, gesture } = lines[index];
+    acceptBubble(actor, { seq, text, speaker: label, gesture }, "ambient");
+    if (!instant())
+      actor.reaction = {
+        gesture,
+        at: now,
+        toward: Math.sign(other.x - actor.x),
+      };
+    if (++exchange.index === lines.length) exchange = undefined;
+  }
   function step(now, snap = false) {
+    playEncounter(now);
     for (const actor of actors.values()) {
+      if (actor.reaction) {
+        actor.offset =
+          snap || actor.motion || !atmosphere.clockMoving
+            ? undefined
+            : greetingOffset(actor.reaction, now);
+        if (!actor.offset) actor.reaction = undefined;
+      }
       if (actor.motion) {
         const frame = snap ? { remaining: 0 } : visualFrame(actor.motion, now);
         [actor.x, actor.y] = frame.remaining ? frame.at : actor.end;
@@ -675,10 +781,18 @@ export function renderAstralPixelScene(
         }
         label.append(document.createTextNode(actor.pending.text));
         label.dataset.bubbleKind = actor.pending.bubbleKind;
+        if (actor.pending.gesture)
+          label.dataset.gesture = actor.pending.gesture;
+        else {
+          delete label.dataset.gesture;
+          label.removeAttribute("data-below");
+        }
         label.toggleAttribute("data-ambient", actor.pending.ambient);
         if (!label.parentNode) bubbles.append(label);
         actor.bubble = label;
-        actor.expires = now + (actor.pending.ambient ? 5500 : 7500);
+        actor.expires =
+          now +
+          (actor.pending.gesture ? 3100 : actor.pending.ambient ? 5500 : 7500);
         actor.pending = undefined;
       }
       if (actor.bubble && !actor.pinned && actor.expires <= now) {
@@ -691,7 +805,9 @@ export function renderAstralPixelScene(
     root.toggleAttribute("data-astral-moving", activeMotion());
   }
   const activeMotion = () =>
-    [...actors.values()].some(({ motion, pending }) => motion || pending);
+    [...actors.values()].some(
+      ({ motion, pending, reaction }) => motion || pending || reaction,
+    );
   function updateActivity(next) {
     atmosphere = next;
     phase = next.dayPhase ?? pixelPhase;
@@ -791,22 +907,23 @@ export function renderAstralPixelScene(
     const npcOffsets = actorOffsets(activeNpcs);
     npcs = activeNpcs.map((npc) => {
       const [x, y] = tileCenter(npc.at);
+      const perched =
+        npc.id === "tail-bird" && npc.state === "roost" && !npc.appearance;
       const actor = updateActor(
         npc,
-        [
-          x + (npcOffsets.get(npc.id) ?? 0),
-          npc.id === "tail-bird" && npc.state === "roost" && !npc.appearance
-            ? y - 3 * tileSize
-            : y,
-        ],
+        [x + (npcOffsets.get(npc.id) ?? 0), perched ? y - 3 * tileSize : y],
         "npc",
       );
+      actor.perched = perched;
       acceptBubble(actor, npc.bubble, "npc");
-      acceptBubble(actor, npc.pulse, "ambient");
       const latestDialogue = (next.npcDialogues ?? []).findLast(
-        (entry) => entry.npcId === npc.id,
+        (entry) =>
+          entry.npcId === npc.id || entry.encounter?.reply.id === npc.id,
       );
-      if (latestDialogue) {
+      // Don't replay a departure bubble over the subsequent meeting on entry.
+      if (!latestDialogue?.encounter || npc.pulse?.seq > latestDialogue.seq)
+        acceptBubble(actor, npc.pulse, "ambient");
+      if (latestDialogue && !latestDialogue.encounter) {
         const text =
           latestDialogue.kind === "npc-talk"
             ? latestDialogue.reply
@@ -825,6 +942,7 @@ export function renderAstralPixelScene(
       }
       return actor;
     });
+    if (bubbles.parentNode) updateEncounter(next, activeNpcs);
     const summary = next.chatSummary;
     const actor = actors.get("resident:" + summary?.speaker?.agentId);
     if (actor && Date.now() - summary.lastAtMs < 12000)

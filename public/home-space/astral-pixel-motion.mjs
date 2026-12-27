@@ -41,6 +41,23 @@ export function visualFrame({ points, startedAt, duration }, now) {
   };
 }
 
+// A gesture offsets the drawing only. The path, hit target and world tile stay put.
+export function greetingOffset({ gesture, at, toward }, now) {
+  const t = Math.max(0, now - at) / 800;
+  if (t >= 1) return;
+  const lean = Math.sin(Math.PI * t);
+  if (gesture === "hop") {
+    const phase = (t * 2) % 1;
+    return [
+      Math.round(2 * toward * lean),
+      -Math.round(4 * phase * (1 - phase) * (t < 0.5 ? 4 : 3)),
+    ];
+  }
+  return gesture === "lean"
+    ? [Math.round(3 * toward * lean), Math.round(lean)]
+    : [0, Math.round(2 * lean)];
+}
+
 export function bubbleDelay(remaining) {
   return remaining > 0 && remaining <= 2 ? 550 : 0;
 }
