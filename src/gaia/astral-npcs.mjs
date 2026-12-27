@@ -1,4 +1,5 @@
 // @ts-check
+import { encounter, meetingPairs } from "./astral-encounters.mjs";
 import { bake } from "./pavilion-tea.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -1541,114 +1542,109 @@ export function settleAstralMeetings({ db, now }, id) {
   const weather = astralWeather(db, at);
   const rain = weather === null ? undefined : astralRain(weather);
   const fog = astralSky(db, now, weather) === "sea-fog";
-  for (const [index, first] of present.entries()) {
-    for (const second of present.slice(index + 1)) {
-      if (
-        first.place_id !== second.place_id ||
-        first.anchor !== second.anchor ||
-        (first.at !== at && second.at !== at)
-      )
-        continue;
-      const firstName = definition(db, first.id).label;
-      const secondName = definition(db, second.id).label;
-      const sheltered = rain && first.anchor === "tea-stall";
-      const anchor =
-        astralBlueprintAt(db, first.place_id)?.anchors.find(
-          ({ id }) => id === first.anchor,
-        )?.label ?? "花园";
-      const meeting = JSON.stringify([
-        first.id,
-        first.seq,
-        second.id,
-        second.seq,
-      ]);
-      if (
-        db
-          .prepare(
-            "SELECT 1 FROM events WHERE type='astral.npc-met' AND json_extract(payload,'$.meeting')=?",
+  for (const { first, second, meeting, count, featured } of meetingPairs(
+    db,
+    present,
+    at,
+  )) {
+    const left = definition(db, first.id);
+    const right = definition(db, second.id);
+    const firstName = left.label;
+    const secondName = right.label;
+    const sheltered = rain && first.anchor === "tea-stall";
+    const anchor =
+      astralBlueprintAt(db, first.place_id)?.anchors.find(
+        ({ id }) => id === first.anchor,
+      )?.label ?? "花园";
+    const handoff =
+      first.anchor === "handoff" &&
+      first.place_id === townExpansion(db)?.street &&
+      [first.id, second.id].includes("night-watcher");
+    // Keep the display separate from journals and prompts used for model turns.
+    // Null means a quiet meeting, an absent field is a pre-upgrade moment.
+    const seq = npcEvent(db, at, "astral.npc-met", first.place_id, {
+      meeting,
+      npcIds: [first.id, second.id],
+      anchor: first.anchor,
+      arrivals: [first.seq, second.seq],
+      encounter: featured
+        ? encounter(
+            { ...left, traits: steadyTraits(left) },
+            { ...right, traits: steadyTraits(right) },
+            count,
+            { spot: anchor, anchor: first.anchor, handoff, rain, fog },
           )
-          .get(meeting)
-      )
-        continue;
-      const seq = npcEvent(db, at, "astral.npc-met", first.place_id, {
-        meeting,
-        npcIds: [first.id, second.id],
-        anchor: first.anchor,
-        arrivals: [first.seq, second.seq],
-      });
-      const handoff =
-        first.anchor === "handoff" &&
-        first.place_id === townExpansion(db)?.street &&
-        [first.id, second.id].includes("night-watcher");
-      if (handoff) {
-        addPage(
-          db,
-          at,
-          "town:first-handoff",
-          first.place_id,
-          "收摊人与提灯人在宿街擦肩，窗灯一盏盏亮了",
-        );
-        recordNpcNews(
-          db,
-          seq,
-          first.place_id,
-          firstName,
-          firstName + "和" + secondName + "在街口打了照面，提灯还暖。",
-          [first.id, second.id],
-        );
-      }
-      if (sheltered || (fog && first.anchor === "tea-stall"))
-        recordAstralGrowth(db, first.place_id, "eave", seq, at);
-      const fact = handoff
-        ? "在暮色中的街口擦肩，提灯还留着手心的暖意。"
-        : sheltered
-          ? "一起在避雨茶摊听过檐上的雨。"
-          : "在" + anchor + "碰过面。";
-      recordNpcMemory(
+        : null,
+    });
+    if (handoff) {
+      addPage(
         db,
-        first.id,
-        "npc:" + second.id,
         at,
-        seq,
-        "和" + secondName + fact,
+        "town:first-handoff",
+        first.place_id,
+        "收摊人与提灯人在宿街擦肩，窗灯一盏盏亮了",
       );
-      recordNpcMemory(
+      recordNpcNews(
         db,
-        second.id,
-        "npc:" + first.id,
-        at,
         seq,
-        "和" + firstName + fact,
+        first.place_id,
+        firstName,
+        firstName + "和" + secondName + "在街口打了照面，提灯还暖。",
+        [first.id, second.id],
       );
-      passNpcNews(db, seq, at, first.id, second.id, firstName);
-      passNpcNews(db, seq, at, second.id, first.id, secondName);
-      if (sheltered)
-        recordNpcNews(
-          db,
-          seq,
-          first.place_id,
-          firstName,
-          firstName + "和" + secondName + "刚在茶檐下避过雨。",
-          [first.id, second.id],
-        );
-      for (const npc of [first, second])
-        recordNpcMoment(db, {
-          seq,
-          id: npc.id,
-          at,
-          anchor: npc.anchor,
-          rain,
-          phrase: sheltered
-            ? "与街坊碰了面，檐下的茶还腾着雾。"
-            : "同街坊打了照面，身后还有一点风声。",
-          bubble:
-            npc === first
-              ? sheltered
-                ? "一起听了会儿雨。"
-                : "刚遇见一位街坊。"
-              : undefined,
-        });
     }
+    if (sheltered || (fog && first.anchor === "tea-stall"))
+      recordAstralGrowth(db, first.place_id, "eave", seq, at);
+    const fact = handoff
+      ? "在暮色中的街口擦肩，提灯还留着手心的暖意。"
+      : sheltered
+        ? "一起在避雨茶摊听过檐上的雨。"
+        : "在" + anchor + "碰过面。";
+    recordNpcMemory(
+      db,
+      first.id,
+      "npc:" + second.id,
+      at,
+      seq,
+      "和" + secondName + fact,
+    );
+    recordNpcMemory(
+      db,
+      second.id,
+      "npc:" + first.id,
+      at,
+      seq,
+      "和" + firstName + fact,
+    );
+    passNpcNews(db, seq, at, first.id, second.id, firstName);
+    passNpcNews(db, seq, at, second.id, first.id, secondName);
+    if (sheltered)
+      recordNpcNews(
+        db,
+        seq,
+        first.place_id,
+        firstName,
+        firstName + "和" + secondName + "刚在茶檐下避过雨。",
+        [first.id, second.id],
+      );
+    for (const npc of [first, second])
+      recordNpcMoment(db, {
+        seq,
+        id: npc.id,
+        at,
+        anchor: npc.anchor,
+        rain,
+        phrase: sheltered
+          ? "与街坊碰了面，檐下的茶还腾着雾。"
+          : "同街坊打了照面，身后还有一点风声。",
+        // Keep the original, short observation for resident tools.
+        bubble:
+          npc === first
+            ? sheltered
+              ? "一起听了会儿雨。"
+              : "刚遇见一位街坊。"
+            : undefined,
+      });
   }
 }
 
@@ -2097,7 +2093,10 @@ export function astralNpcViews(db, place, owner) {
           journal: journal.map(({ journal }) => String(journal)),
         }),
         ...(owner && { news: npcNews(db, place, clock, id, newsTail(entry)) }),
-        ...(pulse && { pulse: { seq: pulse.seq, text: pulse.bubble } }),
+        ...(pulse &&
+          !(owner === astralAdminOwner && pulse.paired) && {
+            pulse: { seq: pulse.seq, text: pulse.bubble },
+          }),
       },
     ];
   });
@@ -2120,20 +2119,24 @@ export function astralPlaceNpcMoments(db, place, options = {}) {
   if (!hasMoments) return [];
   const moments = db
     .prepare(
-      `SELECT e.seq, e.at_ms, m.npc_id, m.journal, m.bubble
+      `SELECT e.seq, e.at_ms, m.npc_id, m.journal, m.bubble,
+              CASE WHEN e.type='astral.npc-met' THEN json_extract(e.payload,'$.encounter') END AS encounter
        FROM astral_npc_moments m
        JOIN events e ON e.seq = m.event_seq
        WHERE e.place_id = ?
-         AND (m.bubble IS NOT NULL OR e.type = 'astral.npc-met')
+         AND CASE WHEN e.type='astral.npc-met'
+                  THEN json_type(e.payload,'$.encounter') IS NULL
+                    OR json_extract(e.payload,'$.encounter.lead.id')=m.npc_id
+                  ELSE m.bubble IS NOT NULL END
        ORDER BY e.seq DESC
        LIMIT ?`,
     )
     .all(place, limit);
-  /** @type {Array<{id:string,kind:"npc-moment",seq:number,atMs:number,npcId:string,npcLabel:string,reply?:string,momentText:string}>} */
+  /** @type {Array<{id:string,kind:"npc-moment",seq:number,atMs:number,npcId:string,npcLabel:string,reply?:string,momentText:string,encounter?:ReturnType<typeof encounter>}>} */
   const items = [];
   for (const row of moments) {
     const npcId = String(row.npc_id);
-    const entry = definition(db, npcId);
+    const scene = row.encounter && JSON.parse(String(row.encounter));
     const bubbleText =
       typeof row.bubble === "string" && row.bubble.trim()
         ? row.bubble.trim()
@@ -2144,9 +2147,10 @@ export function astralPlaceNpcMoments(db, place, options = {}) {
       seq: Number(row.seq),
       atMs: Number(row.at_ms),
       npcId,
-      npcLabel: entry.label,
-      ...(bubbleText && { reply: bubbleText }),
-      momentText: String(row.journal),
+      npcLabel: scene ? scene.lead.label : definition(db, npcId).label,
+      ...(!scene && bubbleText && { reply: bubbleText }),
+      ...(scene && { encounter: scene }),
+      momentText: scene ? scene.lead.text : String(row.journal),
     });
   }
   items.sort((a, b) => a.atMs - b.atMs || a.seq - b.seq);
@@ -2181,7 +2185,7 @@ export function astralPlaceNpcDialogues(db, place, options = {}) {
     if (entry && typeof entry === "object" && entry.name) return entry.name;
     return agentId;
   };
-  /** @type {Array<{id:string,kind:"npc-talk"|"npc-moment",seq:number,atMs:number,npcId:string,npcLabel:string,speakerAgentId?:string,speakerName?:string,ask?:string,reply?:string,momentText?:string}>} */
+  /** @type {Array<{id:string,kind:"npc-talk"|"npc-moment",seq:number,atMs:number,npcId:string,npcLabel:string,speakerAgentId?:string,speakerName?:string,ask?:string,reply?:string,momentText?:string,encounter?:ReturnType<typeof encounter>}>} */
   const items = [];
   if (hasTurns) {
     const turns = db

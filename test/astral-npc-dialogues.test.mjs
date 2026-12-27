@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createServer } from "../src/server.mjs";
+import { encounter } from "../src/gaia/astral-encounters.mjs";
+import { npcEvent, recordNpcMoment } from "../src/gaia/astral-npc-life.mjs";
 import { loadAstralContent } from "../src/gaia/astral-content.mjs";
 import {
   astralAdminAction,
+  astralPlaceNpcMoments,
+  astralNpcViews,
+  settleAstralMeetings,
   astralPlaceNpcDialogues,
   runAstralNpcTurn,
 } from "../src/gaia/astral-npcs.mjs";
@@ -84,6 +89,204 @@ function setupMarket(t, { sponsor = false } = {}) {
   };
   return { runtime, world, island, a, b, advance, move, talk, now: () => at };
 }
+
+test("real encounters recognize familiar animals across days and restarts without issuing model turns or wakes", async (t) => {
+  const f = setupMarket(t, { sponsor: true });
+  const adapter = f.runtime.backendConnections.adapter(f.runtime.agent(f.a));
+  adapter.config = { type: "openai", model: "fixture-model" };
+  adapter.request = t.mock.fn(async () =>
+    assert.fail("unexpected NPC request"),
+  );
+  const wakes = t.mock.method(f.runtime.worldResidents, "wake");
+  const cards = () =>
+    astralWorld(f.runtime).places.find((p) => p.id === f.island).npcDialogues;
+  const days = [];
+  for (let day = 0; day < 6; day++) {
+    f.advance((day * 24 + 20) * HOUR + 5_000);
+    const world = f.world();
+    const latest = cards().at(-1);
+    const { lead, reply, spot } = latest.encounter;
+    assert.equal(spot, "老榆树");
+    assert.equal(lead.id, "pastry-chef");
+    assert.equal(reply.id, "tail-bird");
+    assert.doesNotMatch(reply.text, /[「」]/u);
+    assert.equal(latest.atMs, (day * 24 + 20) * HOUR + 4_000);
+    assert.equal(cards().filter((card) => card.seq === latest.seq).length, 1);
+    assert.deepEqual(
+      astralPlaceNpcDialogues(world.db, f.island).at(-1),
+      latest,
+    );
+    assert.equal(
+      world.db
+        .prepare("SELECT count(*) n FROM astral_npc_memories WHERE event_seq=?")
+        .get(latest.seq).n,
+      2,
+    );
+    assert.equal(
+      world.db
+        .prepare(
+          "SELECT interactions FROM astral_npc_kinship WHERE npc_id=? AND owner=?",
+        )
+        .get(lead.id, "npc:" + reply.id).interactions,
+      day + 1,
+    );
+    days.push(latest);
+    await runAstralNpcTurn(f.runtime, world);
+    if (day === 1) {
+      f.runtime.gaia.close();
+      f.runtime.home.garden.syncClock(f.runtime.now(), false, false);
+      f.advance(f.now());
+      assert.deepEqual(cards().at(-1), latest);
+    }
+  }
+  assert.match(days[0].encounter.reply.text, /打量/);
+  assert.match(days[1].encounter.reply.text, /熟面孔/);
+  assert.equal(days[5].encounter.reply.gesture, "hop");
+  assert.notEqual(days[5].encounter.lead.text, days[1].encounter.lead.text);
+  const { db } = f.world();
+  const history = astralPlaceNpcMoments(db, f.island, { limit: 40 });
+  assert.deepEqual(
+    history.find((row) => row.seq === days[0].seq),
+    days[0],
+  );
+  assert.equal(adapter.request.mock.callCount(), 0);
+  assert.equal(wakes.mock.callCount(), 0);
+  for (const table of [
+    "astral_npc_turns",
+    "astral_npc_sessions",
+    "astral_npc_model_budget",
+  ]) {
+    assert.equal(db.prepare("SELECT count(*) n FROM " + table).get().n, 0);
+  }
+  const projection = astralNpcViews(
+    db,
+    f.island,
+    f.world().observe(f.a).avatar.id,
+  );
+  assert.ok(!JSON.stringify(projection).includes(days[5].encounter.lead.text));
+  assert.deepEqual(projection.find(({ id }) => id === "pastry-chef").pulse, {
+    seq: days[5].seq,
+    text: "刚遇见一位街坊。",
+  });
+  assert.equal(days[5].reply, undefined);
+});
+
+test("a crowd gets one short scene, with real pair memories, duplicate protection and a quiet return", (t) => {
+  const f = setupMarket(t);
+  f.advance(9 * HOUR);
+  const { db } = f.world();
+  const group = ["tea-host", "pastry-chef", "seed-keeper"];
+  const at = f.now();
+  const show = () =>
+    astralPlaceNpcMoments(db, f.island).filter((row) => row.encounter);
+  const count = () =>
+    db
+      .prepare(
+        "SELECT count(*) n FROM events WHERE type='astral.npc-met' AND at_ms>=?",
+      )
+      .get(at).n;
+  // Place all three at the same anchor, as the last step of a scheduled walk.
+  function arrive(now, ids) {
+    for (const id of ids) {
+      db.prepare(
+        "UPDATE astral_npcs SET place_id=?,anchor='tea-stall',activity='resting',journey=NULL,footing=NULL WHERE id=?",
+      ).run(f.island, id);
+      const seq = npcEvent(db, now, "astral.npc-arrived", f.island, {
+        npc: id,
+      });
+      recordNpcMoment(db, {
+        id,
+        at: now,
+        seq,
+        anchor: "tea-stall",
+        phrase: "到达茶摊。",
+        arrival: true,
+      });
+    }
+    settleAstralMeetings({ db, now }, String(now));
+  }
+  arrive(at, group);
+  assert.equal(count(), 3);
+  const cards = show();
+  assert.equal(cards.length, 1);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) n FROM astral_npc_memories m JOIN events e ON e.seq=m.event_seq WHERE e.type='astral.npc-met' AND e.at_ms=?",
+      )
+      .get(at).n,
+    6,
+  );
+  settleAstralMeetings({ db, now: at }, String(at));
+  assert.equal(count(), 3);
+  arrive(at + 4_000, ["tea-host"]);
+  assert.equal(count(), 5);
+  assert.deepEqual(show(), cards);
+  arrive(at + HOUR, ["tea-host"]);
+  assert.equal(count(), 7);
+  const next = show();
+  assert.equal(next.length, 2);
+  assert.equal(next[1].encounter.lead.id, "tea-host");
+  assert.equal(next[0].seq, cards[0].seq);
+  assert.notEqual(next[0].seq, next[1].seq);
+});
+
+test("encounter beats reflect personality, real weather and species without echoing persona text", () => {
+  const guest = {
+    id: "guest",
+    kind: "human",
+    label: "客人",
+    traits: ["quiet", "kind"],
+    persona: "测试用的非公开设定",
+  };
+  const host = {
+    ...guest,
+    id: "host",
+    label: "店主",
+    traits: ["warm", "curious"],
+  };
+  const scene = {
+    spot: "茶檐",
+    anchor: "tea-stall",
+    fog: false,
+    handoff: false,
+  };
+  const first = encounter(guest, host, 1, scene);
+  assert.equal(first.lead.id, host.id);
+  assert.match(first.lead.text, /头一回/);
+  assert.doesNotMatch(first.reply.text, /[「」]/u);
+  assert.notEqual(first.lead.text, encounter(guest, host, 2, scene).lead.text);
+  const old = encounter(guest, host, 7, scene);
+  assert.match(old.lead.text, /老位置/);
+  assert.doesNotMatch(JSON.stringify(old), /非公开设定|traits|persona|雨|雾/u);
+  assert.match(
+    encounter(guest, host, 7, { ...scene, rain: true }).lead.text,
+    /雨/,
+  );
+  assert.match(
+    encounter(guest, host, 2, { ...scene, fog: true }).lead.text,
+    /雾/,
+  );
+  assert.match(
+    encounter(guest, host, 2, { ...scene, handoff: true }).lead.text,
+    /交班/,
+  );
+  const animal = { ...guest, kind: "animal", sprite: "warm-cat" };
+  for (const sprite of ["warm-cat", "tail-bird", "tide-crab", "shell-gull"]) {
+    const pair = encounter(
+      animal,
+      { ...animal, id: "other", sprite },
+      7,
+      scene,
+    );
+    assert.doesNotMatch(pair.lead.text + pair.reply.text, /[「」]/u);
+    assert.match(pair.reply.gesture, /^(hop|lean)$/);
+    assert.deepEqual(
+      pair,
+      encounter(animal, { ...animal, id: "other", sprite }, 7, scene),
+    );
+  }
+});
 
 test("astralWorld projects public resident NPC dialogues, encounters, and excludes admin transient talks", async (t) => {
   const f = setupMarket(t, { sponsor: true });
@@ -209,6 +412,81 @@ test("astralWorld projects public resident NPC dialogues, encounters, and exclud
     ),
     [],
   );
+});
+
+test("Chromium shows two ordered reactions on mobile and keeps old encounters in the feed only", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    t.skip("local Chromium unavailable");
+    return;
+  }
+  const f = setupMarket(t);
+  f.advance(20 * HOUR + 5_000);
+  const { lead, reply, spot } = astralPlaceNpcMoments(
+    f.world().db,
+    f.island,
+  ).at(-1).encounter;
+  const token = "test-admin-token-placeholder";
+  const server = createServer({ runtime: f.runtime, token });
+  const base = "http://127.0.0.1:" + (await server.listen());
+  t.after(() => server.close());
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  page.setDefaultTimeout(20_000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript((key) => {
+    sessionStorage.setItem("qq-unified-token", key);
+    // Observe the actual order without racing either short-lived bubble on CI.
+    const seen = new WeakSet();
+    globalThis.reactions = [];
+    new globalThis.MutationObserver(() => {
+      for (const node of globalThis.document.querySelectorAll(
+        ".astral-pixel-bubbles span[data-gesture]",
+      )) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        const box = node.getBoundingClientRect();
+        globalThis.reactions.push({
+          line: node.textContent,
+          gesture: node.dataset.gesture,
+          fits:
+            box.left >= 0 &&
+            box.right <= globalThis.innerWidth &&
+            box.width > 80,
+        });
+      }
+    }).observe(globalThis.document, { childList: true, subtree: true });
+  }, token);
+  await page.goto(base + "/home-space/#place/" + encodeURIComponent(f.island));
+  const feed = page.locator(".astral-live-feed");
+  const history = feed.getByRole("button", { name: "偶遇见闻" });
+  await history.click();
+  const card = feed.locator(".astral-encounter-card").first();
+  assert.ok((await card.innerText()).includes(spot));
+  assert.match(await card.innerText(), /第 1 日 20:00/);
+  assert.deepEqual(
+    await card.locator(".astral-encounter-line").allTextContents(),
+    [lead, reply].map(({ label, text }) => label + text),
+  );
+  await page.waitForFunction(() => globalThis.reactions.length >= 2);
+  assert.deepEqual(
+    await page.evaluate(() => globalThis.reactions),
+    [lead, reply].map(({ label, text, gesture }) => ({
+      line: label + text,
+      gesture,
+      fits: true,
+    })),
+  );
+  f.advance(f.now() + 20_000);
+  await page.reload();
+  await history.click();
+  await card.getByText(reply.text, { exact: false }).waitFor();
+  assert.deepEqual(await page.evaluate(() => globalThis.reactions), []);
+  assert.deepEqual(errors, []);
 });
 
 test("Chromium shows atmosphere HUD, island whispers, live feed, hover-pinnable bubbles, and aligned toolbar", async (t) => {

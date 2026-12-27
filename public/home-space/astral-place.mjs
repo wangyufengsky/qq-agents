@@ -13,7 +13,12 @@ import { bindAstralPets } from "./astral-pet.mjs";
 import { areaAction, areaKind, facilityDefinition } from "./area-kinds.mjs";
 import { buildNpcCardModel } from "./astral-npc-view.mjs";
 import { astralDiyPanel } from "./astral-diy-panel.mjs";
-import { todayHref, showTitle, appendExhibits } from "./astral-today.mjs";
+import {
+  todayHref,
+  showTitle,
+  appendExhibits,
+  time as worldTime,
+} from "./astral-today.mjs";
 import { openAstralGazette } from "./astral-gazette.mjs";
 import {
   byId,
@@ -927,6 +932,7 @@ export function createAstralPlace({
       seenIds.add(entry.id);
       combined.push(entry);
     }
+    if (feedFilter === "encounter") combined.reverse();
     for (const entry of combined) {
       const bucket = entry.kind === "npc-moment" ? "encounter" : "npc";
       if (feedFilter !== "all" && feedFilter !== bucket) continue;
@@ -935,11 +941,22 @@ export function createAstralPlace({
           class: "astral-feed-card astral-encounter-card",
         });
         const meta = element("div", { class: "astral-feed-meta" });
-        meta.append(element("strong", {}, "偶遇见闻 · " + entry.npcLabel));
-        card.append(
-          meta,
-          element("p", {}, entry.reply || entry.momentText || ""),
-        );
+        card.append(meta);
+        if (entry.encounter) {
+          const { spot, lead, reply } = entry.encounter;
+          meta.append(
+            element("strong", {}, "偶遇见闻 · " + spot),
+            element("span", {}, worldTime(entry.atMs)),
+          );
+          for (const { label, text } of [lead, reply]) {
+            const line = element("p", { class: "astral-encounter-line" });
+            line.append(element("strong", {}, label), text);
+            card.append(line);
+          }
+        } else {
+          meta.append(element("strong", {}, "偶遇见闻 · " + entry.npcLabel));
+          card.append(element("p", {}, entry.reply || entry.momentText || ""));
+        }
         nodes.push(card);
       } else {
         const card = element("article", {
