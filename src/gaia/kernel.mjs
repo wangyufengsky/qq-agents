@@ -4,6 +4,7 @@ import {
   connectLivingToRoom,
 } from "./community-routes.mjs";
 import { createHash, randomUUID } from "node:crypto";
+import { issueWelcomeCoins } from "./resident-wallet.mjs";
 import { ownerForBoundAvatar } from "./property-ownership.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
 import {
@@ -262,6 +263,7 @@ export class WorldKernel {
     return withImmediateTransaction(this.db, () => {
       const result = this.#embodiment.bind(this.#world(), agentId, generation);
       ownerForBoundAvatar(this.db, result.avatarId);
+      issueWelcomeCoins(this.db, result.avatarId);
       return result;
     });
   }

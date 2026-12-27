@@ -566,13 +566,16 @@ test("Industry shows the commissioned piece and its public history without priva
     recipient: b,
     title: "私下约请",
     note: "私密约定",
+    exchange: { kind: "coins", amount: 45 },
   });
-  const done = act(
+  const offered = act(
     b,
     "commission.fulfill",
     act(b, "commission.respond", order, { decision: "accept" }),
     { itemId: item.target },
   );
+  assert.equal(offered.commissionStatus, "delivered");
+  const done = act(a, "commission.respond", offered, { decision: "confirm" });
   assert.equal(done.commissionStatus, "fulfilled");
   const placed = act(
     a,
@@ -583,7 +586,7 @@ test("Industry shows the commissioned piece and its public history without priva
   act(b, "item.use", placed);
   assert.doesNotMatch(
     JSON.stringify([astralWorld(runtime), read()]),
-    /私下约请|私密约定|society.commission/,
+    /私下约请|私密约定|society.commission|personalCoins|recentCoins|balanceAfter/,
   );
   const token = "test-admin-token-placeholder";
   const app = createServer({ runtime, token, allowLive: true });
@@ -616,7 +619,11 @@ test("Industry shows the commissioned piece and its public history without priva
   await directory.locator('[data-astral-directory-action="habitat"]').click();
   const reader = page.locator("#astral-reader");
   await reader.getByText("我的委托").waitFor();
-  await reader.getByText(/私下约请.*已完成/).waitFor();
+  await reader.getByText(/私下约请.*已完成.*45 枚个人金币/).waitFor();
+  await reader.getByText("个人钱包 · 255 枚金币").waitFor();
+  await reader.getByText(/最近收支/).click();
+  await reader.getByText(/委托结算.*-45 枚.*余额 255/).waitFor();
+  await reader.getByText(/初次领取.*300 枚/).waitFor();
   assert.doesNotMatch(await reader.innerText(), /私密约定/);
 });
 

@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { walletSchema, issueWelcomeCoins } from "./resident-wallet.mjs";
 import { gardenEconomySchema } from "./property-economy.mjs";
 import { upgradePropertyOwnership } from "./property-ownership.mjs";
 import { withImmediateTransaction } from "../core/sqlite-transaction.mjs";
@@ -280,6 +281,8 @@ export function openWorldDatabase(
       CREATE INDEX IF NOT EXISTS events_place_speech ON events(place_id,seq) WHERE type='resident.spoke';`,
     );
     withImmediateTransaction(db, () => {
+      db.exec(walletSchema);
+      issueWelcomeCoins(db);
       migrateAstralGatheringPhotos(db);
       if (
         !db

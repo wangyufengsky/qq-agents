@@ -1,4 +1,5 @@
 // @ts-check
+import { party, coins, payCoins, requireCoins } from "./resident-wallet.mjs";
 import { creatorName as originalAuthor } from "./exhibitions.mjs";
 import { combineMaterials } from "./forge.mjs";
 import { packRecord } from "./pack-registry.mjs";
@@ -22,22 +23,10 @@ import {
 /** @typedef {import("zod").infer<typeof import("./society-protocol.mjs").societyCommandSchema>} Command */
 /** @typedef {{avatar:string,owner:string,agentId:string}} Party */
 /** @typedef {{itemId:string,version:number,name:string,creatorName?:string,description?:string,use?:string}} Offer */
-/** @typedef {{kind:"none"}|({kind:"item"}&Pick<Offer,"itemId"|"version"|"name">)|{kind:"materials",materials:Parameters<typeof combineMaterials>[0]}} Exchange */
+/** @typedef {{kind:"none"}|{kind:"coins",amount:number}|({kind:"item"}&Pick<Offer,"itemId"|"version"|"name">)|{kind:"materials",materials:Parameters<typeof combineMaterials>[0]}} Exchange */
 /** @typedef {{id:string,requester:Party,maker:Party,title:string,note?:string,templateId?:string,templateVersion?:number,exchange:Exchange,delivery?:Pick<Offer,"itemId"|"version">,status:string,version:number}} Commission */
 
 const open = new Set(["requested", "accepted", "delivered"]);
-/** @param {Context} ctx @param {string} avatar */
-function party(ctx, avatar) {
-  const row = ctx.db
-    .prepare(
-      `SELECT p.id AS owner,a.agent_id AS agentId FROM avatars a JOIN property_principals p ON p.avatar_id=a.entity_id
- WHERE a.entity_id=? AND a.resident_active=1 AND p.kind='agent' AND p.identity=a.agent_id AND p.generation=a.generation`,
-    )
-    .get(avatar);
-  if (!row || (ctx.eligible && !ctx.eligible.has(row.agentId))) return;
-  return { avatar, owner: String(row.owner), agentId: String(row.agentId) };
-}
-
 /** @param {Context} ctx @param {string} [id] @returns {{c:Commission,root:number,seq:number}[]} */
 function latest(ctx, id) {
   const viewer = party(ctx, ctx.actor.avatar);
@@ -112,6 +101,9 @@ function payment(ctx, c, validateOnly = false) {
   const { requester: a, maker: b, exchange: x } = c;
   if (x.kind === "item") return !!inspect(ctx, a, b, x.itemId, x.version);
   if (x.kind === "none") return true;
+  // The maker can inspect the price, but cannot probe the requester's funds.
+  if (x.kind === "coins")
+    return ctx.actor.avatar !== a.avatar || coins(ctx.db, a.owner) >= x.amount;
   for (const { packId, packVersion, material, count } of x.materials) {
     const pack = packRecord(ctx.db, packId, packVersion);
     if (
@@ -141,7 +133,9 @@ function payment(ctx, c, validateOnly = false) {
 /** @param {Context} ctx @param {Commission} c @param {Offer} delivery */
 function settle(ctx, c, delivery) {
   const { requester: a, maker: b, exchange: x } = c;
-  if (!payment(ctx, c))
+  const paid =
+    x.kind === "coins" ? payCoins(ctx, a, b, x.amount, c.id) : undefined;
+  if (!paid && !payment(ctx, c))
     deny(
       x.kind === "materials" ? "GAIA_PACK_MATERIALS" : "GAIA_SOCIETY_CONFLICT",
       x.kind === "item"
@@ -181,6 +175,7 @@ function settle(ctx, c, delivery) {
       creditMaterial(ctx.db, b.avatar, packId, packVersion, material, count);
     }
   c.status = "fulfilled";
+  return paid;
 }
 
 /** @param {Context} ctx @param {Extract<Command,{action:`commission.${string}`}>} args */
@@ -188,6 +183,7 @@ export function commissionAction(ctx, args) {
   /** @type {Commission} */
   let c;
   let prior;
+  let paid;
   if (args.action === "commission.create") {
     const requester = party(ctx, ctx.actor.avatar) ?? deny();
     const maker =
@@ -205,6 +201,10 @@ export function commissionAction(ctx, args) {
       version: 1,
       exchange: { kind: "none" },
     };
+    if (x?.kind === "coins") {
+      requireCoins(ctx.db, requester.owner, x.amount);
+      c.exchange = x;
+    }
     if (x?.kind === "item") {
       const { itemId, version, name } =
         inspect(ctx, requester, maker, x.itemId) ??
@@ -280,7 +280,7 @@ export function commissionAction(ctx, args) {
               "GAIA_SOCIETY_CONFLICT",
               "这件成品已变化，可以退回请对方重新送来。",
             );
-          settle(ctx, c, delivery);
+          paid = settle(ctx, c, delivery);
         } else deny();
       } else deny();
     }
@@ -298,6 +298,7 @@ export function commissionAction(ctx, args) {
     version: c.version,
     eventSeq,
     commissionStatus: c.status,
+    ...(paid && { payment: paid }),
   };
 }
 

@@ -117,6 +117,8 @@ export function societySnapshotStillVisible(current, prior) {
     )
   )
     return false;
+  if (current.society.personalCoins !== prior.society.personalCoins)
+    return false;
   const residents = new Set(current.residents.map(({ id }) => id));
   if (prior.residents.some(({ id }) => !residents.has(id))) return false;
   for (const key of /** @type {const} */ ([
@@ -222,6 +224,7 @@ export function commissionPage(rows, limit, compact = false) {
       peer,
       status,
       ready,
+      ...(c.exchange?.kind === "coins" && { price: c.exchange.amount }),
       observe,
       ...(c.deferred && { deferred: true }),
     };

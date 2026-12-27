@@ -1,5 +1,7 @@
 // @ts-check
 import { selectedWebAssets } from "../core/project-work-preview.mjs";
+import { requireActor } from "./society-state.mjs";
+import { walletPage } from "./resident-wallet.mjs";
 import { gameOffset } from "./hall-games.mjs";
 import { publishedGatheringPhoto } from "../home/astral-gazette.mjs";
 import { existsSync, mkdirSync, statSync } from "node:fs";
@@ -291,6 +293,13 @@ export class GaiaHost {
     const world = this.boundWorld(agentId);
     if (!world) throw Error("GAIA_AVATAR_UNBOUND");
     return world.readSnapshot(() => project(world));
+  }
+
+  /** @param {string} agentId @param {number} [before] */
+  walletFor(agentId, before) {
+    return this.#readBound(agentId, (world) =>
+      walletPage(world.db, requireActor(world.db, agentId).avatar, before),
+    );
   }
 
   /** @param {string} agentId @param {any} [ctx] @param {string} [itemAfter] */
