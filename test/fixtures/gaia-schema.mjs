@@ -61,6 +61,7 @@ export function restoreAvatarOwnershipForTest(db) {
   db.exec("PRAGMA foreign_keys=OFF");
   try {
     db.exec(`
+      DROP TABLE IF EXISTS resident_coin_entries;
       DROP TABLE property_garden_loans;
       DROP TABLE property_garden_received_batches;
       DROP TABLE property_garden_batch_transfers;

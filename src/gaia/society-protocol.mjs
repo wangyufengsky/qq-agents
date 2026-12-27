@@ -164,7 +164,19 @@ export const capacityProposal = z.strictObject({
   useLimit,
   durationMs,
 });
+const coinAmount = z
+  .number()
+  .int()
+  .positive()
+  .max(Number.MAX_SAFE_INTEGER)
+  .describe("个人金币枚数，正整数，仅用本人余额。");
 export const societyCommandSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    ...base,
+    action: z.literal("wallet.transfer"),
+    recipient: agent,
+    amount: coinAmount,
+  }),
   existing("decision.defer").extend({
     kind: z.enum(["commission", "appointment", "invitation", "group"]),
   }),
@@ -244,6 +256,7 @@ export const societyCommandSchema = z.discriminatedUnion("action", [
       exchange: z
         .discriminatedUnion("kind", [
           z.strictObject({ kind: z.literal("none") }),
+          z.strictObject({ kind: z.literal("coins"), amount: coinAmount }),
           z.strictObject({ kind: z.literal("item"), itemId: key }),
           z.strictObject({
             kind: z.literal("materials"),

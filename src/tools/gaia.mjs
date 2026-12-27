@@ -420,6 +420,10 @@ export function gaiaTool(runtime, ctx, name, args) {
       ]);
       return projection;
     };
+    if (options.wallet || options.walletBefore)
+      return deliverPage(() =>
+        runtime.gaia.walletFor(ctx.agentId, options.walletBefore),
+      );
     if (options.section) {
       const { section, itemAfter, gameAfter } = options;
       const read = () =>

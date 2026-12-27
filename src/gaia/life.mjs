@@ -405,13 +405,17 @@ export class GaiaLife {
               : c.status === "requested"
                 ? " 托你帮忙做「" + c.title + "」，可以答应、婉拒，或先放着。"
                 : " 和你约好了「" + c.title + "」，做好了随时可以送去。") +
-            (c.status === "delivered"
-              ? " "
-              : c.exchange.kind === "none"
-                ? " 邻里互助，不用回礼。 "
-                : c.exchange.kind === "item"
-                  ? " 约好拿物品交换。 "
-                  : " 约好拿材料交换。 ") +
+            (c.exchange.kind === "coins"
+              ? " 验货确认时由委托人支付 " +
+                c.exchange.amount +
+                " 枚个人金币。 "
+              : c.status === "delivered"
+                ? " "
+                : c.exchange.kind === "none"
+                  ? " 邻里互助，不用回礼。 "
+                  : c.exchange.kind === "item"
+                    ? " 约好拿物品交换。 "
+                    : " 约好拿材料交换。 ") +
             JSON.stringify({ commissionId: c.id }) +
             (!ctx.allowedTools || ctx.allowedTools.includes("gaia_act")
               ? " 想先放着可补新 requestId 给 gaia_act " +
