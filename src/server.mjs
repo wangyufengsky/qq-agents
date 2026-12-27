@@ -481,10 +481,12 @@ export function createServer({
             "/updates-ui.js",
             "/activity-ui.js",
             "/board-ui.js",
+            "/workspaces-ui.js",
             "/garden-ui.js",
             "/garden-weather-ui.js",
             "/garden.css",
             "/board.css",
+            "/workspaces.css",
             "/style.css",
             "/agent-form.css",
           ].includes(url.pathname))

@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { chromium } from "playwright-core";
 import { validateConfig } from "../src/core/config.mjs";
+import { findScreenshotBrowser } from "../src/tools/public-screenshot.mjs";
 import { configImpact } from "../src/core/config-impact.mjs";
 import { subjectMaterials } from "../src/core/subject-materials.mjs";
 import { createServer } from "../src/server.mjs";
@@ -789,4 +791,89 @@ test("rename reconciles stale destination DB state after out-of-band file or dir
     path: "dir-b/g.txt",
   });
   assert.ok(gHist.items.some((item) => item.action === "external_delete"));
+});
+
+test("console index.html static assets (including workspaces-ui.js and workspaces.css) are served with HTTP 200 without auth", async (t) => {
+  const { runtime } = makeFixtureWithWorkspace(t);
+  const http = createServer({
+    runtime,
+    token: "test-admin-token-0123456789abcdef",
+  });
+  const port = await http.listen();
+  t.after(() => http.close());
+  const base = `http://127.0.0.1:${port}`;
+
+  const html = fs.readFileSync(
+    new URL("../public/index.html", import.meta.url),
+    "utf8",
+  );
+  const refs = new Set();
+  for (const m of html.matchAll(
+    /<(?:script[^>]+src|link[^>]+rel="stylesheet"[^>]+href|link[^>]+href)="(\/[^"]+)"/g,
+  )) {
+    const raw = m[1];
+    if (raw.startsWith("//")) continue;
+    refs.add(raw);
+  }
+  assert.ok(refs.has("/workspaces-ui.js"));
+  assert.ok(refs.has("/workspaces.css"));
+
+  for (const assetPath of refs) {
+    const res = await fetch(`${base}${assetPath}`);
+    assert.equal(
+      res.status,
+      200,
+      `expected 200 without auth for ${assetPath}, got ${res.status}`,
+    );
+    const body = await res.text();
+    if (assetPath === "/workspaces-ui.js") {
+      assert.match(body, /function renderWorkspaces\b/);
+    }
+    if (assetPath === "/workspaces.css") {
+      assert.match(body, /\.ws-/);
+    }
+  }
+});
+
+test("console shared workspace page renders and allows adding a workspace without errors in Chromium", async (t) => {
+  let executablePath;
+  try {
+    executablePath = findScreenshotBrowser();
+  } catch {
+    return t.skip("local Chromium unavailable");
+  }
+  const cfg = config(1);
+  cfg.sharedWorkspaces = [];
+  const { runtime } = fixture(t, { cfg });
+  const adminToken = "test-admin-token-0123456789abcdef";
+  const http = createServer({ runtime, token: adminToken });
+  const port = await http.listen();
+  t.after(() => http.close());
+  const base = `http://127.0.0.1:${port}`;
+
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.setDefaultTimeout(12000);
+  const pageErrors = [];
+  const badResponses = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("response", (res) => {
+    if (res.status() >= 400) badResponses.push(`${res.status()} ${res.url()}`);
+  });
+  await page.addInitScript((tok) => {
+    if (globalThis.window === globalThis.window.top)
+      globalThis.sessionStorage.setItem("qq-unified-token", tok);
+  }, adminToken);
+
+  await page.goto(`${base}/?view=workspaces`);
+  await page.getByText("工作区配置", { exact: true }).waitFor();
+  const addBtn = page.getByRole("button", { name: "+ 新增工作区" });
+  await addBtn.waitFor();
+  await addBtn.click();
+  await page.getByText("工作区 #1").waitFor();
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(badResponses, []);
 });

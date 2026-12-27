@@ -6,6 +6,12 @@
 
 ## 未发布
 
+### 修复管理台共享工作区静态脚本与样式未放行导致页面报错
+
+- 在 `src/server.mjs` 的管理台静态资源放行列表补齐 `/workspaces-ui.js` 与 `/workspaces.css`，修复切换至「共享工作区」页面时因脚本返回 `401` 导致 `renderWorkspaces is not defined` 的问题。
+- 在 `test/shared-workspace.test.mjs` 新增 `public/index.html` 全部本地静态资源免鉴权 200 回归校验，以及 Chromium 打开管理台「共享工作区」页面的端到端渲染测试。
+- **兼容性**：仅补齐公开前端静态资源放行，不影响鉴权边界、配置或数据库。
+
 ### 共享工作区新增 Git 分支提交与 GitHub PR 协作（[#638](https://github.com/wangyufengsky/qq-agents/pull/638)）
 
 - **按工作区配置 Git 与认证**：`sharedWorkspaces[].git` 新增 `enabled`（默认 `false`）、`allowCommit`（默认 `true`）、`allowPushAndPr`（默认 `false`）、`branchPrefix`（默认 `collab/`）、`baseBranch`、`remote`（默认 `origin`）、`auth`（`token` / `gh`）与 `tokenEnv`（默认 `QQ_GITHUB_WORKSPACE_TOKEN`）。权限变更纳入 `configImpact`，支持私有仓库。
