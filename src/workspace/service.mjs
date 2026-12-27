@@ -8,6 +8,7 @@ import { recallBoundary } from "../core/recall-boundary.mjs";
 import { snapshotRoot } from "../tools/files.mjs";
 import { unifiedDiff } from "./diff.mjs";
 import { SharedWorkspaceGit } from "./git.mjs";
+import { PullFeedback } from "./pull-feedback.mjs";
 import { accessibleWorkspaces, workspaceAllows } from "./policy.mjs";
 import {
   SharedWorkspaceStore,
@@ -162,7 +163,7 @@ export function normalizeRelPath(raw, { allowEmpty = false } = {}) {
  * @param {Buffer} buffer
  * @returns {{isText: true, text: string} | {isText: false, text: null}}
  */
-function decodeWorkspaceText(relPath, buffer) {
+export function decodeWorkspaceText(relPath, buffer) {
   const ext = path.extname(relPath).toLowerCase();
   if (!TEXT_EXTENSIONS.has(ext)) return { isText: false, text: null };
   try {
@@ -388,6 +389,7 @@ export class SharedWorkspaceService {
     /** @type {Map<string, Promise<unknown>>} */
     this.locks = new Map();
     this.git = new SharedWorkspaceGit(this);
+    this.feedback = new PullFeedback(this);
   }
 
   /** @returns {SharedWorkspaceConfig[]} */

@@ -738,7 +738,11 @@ export class SubjectInbox {
     if (
       state.retryAt > now ||
       (!this.pending(a, state, now).some((item) => item.reviewAt != null) &&
-        !r.subjectMail?.pending(a).length)
+        !r.subjectMail?.pending(a).length &&
+        !(
+          r.workspaces.feedback.pending(a.id).length &&
+          r.toolsFor(a, SUBJECT).includes("workspace_git_read")
+        ))
     )
       return false;
     const attempts = (state.attempts || []).filter((at) => at > now - DAY);

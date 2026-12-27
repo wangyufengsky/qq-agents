@@ -39,6 +39,8 @@ const wsActionLabels = {
   git_commit: "Git 提交",
   git_push: "Git 推送",
   git_pr_create: "创建 PR",
+  git_pr_reply: "回复 PR",
+  git_pr_sync: "同步 PR 分支",
 };
 
 const wsScopeLabels = {
@@ -921,7 +923,7 @@ function wsSettingsEl(content) {
                       git.allowPushAndPr = e.target.checked;
                     },
                   }),
-                  "允许角色推送并创建 PR（禁止直推默认分支与合并）",
+                  "允许角色推送、创建并回复自己的 PR（支持同步主线，合并由管理员决定）",
                 ]),
               ]),
               wsEl("div", { className: "ws-form-grid" }, [

@@ -7,9 +7,10 @@ import path from "node:path";
 import { validateConfig } from "../src/core/config.mjs";
 import { configImpact } from "../src/core/config-impact.mjs";
 import { createServer } from "../src/server.mjs";
-import { toolAvailable } from "../src/tools/catalog.mjs";
+import { SharedWorkspaceService } from "../src/workspace/service.mjs";
+import { scopedCatalog, toolAvailable } from "../src/tools/catalog.mjs";
 import { dispatchTool } from "../src/tools/index.mjs";
-import { config, fixture } from "./helpers.mjs";
+import { config, fixture, settle } from "./helpers.mjs";
 
 function gitSync(cwd, args) {
   return execFileSync("git", args, {
@@ -31,7 +32,7 @@ function makeTempDir(t, prefix) {
   return dir;
 }
 
-function makeGitFixture(t, gitOverrides = {}, wsOverrides = {}) {
+function makeGitFixture(t, gitOverrides = {}, wsOverrides = {}, options = {}) {
   const bareDir = makeTempDir(t, "qq-ws-bare-");
   const repoDir = makeTempDir(t, "qq-ws-repo-");
   gitSync(bareDir, ["init", "--bare", "-b", "main"]);
@@ -70,7 +71,7 @@ function makeGitFixture(t, gitOverrides = {}, wsOverrides = {}) {
       ...wsOverrides,
     },
   ];
-  const f = fixture(t, { cfg });
+  const f = fixture(t, { cfg, ...options });
   return { ...f, repoDir, bareDir };
 }
 
@@ -609,4 +610,440 @@ test("admin HTTP API supports /api/workspaces/git and /api/workspaces/git/creden
   assert.ok(!credText.includes(sampleToken));
   assert.equal(JSON.parse(credText).configured, true);
   assert.ok(fs.existsSync(secretFile));
+});
+
+async function reviewFixture(t, { run, legacy = false } = {}) {
+  let now = Date.parse("2026-06-01T04:00:00Z");
+  const setup = makeGitFixture(t, {}, {}, { run, clock: () => new Date(now) });
+  const { runtime, repoDir } = setup;
+  const ws = runtime.config.sharedWorkspaces[0];
+  const agent = runtime.agent("agent-0");
+  agent.subject.inboxEnabled = true;
+  const prev = process.env.QQ_GITHUB_WORKSPACE_TEST_TOKEN;
+  process.env.QQ_GITHUB_WORKSPACE_TEST_TOKEN = "fixture";
+  t.after(() => {
+    if (prev == null) delete process.env.QQ_GITHUB_WORKSPACE_TEST_TOKEN;
+    else process.env.QQ_GITHUB_WORKSPACE_TEST_TOKEN = prev;
+  });
+  const repository = "example-org/private-story";
+  const git = (...args) => gitSync(repoDir, args);
+  git("remote", "set-url", "origin", `https://github.com/${repository}.git`);
+  const owner = runtime.makeContext(agent.id, "@subject");
+  const peer = runtime.makeContext("agent-1", "@subject");
+  const read = (input, ctx = owner) =>
+    dispatchTool(runtime, ctx, "workspace_git_read", {
+      workspaceId: ws.id,
+      ...input,
+    });
+  const act = (input, ctx = owner) =>
+    dispatchTool(runtime, ctx, "workspace_git_contribute", {
+      workspaceId: ws.id,
+      ...input,
+    });
+  const { branch } = await act({ action: "branch", slug: "draft" });
+  const pr = {
+    number: 7,
+    title: "灯塔",
+    body: "初稿",
+    head: {
+      ref: branch,
+      sha: git("rev-parse", "HEAD"),
+      repo: { full_name: repository },
+    },
+    base: { ref: "main", sha: git("rev-parse", "main") },
+    state: "open",
+    merged: false,
+    mergeable: true,
+  };
+  const discussion = { comments: [], reviews: [], inline: [] };
+  const requests = [],
+    posts = [];
+  runtime.workspaceGithubFetch = async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    const endpoint = pathname.slice(`/repos/${repository}/`.length);
+    requests.push(endpoint);
+    if (init.method === "POST") {
+      const { body } = JSON.parse(init.body);
+      if (endpoint === "pulls") return Response.json(pr, { status: 201 });
+      posts.push({ endpoint, body });
+      const item = { id: 1000 + posts.length, user: { login: "shared" }, body };
+      (endpoint.startsWith("issues")
+        ? discussion.comments
+        : discussion.inline
+      ).push(item);
+      return Response.json(item, { status: 201 });
+    }
+    if (endpoint === "pulls/7") return Response.json(pr);
+    if (endpoint === "branches/main")
+      return Response.json({ commit: { sha: git("rev-parse", "main") } });
+    const rows = {
+      "issues/7/comments": discussion.comments,
+      "pulls/7/reviews": discussion.reviews,
+      "pulls/7/comments": discussion.inline,
+    }[endpoint];
+    if (!rows) return Response.json({}, { status: 403 });
+    const offset = (Number(searchParams.get("page")) - 1) * 100;
+    return Response.json(rows.slice(offset, offset + 100));
+  };
+  if (legacy)
+    runtime.workspaces.store.commitEdit({
+      workspaceId: ws.id,
+      relPath: "PR#7",
+      action: "git_pr_create",
+      actor: { type: "agent", id: agent.id, name: agent.name },
+      summary: "创建 PR #7",
+      createdAt: new Date(now).toISOString(),
+    });
+  else
+    await act({ action: "pr_create", title: pr.title, requestId: "publish" });
+  const poll = async (ms = 180000) => {
+    now += ms;
+    runtime.workspaces.feedback.tick();
+    await settle(runtime);
+  };
+  const pending = () => runtime.workspaces.feedback.pending(agent.id);
+  return {
+    ...setup,
+    agent,
+    ws,
+    git,
+    owner,
+    peer,
+    read,
+    act,
+    pr,
+    discussion,
+    requests,
+    posts,
+    poll,
+    pending,
+  };
+}
+
+test("PR feedback reaches just the original author on submitted subject input and survives restart without replay", async (t) => {
+  const seen = [];
+  let diary;
+  const {
+    runtime,
+    agent,
+    discussion,
+    pr,
+    read,
+    peer,
+    owner,
+    posts,
+    poll,
+    pending,
+  } = await reviewFixture(t, {
+    legacy: true,
+    run: async (p) => {
+      seen.push(p.prompt);
+      diary = await p.callTool("diary_write", {
+        title: "散步",
+        body: "傍晚在河边遇见一只白鹭。",
+      });
+    },
+  });
+  discussion.comments.push({
+    id: 1,
+    body: "保留这一段",
+    user: { login: "shared" },
+  });
+  discussion.inline.push({
+    id: 2,
+    body: "结尾留白",
+    path: "story.md",
+    start_line: 4,
+    line: 6,
+    user: { login: "reviewer" },
+  });
+  discussion.reviews.push(
+    {
+      id: 3,
+      state: "CHANGES_REQUESTED",
+      body: "请调整",
+      user: { login: "editor" },
+    },
+    { id: 4, state: "PENDING", body: "未提交" },
+  );
+  pr.mergeable = false;
+  await poll();
+  assert.deepEqual(
+    pending().map((v) => v.type),
+    ["comment", "inline", "review", "conflict"],
+  );
+  assert.deepEqual(
+    await read({ kind: "pr_inbox" }, peer).then((r) => r.items),
+    [],
+  );
+  assert.deepEqual(runtime.workspaces.feedback.pending(peer.agentId), []);
+  assert.equal(
+    runtime.workspaces.feedback.opening({
+      ...owner,
+      conversation: "group:20000",
+      allowedTools: ["workspace_git_read"],
+    }),
+    "",
+  );
+  const viewer = await read({ kind: "pr_view", pullNumber: 7 });
+  assert.equal(viewer.conflict, true);
+  assert.equal(viewer.feedback.length, 3);
+  assert.equal(viewer.feedback.find((v) => v.type === "inline").replyTo, 2);
+  const tools = scopedCatalog(runtime, owner, {
+    names: ["workspace_git_read", "workspace_git_contribute"],
+  }).tools;
+  assert.match(tools[0].description, /pr_inbox/);
+  assert.match(tools[1].description, /pr_reply.*pr_sync/);
+  assert.match(JSON.stringify(tools[1].inputSchema), /resolutions/);
+  assert.equal(pending().length, 4);
+  const backend = runtime.backendConnections.adapter(agent);
+  const original = backend.run;
+  backend.run = async (p) => {
+    seen.push(p.appendPrompt());
+    throw Error("BACKEND_TURN_FAILED");
+  };
+  assert.equal(runtime.subjectInbox.dispatch(agent), true);
+  await settle(runtime);
+  assert.equal(pending().length, 4);
+  backend.run = original;
+  runtime.workspaces = new SharedWorkspaceService(runtime);
+  await poll();
+  assert.equal(pending().length, 4);
+  assert.equal(runtime.subjectInbox.dispatch(agent), true);
+  await settle(runtime);
+  assert.equal(seen.length, 2);
+  assert.match(seen[1], /结尾留白/);
+  assert.match(seen[1], /CHANGES_REQUESTED/);
+  assert.match(seen[1], /conflict/);
+  assert.doesNotMatch(seen[1], /未提交/);
+  assert.equal(pending().length, 0);
+  await poll();
+  assert.equal(runtime.subjectInbox.dispatch(agent), false);
+  assert.equal(posts.length, 0);
+  const inbox = await read({ kind: "pr_inbox" });
+  assert.equal(inbox.items.length, 4);
+  assert.ok(inbox.items.every((v) => v.receivedAt));
+  assert.equal(diary?.revision, 1);
+  assert.equal(owner.privateRead.size, 0);
+});
+
+test("review decisions, edited comments, unknown mergeability, close, reopen and merge are separate changes", async (t) => {
+  const { discussion, pr, poll, pending, runtime, ws, requests } =
+    await reviewFixture(t);
+  pr.mergeable = null;
+  discussion.reviews.push({ id: 1, state: "COMMENTED", body: "再看看" });
+  await poll();
+  assert.equal(pending().length, 1);
+  assert.equal(pending()[0].state, "COMMENTED");
+  pr.mergeable = false;
+  await poll(30000);
+  pr.mergeable = null;
+  await poll();
+  pr.mergeable = false;
+  await poll(30000);
+  assert.equal(pending().length, 2);
+  discussion.reviews[0].body = "修改意见";
+  discussion.reviews.push({ id: 2, state: "APPROVED" });
+  pr.mergeable = true;
+  await poll();
+  assert.deepEqual(
+    pending()
+      .slice(-3)
+      .map((x) => x.state ?? x.type),
+    ["COMMENTED", "APPROVED", "conflict_resolved"],
+  );
+  pr.state = "closed";
+  await poll();
+  assert.equal(pending().at(-1).type, "closed");
+  pr.state = "open";
+  await poll(3600000);
+  assert.equal(pending().at(-1).type, "reopened");
+  pr.state = "closed";
+  pr.merged = true;
+  pr.merged_by = { login: "maintainer" };
+  await poll();
+  assert.equal(pending().at(-1).type, "merged");
+  assert.equal(pending().at(-1).by, "maintainer");
+  const count = requests.length;
+  ws.scopes = ["qq"];
+  await poll(3600000);
+  assert.equal(requests.length, count);
+  assert.equal(pending().length, 0);
+  ws.scopes = ["subject"];
+  runtime.config.globalPaused = true;
+  await poll();
+  assert.equal(requests.length, count);
+  runtime.config.globalPaused = false;
+  assert.equal(pending().length, 8);
+});
+
+test("a previously merged PR is backfilled even if one comment channel needs a retry", async (t) => {
+  const { pr, discussion, poll, pending, read } = await reviewFixture(t);
+  Object.assign(pr, { state: "closed", merged: true });
+  discussion.inline = null;
+  discussion.reviews.push({ id: 10, state: "APPROVED" });
+  await poll();
+  assert.deepEqual(
+    pending().map((v) => v.state ?? v.type),
+    ["APPROVED", "merged"],
+  );
+  const view = await read({ kind: "pr_view", pullNumber: 7 });
+  assert.deepEqual(view.unavailable, ["inline"]);
+  discussion.inline = [{ id: 21, body: "下次可以再展开。" }];
+  await poll();
+  assert.deepEqual(
+    pending().map((v) => v.type),
+    ["review", "merged", "inline"],
+  );
+});
+
+test("PR replies follow the original thread, ignore only receipted self replies and cannot merge or act for a peer", async (t) => {
+  const { act, pr, discussion, posts, poll, pending, peer, ws, runtime } =
+    await reviewFixture(t);
+  discussion.inline.push(
+    { id: 20, body: "开头很好" },
+    { id: 21, in_reply_to_id: 20, body: "这里再精简些" },
+  );
+  const reply = {
+    action: "pr_reply",
+    pullNumber: 7,
+    body: "谢谢，我再斟酌。",
+    requestId: "response",
+  };
+  await assert.rejects(act(reply, peer), /WORKSPACE_GIT_PR_NOT_OWNED/);
+  await assert.rejects(act({ ...reply, replyTo: 99 }), /RECORD_NOT_FOUND/);
+  await assert.rejects(act({ ...reply, action: "merge" }));
+  ws.git.allowPushAndPr = false;
+  await assert.rejects(act(reply), /WORKSPACE_GIT_PUSH_DISABLED/);
+  ws.git.allowPushAndPr = true;
+  const { full_name } = pr.head.repo;
+  pr.head.repo.full_name = "elsewhere/story";
+  await assert.rejects(act(reply), /WORKSPACE_GIT_PR_NOT_OWNED/);
+  pr.head.repo.full_name = full_name;
+  const receipt = await act(reply);
+  assert.equal((await act(reply)).replayed, true);
+  assert.equal(receipt.type, "comment");
+  await assert.rejects(
+    act({ ...reply, body: "changed" }),
+    /WORKSPACE_REQUEST_CONFLICT/,
+  );
+  await act({ ...reply, replyTo: 21, requestId: undefined });
+  assert.deepEqual(
+    posts.map((p) => p.endpoint),
+    ["issues/7/comments", "pulls/7/comments/20/replies"],
+  );
+  assert.match(posts[0].body, /角色0.*agent-0/);
+  // An inline reply can also appear as a submitted review without a separate message.
+  discussion.reviews.push({ id: 25, state: "COMMENTED", body: "" });
+  discussion.comments.push({
+    id: 56,
+    body: "管理员的意见",
+    user: { login: "shared" },
+  });
+  await poll();
+  assert.deepEqual(
+    pending().map((v) => v.id),
+    [20, 21, 56],
+  );
+  const github = runtime.workspaceGithubFetch;
+  runtime.workspaceGithubFetch = (url, init) =>
+    init.method === "POST"
+      ? new Response(null, { status: 502 })
+      : github(url, init);
+  await assert.rejects(
+    act({ ...reply, requestId: "uncertain" }),
+    /WORKSPACE_GIT_REPLY_UNCONFIRMED/,
+  );
+});
+
+test("a conflicting PR can be resolved on its own branch without modifying main or leaving an unfinished merge", async (t) => {
+  const { git, repoDir, act, pr, peer, ws, bareDir } = await reviewFixture(t);
+  const file = path.join(repoDir, "README.md");
+  const revise = (text) => {
+    fs.writeFileSync(file, text);
+    git("add", "README.md");
+    git("commit", "-m", text.trim());
+    return git("rev-parse", "HEAD");
+  };
+  pr.head.sha = revise("海上\n");
+  git("checkout", "-q", "main");
+  // The pull predates a concurrent change to main. Its original base SHA is stale.
+  const latest = revise("岸边\n");
+  assert.notEqual(pr.base.sha, latest);
+  const action = { action: "pr_sync", pullNumber: 7 };
+  await assert.rejects(act(action, peer), /WORKSPACE_GIT_PR_NOT_OWNED/);
+  assert.equal((await act(action)).status, "switch_branch");
+  git("checkout", "-q", pr.head.ref);
+  ws.git.allowCommit = false;
+  await assert.rejects(act(action), /WORKSPACE_GIT_CONTRIBUTE_DISABLED/);
+  ws.git.allowCommit = true;
+  fs.writeFileSync(file, "uncommitted");
+  assert.equal((await act(action)).status, "dirty");
+  assert.equal(fs.readFileSync(file, "utf8"), "uncommitted");
+  fs.writeFileSync(file, "海上\n");
+  const { status, conflicts, preview } = await act(action);
+  assert.equal(status, "conflict");
+  assert.equal(conflicts[0].path, "README.md");
+  assert.match(conflicts[0].text, /海上[\s\S]*岸边/);
+  assert.equal(git("status", "--porcelain"), "");
+  assert.equal(git("rev-parse", "HEAD"), pr.head.sha);
+  assert.equal(fs.existsSync(path.join(repoDir, ".git", "MERGE_HEAD")), false);
+  const text = "海上与岸边\n";
+  const resolve = {
+    ...action,
+    preview,
+    resolutions: [{ path: "README.md", text }],
+    requestId: "sync",
+  };
+  await assert.rejects(
+    act({ ...resolve, preview: "c".repeat(64) }),
+    /WORKSPACE_GIT_SYNC_REQUIRED/,
+  );
+  await assert.rejects(
+    act({ ...resolve, resolutions: [{ path: "other.md", text }] }),
+    /WORKSPACE_GIT_SYNC_REQUIRED/,
+  );
+  const receipt = await act(resolve);
+  assert.equal(receipt.status, "synced");
+  assert.equal((await act(resolve)).replayed, true);
+  assert.equal(git("rev-parse", "main"), latest);
+  assert.equal(git("rev-parse", "HEAD^1"), pr.head.sha);
+  assert.equal(git("rev-parse", "HEAD^2"), latest);
+  assert.equal(git("status", "--porcelain"), "");
+  assert.equal(fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n"), text);
+  assert.equal((await act(action)).status, "up_to_date");
+  git("remote", "set-url", "origin", bareDir);
+  await act({ action: "push" });
+  assert.equal(gitSync(bareDir, ["rev-parse", pr.head.ref]), receipt.commit);
+  assert.notEqual(gitSync(bareDir, ["rev-parse", "main"]), receipt.commit);
+});
+
+test("all discussion pages are checked, long comments and grouped deliveries can be continued", async (t) => {
+  const { discussion, read, poll, runtime, owner, pending } =
+    await reviewFixture(t);
+  discussion.comments = Array.from({ length: 101 }, (_, i) => ({
+    id: i + 1,
+    body: `评语${i + 1}`,
+  }));
+  discussion.comments.at(-1).body = "星".repeat(32000) + "尾段";
+  await poll();
+  const first = await read({ kind: "pr_view", pullNumber: 7 });
+  assert.equal(first.nextOffset, 8);
+  assert.equal(first.feedback[0].id, 101);
+  assert.equal(
+    (await read({ kind: "pr_view", pullNumber: 7, offset: first.nextOffset }))
+      .feedback[0].body,
+    "尾段",
+  );
+  assert.equal(pending().length, 8);
+  const ctx = { ...owner, allowedTools: ["workspace_git_read"] };
+  const feedback = runtime.workspaces.feedback;
+  feedback.opening(ctx);
+  const before = pending().at(-1).seq;
+  feedback.acknowledge(ctx);
+  assert.ok(pending()[0].seq > before);
+  const inbox = await read({ kind: "pr_inbox" });
+  assert.equal(inbox.items[0].truncated, true);
+  assert.equal(inbox.items[0].id, 101);
+  assert.equal(inbox.nextOffset, 8);
 });
