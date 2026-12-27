@@ -877,6 +877,31 @@ test("review decisions, edited comments, unknown mergeability, close, reopen and
   assert.equal(pending().length, 8);
 });
 
+test("moving the same repository preserves unread feedback without replaying delivered comments", async (t) => {
+  const { runtime, ws, owner, repoDir, discussion, pr, poll, pending, read } =
+    await reviewFixture(t, { legacy: true });
+  discussion.comments.push({ id: 8, body: "第一版" });
+  await poll();
+  const feedback = runtime.workspaces.feedback;
+  const ctx = { ...owner, allowedTools: ["workspace_git_read"] };
+  feedback.opening(ctx);
+  feedback.acknowledge(ctx);
+  discussion.comments.push({ id: 9, body: "第二版" });
+  Object.assign(pr, { state: "closed", merged: true });
+  await poll();
+  const ids = () => pending().map((v) => v.id ?? v.type);
+  assert.deepEqual(ids(), [9, "merged"]);
+  const moved = makeTempDir(t, "qq-moved-pr-");
+  fs.cpSync(repoDir, moved, { recursive: true });
+  ws.root = moved;
+  assert.deepEqual(ids(), []);
+  await poll(3600000);
+  assert.deepEqual(ids(), [9, "merged"]);
+  const history = await read({ kind: "pr_inbox" });
+  assert.equal(history.items.length, 3);
+  assert.ok(history.items.at(-1).receivedAt);
+});
+
 test("a previously merged PR is backfilled even if one comment channel needs a retry", async (t) => {
   const { pr, discussion, poll, pending, read } = await reviewFixture(t);
   Object.assign(pr, { state: "closed", merged: true });

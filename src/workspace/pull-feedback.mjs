@@ -146,19 +146,20 @@ export class PullFeedback {
           return [r.repository, r.type, r.commentId].join(":");
         }),
     );
+    const currentScope = scope(ws);
     const previous = this.db.prepare(
-      "SELECT revision FROM shared_workspace_pr_feedback WHERE edit_id=? AND source=? ORDER BY seq DESC LIMIT 1",
+      "SELECT revision FROM shared_workspace_pr_feedback WHERE edit_id=? AND scope=? AND source=? ORDER BY seq DESC LIMIT 1",
     );
     const add = this.db.prepare(
       `INSERT INTO shared_workspace_pr_feedback(edit_id,scope,source,revision,message_json) VALUES(?,?,?,?,?)`,
     );
     /** @param {string} key @param {string} revision @param {Feedback} item @param {boolean} [quietFirst] */
     const emit = (key, revision, item, quietFirst = false) => {
-      const prior = previous.get(sub.editId, key);
+      const prior = previous.get(sub.editId, currentScope, key);
       if (prior?.revision === revision || (!prior && quietFirst)) return;
       add.run(
         sub.editId,
-        scope(ws),
+        currentScope,
         key,
         revision,
         JSON.stringify({
@@ -179,6 +180,15 @@ export class PullFeedback {
       );
     };
     withImmediateTransaction(this.db, () => {
+      // Only follow a moved checkout after pollPull has verified this same repository and branch.
+      this.db
+        .prepare(
+          `UPDATE shared_workspace_pr_feedback SET scope=?
+         WHERE edit_id=? AND scope<>?
+           AND json_extract(message_json,'$.repository')=? COLLATE NOCASE
+           AND json_extract(message_json,'$.head')=?`,
+        )
+        .run(currentScope, sub.editId, currentScope, repository, pr.head.ref);
       for (const item of feedback) {
         if (own.has([repository, item.type, item.id].join(":"))) continue;
         // The line comments carry the content of an otherwise empty COMMENTED review.

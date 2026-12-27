@@ -51,7 +51,7 @@ export function initializeWorkspaceTables(db) {
       received_at TEXT
     );
     CREATE INDEX IF NOT EXISTS shared_workspace_pr_revisions
-      ON shared_workspace_pr_feedback(edit_id,source,seq DESC);
+      ON shared_workspace_pr_feedback(edit_id,scope,source,seq DESC);
     CREATE INDEX IF NOT EXISTS shared_workspace_pr_pending
       ON shared_workspace_pr_feedback(seq) WHERE received_at IS NULL;
     CREATE TABLE IF NOT EXISTS shared_workspace_receipts(
