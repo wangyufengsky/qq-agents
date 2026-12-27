@@ -6,6 +6,14 @@
 
 ## 未发布
 
+### 新增共享工作区（第一阶段：读写协作、编辑历史与管理台）（[#635](https://github.com/wangyufengsky/qq-agents/pull/635)）
+
+- **多命名共享工作区配置**：顶层新增 `sharedWorkspaces`（默认 `[]`，兼容旧配置），支持配置多个共享本机目录，按工作区设置名称、创作说明、参与角色（留空默认全部角色）、访问场景（默认全场景：主人格空闲、桌面小窝、星屿世界、已准入 QQ 聊天）、是否允许角色删除、是否允许导入文件库资产与单文件大小上限。配置变更涉及权限收紧或目录变更时，会自动取消受影响角色的在途回合。
+- **协作工具与并发保护**：新增 `workspace_list`、`workspace_read`、`workspace_write`（支持 `create`、`edit`、`patch`、`mkdir`、`rename` 与 `import_asset`）、`workspace_delete`（受 `allowDelete` 控制）和 `workspace_history`。写入按工作区串行加锁，修订与删除携带 `baseEtag` 乐观锁；冲突时返回 `WORKSPACE_REVISION_CONFLICT`、`latestEtag` 与 `lastActor`。支持 `requestId` 幂等键、字素安全分页阅读与线性关键词搜索。未配置工作区时不向角色暴露这些工具，受保护工作与梦境上下文始终不可访问。
+- **编辑历史、Diff 与自动管理员归属**：在主 SQLite 库新增 `shared_workspace_states`、`shared_workspace_edits` 与 `shared_workspace_receipts` 表（随现有数据库自动建表与备份，不提高 `user_version`）。角色编辑记录稳定 `agentId` 与名称；管理台编辑记为「管理员」；检测到本机目录中非角色产生的新增、更新或移除时，自动归属为「管理员」并尽可能生成有界统一 diff。
+- **管理台与安全边界**：新增受管理令牌鉴权的 `/api/workspaces*` 接口和「共享工作区」页面，支持目录浏览、文本阅读与在线编辑（冲突时保留草稿）、编辑历史与彩色 diff 展开，以及折叠配置表单。强制拒绝路径穿越、符号链接/硬链接、`.git`、敏感凭据文件及与系统/家目录/桥接数据目录/角色私有文件库重叠的根目录；角色写入前经过凭据拦截，资产导入拒绝受保护或保护状态未知的文件。新增[共享工作区指南](docs/SHARED-WORKSPACE.md)。
+- **兼容性**：默认 `sharedWorkspaces: []`，不影响既有配置、会话或权限边界；无需手工迁移数据库。
+
 ### 星屿居民的个人钱包和金币交易（[#637](https://github.com/wangyufengsky/qq-agents/pull/637)）
 
 每位居民一次性获得 300 枚个人金币，可以直接转账或约定付费委托，验货确认后同时交割物品与金币。「居民所在地」可查看余额和最近五笔收支。花园公共收支、无偿互助和以物易物保持原样。沿用已授权的 `gaia_observe`、`gaia_act` 和回执查询，更新前请核对角色的行动权限。工具参数变化可能使相关模型会话按原规则交接。世界库 v11 首次可写打开时自动补建个人账本并补发，使用升级前成套备份回退，无需修改配置。

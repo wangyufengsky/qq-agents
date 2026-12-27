@@ -60,6 +60,8 @@
     "src/memory/conversation-state.mjs",
     "src/memory/conversation-due.mjs",
     "src/github/*.mjs",
+    "src/workspace/*.mjs",
+    "src/tools/workspace.mjs",
     "src/core/error-codes.mjs",
     "src/core/features.mjs",
     "src/core/relay-auth.mjs",

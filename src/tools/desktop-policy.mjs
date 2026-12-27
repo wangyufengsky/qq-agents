@@ -9,6 +9,7 @@ import {
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_SCREEN_VIEW,
 } from "./names.mjs";
+import { WORKSPACE_TOOLS, accessibleWorkspaces } from "../workspace/policy.mjs";
 
 const desktopToolNames = new Set([
   ...GAIA_TOOLS,
@@ -40,6 +41,7 @@ const desktopToolNames = new Set([
   "subject_inbox_submit",
   "subject_inbox_list",
   "subject_mail",
+  ...WORKSPACE_TOOLS,
 ]);
 
 export function desktopRoleToolsEnabled(config, agent) {
@@ -60,6 +62,17 @@ export function isDesktopToolContext(ctx) {
 }
 
 export function desktopToolAvailable(agent, name, config) {
+  if (name.startsWith("workspace_")) {
+    const workspaces = accessibleWorkspaces(
+      config,
+      agent.id,
+      DESKTOP_CONVERSATION,
+    );
+    if (!workspaces.length) return false;
+    if (name === "workspace_delete")
+      return workspaces.some((ws) => ws.allowDelete);
+    return true;
+  }
   if (name === DESKTOP_BODY_CONTROL)
     return (
       config.desktopHome?.enabled === true &&

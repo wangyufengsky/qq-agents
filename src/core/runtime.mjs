@@ -98,6 +98,8 @@ import { SubjectCoordinator } from "./subject.mjs";
 import { CHAT_MIND_TOOLS, SUBJECT_TOOLS } from "../tools/mind.mjs";
 import { noteChecklistTool } from "./subject-checklist.mjs";
 import { BOARD_TOOLS } from "./board.mjs";
+import { WORKSPACE_TOOLS } from "../workspace/policy.mjs";
+import { SharedWorkspaceService } from "../workspace/service.mjs";
 import {
   githubPrivateContext,
   githubMarker,
@@ -228,6 +230,7 @@ export class Runtime {
     }
     this.home = new HomeService(this);
     this.projectWork = new ProjectWork(this, projectWorkRunner);
+    this.workspaces = new SharedWorkspaceService(this);
     this.homeSocial = new HomeSocialArchive(this);
     this.qzoneApprovals = new QzoneApprovals(this);
     this.banter = new BanterCoordinator({
@@ -610,6 +613,7 @@ export class Runtime {
         DESKTOP_BROWSER_CONTROL,
         DESKTOP_BODY_CONTROL,
         ...a.tools,
+        ...WORKSPACE_TOOLS,
         "file_read",
         "file_revise",
         "subject_inbox_submit",
@@ -654,6 +658,7 @@ export class Runtime {
               GAIA_INTENTION,
               ...a.subject.readTools.filter((n) => a.tools.includes(n)),
               ...BOARD_TOOLS,
+              ...WORKSPACE_TOOLS,
               DESKTOP_ROLE_MAIL,
             ]),
           ]
@@ -665,6 +670,7 @@ export class Runtime {
               ...CHAT_DREAM_TOOLS,
               ...CHAT_MIND_TOOLS,
               ...BOARD_TOOLS,
+              ...WORKSPACE_TOOLS,
             ]),
           ];
     if (conversation === SUBJECT && this.worldResidents.enabled(a.id))

@@ -4,6 +4,7 @@ import { InputReviewRequired, UnseenWatermark } from "../core/input-review.mjs";
 import { HomeSourceDenied } from "../home/rooms.mjs";
 import { ProjectWorkDailyLimitReached } from "../memory/project-work.mjs";
 import { functionalResultHints } from "./functional-result.mjs";
+import { WorkspaceConflictError } from "../workspace/service.mjs";
 
 const draftFailures = new WeakMap();
 const gaiaHints = new WeakMap();
@@ -66,6 +67,14 @@ export function attachDraftFailure(error, draft, draftRefs) {
 // stack traces, provider errors or credentials into either model backend.
 /** @param {any} error */
 export function safeToolFailure(error) {
+  if (error instanceof WorkspaceConflictError) {
+    return {
+      code: "WORKSPACE_REVISION_CONFLICT",
+      hint: "The file changed since you read it. Read the latest version with workspace_read and merge your changes before retrying.",
+      latestEtag: error.latestEtag,
+      lastActor: error.lastActor,
+    };
+  }
   const failure = safeFailure(error);
   if (gaiaHints.has(error)) return { ...failure, hint: gaiaHints.get(error) };
   const details = draftFailures.get(error);

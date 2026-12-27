@@ -248,6 +248,7 @@ export function configImpact(before, after) {
     homeSocial: _homeSocial,
     gaia: _gaia,
     desktopHome: _desktopHome,
+    sharedWorkspaces: _sharedWorkspaces,
     ...oldGlobal
   } = before;
   const {
@@ -262,8 +263,34 @@ export function configImpact(before, after) {
     homeSocial: _newHomeSocial,
     gaia: _newGaia,
     desktopHome: _newDesktopHome,
+    sharedWorkspaces: _newSharedWorkspaces,
     ...newGlobal
   } = after;
+  const oldWs = new Map((before.sharedWorkspaces || []).map((w) => [w.id, w]));
+  const newWs = new Map((after.sharedWorkspaces || []).map((w) => [w.id, w]));
+  for (const wsId of new Set([...oldWs.keys(), ...newWs.keys()])) {
+    const a = oldWs.get(wsId),
+      b = newWs.get(wsId);
+    /** @param {Configuration["sharedWorkspaces"][number] | undefined} w */
+    const perm = (w) =>
+      w
+        ? {
+            enabled: w.enabled,
+            root: w.root,
+            roles: unordered(w.roles),
+            scopes: unordered(w.scopes),
+            allowDelete: w.allowDelete,
+            allowImportAsset: w.allowImportAsset,
+            maxFileBytes: w.maxFileBytes,
+          }
+        : undefined;
+    if (isDeepStrictEqual(perm(a), perm(b))) continue;
+    const allRoles = (a && !a.roles.length) || (b && !b.roles.length);
+    const targeted = new Set([...(a?.roles || []), ...(b?.roles || [])]);
+    for (const agent of [...before.agents, ...after.agents]) {
+      if (allRoles || targeted.has(agent.id)) agentIds.add(agent.id);
+    }
+  }
   const globalChanged = !isDeepStrictEqual(oldGlobal, newGlobal);
   const identityConnections = changed(
     before.connections,

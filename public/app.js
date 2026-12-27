@@ -75,6 +75,10 @@ const titles = {
     "宿舍留言板",
     "所有角色和管理员共用的留言板：看帖、发帖和评论，QQ 好友看不到。",
   ],
+  workspaces: [
+    "共享工作区",
+    "分享本机目录给角色共同创作，查看谁编辑了什么及完整改动历史。",
+  ],
 };
 // Config path below "<agents|connections|backends>.<index>." → editor input
 // name. Paths not listed match an input of the same name (httpUrl, wsUrl,
@@ -183,6 +187,15 @@ async function api(url, data, method, signal, request = fetch) {
           "配置保存失败，当前配置和回合保持原状。请检查最近错误中的磁盘诊断。",
         CONFIG_CONFLICT: "配置已变化，请刷新页面后重新核对修改。",
         FILE_NOT_TEXT: "此文件不支持在线文本阅读，请下载到本机查看。",
+        WORKSPACE_PATH_DENIED:
+          "目录或文件路径不被允许（禁止越界、符号链接、.git 及敏感凭据文件）。",
+        WORKSPACE_REVISION_CONFLICT:
+          "文件已被他人修改，请先核对最新版本再保存。",
+        WORKSPACE_FILE_EXISTS: "目标路径已存在，请换一个文件名或直接编辑。",
+        WORKSPACE_NOT_TEXT:
+          "此文件不是受支持的文本文件，不支持在线预览或编辑。",
+        WORKSPACE_TOO_LARGE: "文件超过该共享工作区的单文件大小上限。",
+        WORKSPACE_DELETE_DISABLED: "该共享工作区未允许角色删除文件。",
         PROJECT_WORK_BUSY:
           "当前工作仍在执行。可先查看运行状态，等本轮结束或停止。",
         PROJECT_WORK_BACKEND_UNSUPPORTED:
@@ -232,6 +245,10 @@ async function api(url, data, method, signal, request = fetch) {
     error.code = value.error;
     error.status = r.status;
     if (value.error === "GARDEN_STOCK_UNAVAILABLE") error.stock = value.stock;
+    if (value.error === "WORKSPACE_REVISION_CONFLICT") {
+      error.latestEtag = value.latestEtag;
+      error.lastActor = value.lastActor;
+    }
     throw error;
   }
   return value;
@@ -654,6 +671,7 @@ const sections = {
   links: { pages: ["links"] },
   transcripts: { pages: ["transcripts"] },
   board: { pages: ["board"] },
+  workspaces: { pages: ["workspaces"] },
   system: { pages: ["operations", "updates", "settings"] },
 };
 const pageLabels = {
@@ -681,6 +699,7 @@ const pageLabels = {
   updates: "版本更新",
   settings: "运行设置",
   board: "留言板",
+  workspaces: "共享工作区",
   garden: "花园",
 };
 const lastPage = {};
@@ -1075,6 +1094,9 @@ function render() {
     renderActivity();
   } else if (tab === "board") {
     action(renderBoard);
+    return;
+  } else if (tab === "workspaces") {
+    action(renderWorkspaces);
     return;
   } else if (tab === "apps") {
     renderApps();

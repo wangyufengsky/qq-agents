@@ -36,6 +36,7 @@ export function defaultConfig() {
     mode: "isolated",
     port: 3210,
     globalPaused: true,
+    sharedWorkspaces: [],
     homeSocial: { retentionDays: 30 },
     gaia: { version: 1, lifeEnabled: false, avatarRoles: [], npcModel: "auto" },
     desktopHome: {

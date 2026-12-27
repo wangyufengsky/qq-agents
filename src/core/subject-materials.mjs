@@ -285,6 +285,7 @@ export function subjectMaterials(runtime, ctx) {
   const unseen = runtime.config.board.enabled
     ? new Board(runtime.gaia.layoutDatabase()).unseen(a.id)
     : null;
+  const sharedWorkspaces = runtime.workspaces?.subjectSummary?.(a.id) || [];
   const board =
     unseen && (unseen.entries || unseen.mentions)
       ? {
@@ -446,6 +447,7 @@ export function subjectMaterials(runtime, ctx) {
         }
       : {}),
     ...(board ? { board } : {}),
+    ...(sharedWorkspaces.length ? { sharedWorkspaces } : {}),
     ...(a.home?.enabled &&
     a.home.intents?.enabled &&
     a.home.intents.hints &&
