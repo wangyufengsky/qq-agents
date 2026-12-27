@@ -2,7 +2,7 @@
 
 管理员可以把一个或多个本机目录分享为「共享工作区」，让角色在共同创作时读写同一份作品、查看彼此的编辑说明，并随时回看谁在什么时候改动了什么。
 
-> 本页介绍第一阶段（核心读写、编辑历史/Diff、管理台浏览与在线编辑）。Git 分支提交与私有仓库 PR 协作将在后续版本单独引入。
+> 本页涵盖共享工作区的目录读写协作、编辑历史/Diff、管理台浏览与在线编辑，以及 Git 分支提交与 GitHub PR 协作（含私有仓库）。
 
 ## 快速开始
 
@@ -20,13 +20,15 @@
 
 ## 角色可用的工具
 
-| 工具                | 用途                                                                                    |
-| ------------------- | --------------------------------------------------------------------------------------- |
-| `workspace_list`    | 省略 `workspaceId` 列出有权访问的工作区；传入则浏览目录、大小、`etag` 与最近编辑者      |
-| `workspace_read`    | 分页读取文本文件（按 `nextOffset` 续读），或传 `query` 做不区分大小写的字面关键词搜索   |
-| `workspace_write`   | 支持 `create`、`edit`、`patch`（精确唯一片段替换）、`mkdir`、`rename` 与 `import_asset` |
-| `workspace_delete`  | 仅在工作区开启 `allowDelete` 时可见，需携带当前 `baseEtag` 删除单个文件                 |
-| `workspace_history` | 按时间倒序查看整个工作区或单个文件的编辑历史、作者归属、说明及统一 diff                 |
+| 工具                       | 用途                                                                                                                                  |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace_list`           | 省略 `workspaceId` 列出有权访问的工作区；传入则浏览目录、大小、`etag` 与最近编辑者                                                    |
+| `workspace_read`           | 分页读取文本文件（按 `nextOffset` 续读），或传 `query` 做不区分大小写的字面关键词搜索                                                 |
+| `workspace_write`          | 支持 `create`、`edit`、`patch`（精确唯一片段替换）、`mkdir`、`rename` 与 `import_asset`                                               |
+| `workspace_delete`         | 仅在工作区开启 `allowDelete` 时可见，需携带当前 `baseEtag` 删除单个文件                                                               |
+| `workspace_history`        | 按时间倒序查看整个工作区或单个文件的编辑历史、作者归属、说明及统一 diff                                                               |
+| `workspace_git_read`       | 只读查看 Git `status`、`diff`、`log`、`show`、`branches` 及 GitHub `pr_list` / `pr_view`（需工作区开启 `git.enabled`）                |
+| `workspace_git_contribute` | 在专属协作分支（`<branchPrefix><agentId>/<slug>`）上执行 `branch`、`commit`、`push` 与 `pr_create`（禁止直推默认分支、强推及合并 PR） |
 
 `workspace_write` 的 `edit` / `patch` 和 `workspace_delete` 使用乐观锁（`baseEtag`）。若文件在读取后已被其他角色或管理员修改，写入会被拒绝并返回 `WORKSPACE_REVISION_CONFLICT`、`latestEtag` 与 `lastActor`，角色应先重新读取再合并。传入相同的 `requestId` 重试不会重复记录编辑。
 
@@ -36,6 +38,15 @@
 - 管理员在管理台保存或删除的改动记为「管理员」。
 - 管理员或其他本机程序直接修改、新增或删除共享目录中的文件后，当角色或管理台下一次浏览、读取或写入时，系统会对比上次保存的快照哈希，自动补记一条「管理员」（本机目录新增 / 更新 / 移除）历史，并尽可能生成统一 diff。
 - 编辑状态与历史保存在主 SQLite 数据库的 `shared_workspace_*` 表中，随现有数据库一致备份保存。单文件快照仅对 ≤ 256 KiB 的 UTF-8 文本保留，用于后续外部改动对比生成 diff。
+
+## Git 与 GitHub 协作（支持私有仓库 PR）
+
+开启工作区的 `git.enabled` 后，共享目录本身必须是一个独立的 Git 仓库根目录（不能是父仓库的子目录）。角色可只读查看状态、差异、提交历史（自动按提交邮箱区分角色与管理员）和 PR 列表/详情；开启 `git.allowCommit` 或 `git.allowPushAndPr` 后，可在自己专属的协作分支上提交、推送并创建 PR：
+
+- **分支隔离与保护**：角色只能在 `<branchPrefix><agentId>/<slug>`（默认 `collab/<agentId>/<slug>`）分支上提交、推送和创建 PR。直接操作 `main`、`master`、默认分支或其他角色的分支会被拒绝。
+- **管理员审阅合并**：工具不提供 PR 合并、审批、强推或任意 Shell/Git 参数。角色创建 PR 后会返回链接，由管理员在 GitHub 上审阅并合并。
+- **凭据安全**：支持 `token`（在管理台密码框保存 Fine-grained PAT 至私有 `secrets.json`，不回显、不进日志）或 `gh`（本机 `gh auth token --hostname github.com`）。HTTPS 推送仅通过环境变量临时注入请求头，绝不写入 `.git/config` 或命令行参数；执行 Git 时强制禁用仓库 hooks（`core.hooksPath=/dev/null`）与 `protocol.file` 子传输。
+- **QQ 场景隐私提示**：如果同时勾选了 `git.enabled` 与「已准入 QQ 聊天」场景，角色在群聊/私聊中也能读取该仓库（含私有仓库）内容。管理台会显式提醒，如需隔离请取消勾选 QQ 场景。
 
 ## 安全与边界
 

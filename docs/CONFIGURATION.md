@@ -28,7 +28,7 @@
 
 ## 共享工作区
 
-在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）和 `maxFileBytes`（默认 2 MiB，上限 20 MiB）。
+在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）、`maxFileBytes`（默认 2 MiB，上限 20 MiB）以及 `git`（默认关闭，支持 `allowCommit`、`allowPushAndPr`、`branchPrefix`、`baseBranch`、`remote`、`auth` 与 `tokenEnv`）。
 
 在管理台左侧「共享工作区」即可浏览文件、在线编辑、查看改动历史与 diff，并在折叠的「工作区配置」中增删改目录。角色侧工具、归属规则与安全边界见[共享工作区指南](SHARED-WORKSPACE.md)。
 

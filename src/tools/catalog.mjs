@@ -50,7 +50,12 @@ import { canUseDraftTool } from "../core/draft-input.mjs";
 import { profileConversation } from "../core/profile.mjs";
 import { CHAT_MIND_TOOLS } from "./mind.mjs";
 import { BOARD_TOOLS } from "../core/board.mjs";
-import { WORKSPACE_TOOLS, accessibleWorkspaces } from "../workspace/policy.mjs";
+import {
+  WORKSPACE_TOOLS,
+  accessibleWorkspaces,
+  workspaceGitContributable,
+  workspaceGitReadable,
+} from "../workspace/policy.mjs";
 
 export const discoveryInput = z
   .object({
@@ -303,6 +308,10 @@ export function toolAvailable(
     if (!workspaces.length) return false;
     if (name === "workspace_delete")
       return workspaces.some((ws) => ws.allowDelete);
+    if (name === "workspace_git_read")
+      return workspaceGitReadable(config, agent.id, conversation);
+    if (name === "workspace_git_contribute")
+      return workspaceGitContributable(config, agent.id, conversation);
     return true;
   }
   // Unbinding keeps past records accessible but cannot authorize new QQ work.

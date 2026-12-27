@@ -1526,6 +1526,68 @@ export function createServer({
             }),
           );
         }
+        if (req.method === "GET" && url.pathname === "/api/workspaces/git") {
+          const id = wsIdSchema.parse(url.searchParams.get("id") || "");
+          const kind = z
+            .enum([
+              "status",
+              "diff",
+              "log",
+              "show",
+              "branches",
+              "pr_list",
+              "pr_view",
+            ])
+            .parse(url.searchParams.get("kind") || "status");
+          const refParam = url.searchParams.get("ref");
+          const stateParam = url.searchParams.get("state");
+          const prNumParam = url.searchParams.get("pullNumber");
+          return send(
+            await runtime.workspaces.git.read(wsActor, id, {
+              kind,
+              ...(refParam ? { ref: refParam } : {}),
+              staged: url.searchParams.get("staged") === "1",
+              againstBase: url.searchParams.get("againstBase") === "1",
+              ...(stateParam
+                ? {
+                    state: z.enum(["open", "closed", "all"]).parse(stateParam),
+                  }
+                : {}),
+              ...(prNumParam
+                ? {
+                    pullNumber: z.coerce
+                      .number()
+                      .int()
+                      .min(1)
+                      .parse(prNumParam),
+                  }
+                : {}),
+              offset: wsIntParam("offset", 0, 0, 1e6),
+              limit: wsIntParam("limit", 20, 1, 50),
+            }),
+          );
+        }
+        if (
+          req.method === "POST" &&
+          url.pathname === "/api/workspaces/git/credential"
+        ) {
+          const data = z
+            .strictObject({
+              workspaceId: wsIdSchema,
+              token: z.string().min(1).max(400),
+            })
+            .parse(await readBody(4096));
+          const ws = runtime.workspaces.resolveWorkspace(
+            wsActor,
+            data.workspaceId,
+          );
+          if (!ws.git?.enabled) throw Error("WORKSPACE_GIT_DISABLED");
+          if (ws.git.auth !== "token")
+            throw Error("GITHUB_TOKEN_AUTH_REQUIRED");
+          return send(
+            saveGithubCredential(githubSecretFile, ws.git.tokenEnv, data.token),
+          );
+        }
       }
       if (req.method === "GET" && url.pathname === "/api/projects/compare") {
         const a = runtime.agent(url.searchParams.get("agentId"));

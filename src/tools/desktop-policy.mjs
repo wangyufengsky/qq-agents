@@ -9,7 +9,12 @@ import {
   DESKTOP_NATIVE_CONTROL,
   DESKTOP_SCREEN_VIEW,
 } from "./names.mjs";
-import { WORKSPACE_TOOLS, accessibleWorkspaces } from "../workspace/policy.mjs";
+import {
+  WORKSPACE_TOOLS,
+  accessibleWorkspaces,
+  workspaceGitContributable,
+  workspaceGitReadable,
+} from "../workspace/policy.mjs";
 
 const desktopToolNames = new Set([
   ...GAIA_TOOLS,
@@ -71,6 +76,10 @@ export function desktopToolAvailable(agent, name, config) {
     if (!workspaces.length) return false;
     if (name === "workspace_delete")
       return workspaces.some((ws) => ws.allowDelete);
+    if (name === "workspace_git_read")
+      return workspaceGitReadable(config, agent.id, DESKTOP_CONVERSATION);
+    if (name === "workspace_git_contribute")
+      return workspaceGitContributable(config, agent.id, DESKTOP_CONVERSATION);
     return true;
   }
   if (name === DESKTOP_BODY_CONTROL)

@@ -239,3 +239,29 @@
   flex: 1 1 160px;
   min-width: 0;
 }
+
+.ws-git-section {
+  border-top: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  padding-top: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.ws-git-link {
+  color: var(--accent, #5fd4ff);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.ws-git-link:hover {
+  text-decoration: underline;
+}
+
+.ws-privacy-warn {
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 180, 60, 0.5);
+  background: rgba(255, 180, 60, 0.1);
+  font-size: 0.82rem;
+}

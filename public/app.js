@@ -196,6 +196,21 @@ async function api(url, data, method, signal, request = fetch) {
           "此文件不是受支持的文本文件，不支持在线预览或编辑。",
         WORKSPACE_TOO_LARGE: "文件超过该共享工作区的单文件大小上限。",
         WORKSPACE_DELETE_DISABLED: "该共享工作区未允许角色删除文件。",
+        WORKSPACE_GIT_DISABLED: "该共享工作区未开启 Git 协作。",
+        WORKSPACE_GIT_NOT_REPO: "共享目录本身不是独立的 Git 仓库根目录。",
+        WORKSPACE_GIT_CONTRIBUTE_DISABLED: "该共享工作区未允许角色提交更改。",
+        WORKSPACE_GIT_PUSH_DISABLED: "该共享工作区未允许角色推送或创建 PR。",
+        WORKSPACE_GIT_BRANCH_DENIED: "角色只能在自己的协作分支前缀下操作。",
+        WORKSPACE_GIT_DEFAULT_BRANCH_PROTECTED:
+          "不允许直接提交或推送到默认分支（main/master）。",
+        WORKSPACE_GIT_NOTHING_TO_COMMIT: "当前没有可提交的安全更改。",
+        WORKSPACE_GIT_REMOTE_UNSUPPORTED:
+          "仅支持 GitHub 远端或受支持的本地远端。",
+        WORKSPACE_GIT_AUTH_UNAVAILABLE:
+          "GitHub 凭据不可用，请检查 Token 保存或本机 gh 登录状态。",
+        WORKSPACE_GIT_PR_EXISTS: "当前分支已存在打开的 PR。",
+        WORKSPACE_GIT_PR_FAILED: "调用 GitHub PR 接口失败，请稍后重试。",
+        WORKSPACE_GIT_COMMAND_FAILED: "Git 命令执行失败，请检查仓库状态。",
         PROJECT_WORK_BUSY:
           "当前工作仍在执行。可先查看运行状态，等本轮结束或停止。",
         PROJECT_WORK_BACKEND_UNSUPPORTED:

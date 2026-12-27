@@ -282,6 +282,7 @@ export function configImpact(before, after) {
             allowDelete: w.allowDelete,
             allowImportAsset: w.allowImportAsset,
             maxFileBytes: w.maxFileBytes,
+            git: w.git,
           }
         : undefined;
     if (isDeepStrictEqual(perm(a), perm(b))) continue;

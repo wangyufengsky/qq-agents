@@ -121,6 +121,8 @@ export const TOOL_NAMES = Object.freeze([
   "workspace_write",
   "workspace_delete",
   "workspace_history",
+  "workspace_git_read",
+  "workspace_git_contribute",
   "project_work",
   "image_save",
   "media_list",

@@ -35,6 +35,7 @@ const conflicts = new Set([
   "WORKSPACE_REQUEST_CONFLICT",
   "WORKSPACE_FILE_EXISTS",
   "WORKSPACE_BUSY",
+  "WORKSPACE_GIT_PR_EXISTS",
 ]);
 const components = new Set([
   "gaia",
