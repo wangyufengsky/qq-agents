@@ -1002,10 +1002,13 @@ test("a conflicting PR can be resolved on its own branch without modifying main 
   ws.git.allowCommit = false;
   await assert.rejects(act(action), /WORKSPACE_GIT_CONTRIBUTE_DISABLED/);
   ws.git.allowCommit = true;
+  // Preserve Git's checked-out line endings, including CRLF on Windows.
+  const clean = fs.readFileSync(file);
   fs.writeFileSync(file, "uncommitted");
   assert.equal((await act(action)).status, "dirty");
   assert.equal(fs.readFileSync(file, "utf8"), "uncommitted");
-  fs.writeFileSync(file, "海上\n");
+  fs.writeFileSync(file, clean);
+  assert.equal(git("status", "--porcelain"), "");
   const { status, conflicts, preview } = await act(action);
   assert.equal(status, "conflict");
   assert.equal(conflicts[0].path, "README.md");
