@@ -1,5 +1,7 @@
 const communityNames = {
   commission: "委托",
+  wallet: "个人钱包",
+  transferred: "转账",
   requested: "待回应",
   fulfilled: "已完成",
   gathering: "邻里聚会",
@@ -144,6 +146,35 @@ function showCommunity(view, element, content) {
       list.append(typeof row === "string" ? element("li", row) : row);
     content.append(element("h4", title), list);
   }
+  if (Number.isSafeInteger(community.personalCoins)) {
+    content.append(
+      element("h4", "个人钱包 · " + community.personalCoins + " 枚金币"),
+    );
+    const ledger = element("details");
+    ledger.append(element("summary", "最近收支（最多五笔）"));
+    const list = element("ul");
+    for (const row of community.recentCoins ?? []) {
+      const label =
+        row.kind === "welcome"
+          ? "初次领取"
+          : (row.kind === "commission" ? "委托结算" : "转账") +
+            " · " +
+            row.peerName;
+      list.append(
+        element(
+          "li",
+          label +
+            " · " +
+            (row.delta > 0 ? "+" : "") +
+            row.delta +
+            " 枚 · 余额 " +
+            row.balance,
+        ),
+      );
+    }
+    ledger.append(list);
+    content.append(ledger);
+  }
   section(
     "同在这里的居民",
     view.residents.map((peer) => peer.name),
@@ -170,9 +201,12 @@ function showCommunity(view, element, content) {
         { accepted: "已约定", delivered: "待收货", declined: "已婉拒" }[
           c.status
         ] ?? communityName(c.status),
-        { none: "邻里互助", item: "交换物品", materials: "交换材料" }[
-          c.exchange
-        ],
+        {
+          none: "邻里互助",
+          coins: c.price + " 枚个人金币",
+          item: "交换物品",
+          materials: "交换材料",
+        }[c.exchange],
       ].join(" · "),
     ),
   );

@@ -55,6 +55,10 @@ test("Web and desktop read the same committed resident and room without generati
     before.value.view.entities.some(({ kind }) => kind === "garden-plot"),
   );
   assert.equal(before.value.view.balance, undefined);
+  assert.equal(before.value.view.society.personalCoins, 300);
+  assert.deepEqual(before.value.view.society.recentCoins, [
+    { kind: "welcome", delta: 300, balance: 300 },
+  ]);
   assert.equal(before.value.view.stock, undefined);
   const service = before.value.view.services.find(
     ({ id }) => id === "service:garden",

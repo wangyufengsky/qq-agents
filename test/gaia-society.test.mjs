@@ -2736,3 +2736,236 @@ test("an organizer can contribute while one invitation is unanswered and invite 
   );
   assert.equal(f.view(other).exhibitions[0].id, show().id);
 });
+
+test("Resident wallets backfill once, isolate generations and never spend garden money", (t) => {
+  const f = fixture(t);
+  const balance = (who) => f.view(who).personalCoins;
+  const entries = () =>
+    f.world.db.prepare("SELECT count(*) n FROM resident_coin_entries").get().n;
+  f.world.db.exec(
+    "DROP TABLE resident_coin_entries; INSERT INTO property_garden_accounts VALUES(1,777)",
+  );
+  const old = new WorldKernel(f.file, { readOnly: true });
+  try {
+    assert.equal(societyView(old, owner).personalCoins, undefined);
+  } finally {
+    old.close();
+  }
+  f.restart();
+  assert.deepEqual([owner, guest, other].map(balance), [300, 300, 300]);
+  const args = { requestId: "tip", recipient: guest, amount: 300 };
+  const send = () => f.act(owner, "wallet.transfer", args);
+  const sent = succeeded(send());
+  assert.equal(sent.payment.balanceAfter, 0);
+  assert.equal(entries(), 5);
+  assert.deepEqual([owner, guest, other].map(balance), [0, 600, 300]);
+  assert.equal(
+    societyEventsFor(f.world, other, sent.eventSeq - 1, 1).events.length,
+    0,
+  );
+  assert.equal(
+    societyEventsFor(f.world, guest, sent.eventSeq - 1, 1).events[0].type,
+    "society.wallet.transferred",
+  );
+  assert.equal(societyActionStatus(f.world, guest, args.requestId), undefined);
+  f.world.releaseResidents((id) => id === guest);
+  rejected(
+    f.act(other, "wallet.transfer", { recipient: guest, amount: 1 }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  f.world.bindAvatar(guest, "generation:" + guest);
+  f.restart();
+  assert.deepEqual(send(), sent);
+  assert.deepEqual(societyActionStatus(f.world, owner, args.requestId), sent);
+  assert.throws(
+    () => f.act(owner, "wallet.transfer", { ...args, amount: 5 }),
+    /GAIA_REQUEST_CONFLICT/,
+  );
+  assert.equal(entries(), 5);
+  rejected(
+    f.act(owner, "wallet.transfer", { recipient: guest, amount: 1 }),
+    "GAIA_WALLET_LOW",
+  );
+  rejected(
+    f.act(owner, "commission.create", {
+      recipient: guest,
+      title: "一朵花",
+      exchange: { kind: "coins", amount: 1 },
+    }),
+    "GAIA_WALLET_LOW",
+  );
+  assert.equal(
+    f.world.db.prepare("SELECT balance FROM property_garden_accounts").get()
+      .balance,
+    777,
+  );
+  assert.equal(
+    f.world.db.prepare("SELECT count(*) n FROM property_garden_ledger").get().n,
+    0,
+  );
+  assert.equal(balance(guest), 600);
+  f.world.bindAvatar(guest, "new-generation");
+  assert.equal(balance(guest), 300);
+  assert.equal(entries(), 6);
+  assert.equal(
+    societyEventsFor(f.world, guest, sent.eventSeq - 1, 1).events.length,
+    0,
+  );
+  assert.deepEqual(send(), sent);
+  assert.equal(balance(guest), 300);
+});
+
+test("Resident wallet rejects forged parties, invalid prices and unavailable peers", (t) => {
+  const f = fixture(t);
+  const gift = {
+    action: "wallet.transfer",
+    recipient: guest,
+    amount: 25,
+    requestId: "a",
+  };
+  for (const amount of [-3, 0, 1.2, "15", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(
+      societyCommandSchema.safeParse({ ...gift, amount }).success,
+      false,
+    );
+    assert.equal(
+      societyCommandSchema.safeParse({
+        action: "commission.create",
+        requestId: "b",
+        title: "一朵花",
+        recipient: guest,
+        exchange: { kind: "coins", amount },
+      }).success,
+      false,
+    );
+  }
+  for (const extra of [
+    { payer: guest },
+    { owner: guest },
+    { source: "garden" },
+  ])
+    assert.equal(
+      societyCommandSchema.safeParse({ ...gift, ...extra }).success,
+      false,
+    );
+  for (const recipient of [owner, "unknown", guest])
+    rejected(
+      f.act(
+        owner,
+        "wallet.transfer",
+        { recipient, amount: 5 },
+        { eligibleAgentIds: [owner, other] },
+      ),
+      "GAIA_TARGET_UNAVAILABLE",
+    );
+  assert.equal(f.view(owner).personalCoins, 300);
+});
+
+test("Coin commission confirms atomically and keeps money on return, cancellation and rollback", (t) => {
+  const f = fixture(t);
+  const exchange = { kind: "coins", amount: 125 };
+  const d = order(f, exchange);
+  const funds = () => [owner, guest].map((role) => f.view(role).personalCoins);
+  assert.deepEqual(funds(), [300, 300]);
+  assert.equal(d.commissionStatus, "delivered");
+  assert.deepEqual(f.view(owner).commissions[0].exchange, exchange);
+  assert.equal(f.view(other).commissions.length, 0);
+  const back = succeeded(
+    command(f, owner, "commission.respond", d, { decision: "return" }),
+  );
+  const next = succeeded(
+    command(f, guest, "commission.fulfill", back, { itemId: d.itemId }),
+  );
+  rejected(
+    command(f, guest, "commission.respond", next, { decision: "confirm" }),
+    "GAIA_TARGET_UNAVAILABLE",
+  );
+  const confirm = () =>
+    command(f, owner, "commission.respond", next, {
+      decision: "confirm",
+      requestId: "coin-payment",
+    });
+  for (const table of ["property_transfers", "avatar_receipts"]) {
+    f.world.db.exec(
+      "CREATE TEMP TRIGGER interrupt_sale BEFORE INSERT ON " +
+        table +
+        " BEGIN SELECT RAISE(ABORT,'payment interrupted'); END",
+    );
+    assert.throws(confirm, /payment interrupted/);
+    f.world.db.exec("DROP TRIGGER interrupt_sale");
+    assert.deepEqual(funds(), [300, 300]);
+    assert.ok(f.view(guest).items.some((row) => row.id === d.itemId));
+    assert.equal(f.view(owner).commissions[0].status, "delivered");
+  }
+  const done = succeeded(confirm());
+  assert.equal(done.commissionStatus, "fulfilled");
+  assert.deepEqual(done.payment, {
+    amount: 125,
+    recipient: guest,
+    balanceAfter: 175,
+    reference: d.target,
+  });
+  f.restart();
+  assert.deepEqual(confirm(), done);
+  assert.deepEqual(funds(), [175, 425]);
+  assert.ok(f.view(owner).items.some((row) => row.id === d.itemId));
+  const canceled = order(f, exchange);
+  succeeded(command(f, owner, "commission.cancel", canceled));
+  assert.deepEqual(funds(), [175, 425]);
+  const stale = order(f, exchange);
+  succeeded(
+    command(
+      f,
+      guest,
+      "item.place",
+      { id: stale.itemId, version: 1 },
+      { placement: "public" },
+    ),
+  );
+  rejected(
+    command(f, owner, "commission.respond", stale, { decision: "confirm" }),
+    "GAIA_SOCIETY_CONFLICT",
+  );
+  assert.deepEqual(funds(), [175, 425]);
+});
+
+test("Competing payments cannot overdraw, refill keeps rejected receipts and a fresh request can settle", async (t) => {
+  const f = fixture(t);
+  const terms = { kind: "coins", amount: 250 };
+  const d = order(f, terms);
+  const confirm = {
+    action: "commission.respond",
+    decision: "confirm",
+    requestId: "invoice",
+    target: d.target,
+    expectedVersion: d.version,
+  };
+  const send = {
+    action: "wallet.transfer",
+    recipient: other,
+    amount: 250,
+    requestId: "tip",
+  };
+  const commands = [confirm, send];
+  const results = await raceOrders(f, commands);
+  const lost = results.findIndex((row) => row.status === "rejected");
+  assert.ok(lost >= 0);
+  rejected(results[lost], "GAIA_WALLET_LOW");
+  succeeded(results[1 - lost]);
+  assert.equal(f.view(owner).personalCoins, 50);
+  if (lost === 0) {
+    assert.equal(f.view(owner).commissions[0].ready, false);
+    assert.equal(f.view(guest).commissions[0].ready, true);
+    assert.ok(f.view(guest).items.some((row) => row.id === d.itemId));
+  }
+  const winner = lost === 0 ? other : guest;
+  succeeded(
+    f.act(winner, "wallet.transfer", { recipient: owner, amount: 200 }),
+  );
+  const retry = commands[lost];
+  assert.deepEqual(f.act(owner, retry.action, retry), results[lost]);
+  succeeded(f.act(owner, retry.action, { ...retry, requestId: "again" }));
+  assert.equal(f.view(owner).personalCoins, 0);
+  assert.equal(f.view(guest).personalCoins + f.view(other).personalCoins, 900);
+  assert.equal(f.view(owner).commissions[0].status, "fulfilled");
+});

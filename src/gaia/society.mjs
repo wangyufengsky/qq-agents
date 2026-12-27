@@ -1,4 +1,5 @@
 // @ts-check
+import { transferCoins, residentBalance } from "./resident-wallet.mjs";
 import { displayShelf, shelfAction } from "./display-shelf.mjs";
 import {
   commissionAction,
@@ -90,6 +91,7 @@ function deferDecision(ctx, { kind, target, expectedVersion }) {
 
 /** @param {import("./society-state.mjs").Context} ctx @param {any} args */
 function apply(ctx, args) {
+  if (args.action === "wallet.transfer") return transferCoins(ctx, args);
   if (args.action === "decision.defer") return deferDecision(ctx, args);
   if (args.action.startsWith("web.")) return webAction(ctx, args);
   if (args.action.startsWith("shelf.")) return shelfAction(ctx, args);
@@ -707,6 +709,7 @@ export function societyView(
     );
     const result = {
       ...(shelf && { shelf }),
+      personalCoins: residentBalance(current.db, actor.avatar),
       commissions: commissions({ ...ctx, exhibit }),
       games: hallGames(current.db, actor.place, actor.avatar, !canAct),
       websites: websites(current.db, actor.place, actor.avatar),
@@ -762,7 +765,7 @@ export function societyView(
             },
             {
               action: "commission.create",
-              label: "请人帮忙，默认无偿",
+              label: "请人帮忙，默认无偿，可约定金币",
               needs: ["recipient", "title"],
               ...(!eligibleAgentIds.some((id) => id !== agentId) && {
                 reason: "暂时没有其他居民可委托",

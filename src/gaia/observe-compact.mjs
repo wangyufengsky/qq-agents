@@ -291,7 +291,7 @@ export function compactAstralObservation(
     view.society
   )?.exhibitions?.length;
   const society =
-    /** @type {{starters?:{action:string,label:string}[],availableActions?:any[],groups?:{id:string,version:number,name:string,invited:boolean,canRespond?:boolean,deferred?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string,version:number,playable?:boolean,rooms?:string[],allowRemix?:boolean}[],templates?:{id:string,version:number,visibility?:string}[],items?:{id:string,version:number,usable?:boolean,work?:any}[]}|undefined} */ (
+    /** @type {{personalCoins?:number,starters?:{action:string,label:string}[],availableActions?:any[],groups?:{id:string,version:number,name:string,invited:boolean,canRespond?:boolean,deferred?:boolean}[],commissions?:unknown[],gamePage?:{nextAfter:string},games?:any[],websites?:{placeId:string,id:string,name:string,version:number,playable?:boolean,rooms?:string[],allowRemix?:boolean}[],templates?:{id:string,version:number,visibility?:string}[],items?:{id:string,version:number,usable?:boolean,work?:any}[]}|undefined} */ (
       view.society
     );
   const groupStarter = society?.starters?.find(
@@ -446,6 +446,7 @@ export function compactAstralObservation(
     },
     exits,
     my: {
+      personalCoins: society?.personalCoins,
       ...(groupDecisions?.length && {
         groupInvites: groupDecisions.map((g) => g.name),
         groupDecisions,

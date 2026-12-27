@@ -41,6 +41,7 @@ export function habitatClientView(runtime, agentId, itemAfter) {
       runtime.config.agents.find((/** @type {any} */ a) => a.id === c.peer)
         ?.name ?? c.peer,
     exchange: c.exchange.kind,
+    ...(c.exchange.kind === "coins" && { price: c.exchange.amount }),
   }));
   // This view may include actions in nested menus. Drop only private drafts
   // and keep unrelated structured parameters intact.
@@ -122,12 +123,28 @@ export function habitatClientView(runtime, agentId, itemAfter) {
     };
   });
   const games = view.society.games.map(gameSummary);
+  const wallet = runtime.gaia.walletFor(agentId);
+  const recentCoins = wallet.entries
+    .slice(0, 5)
+    .map((/** @type {any} */ entry) => ({
+      kind: entry.kind,
+      delta: entry.delta,
+      balance: entry.balance,
+      ...(entry.peer && {
+        peerName:
+          runtime.config.agents.find(
+            (/** @type {any} */ a) => a.id === entry.peer,
+          )?.name ?? entry.peer,
+      }),
+    }));
   return {
     available: true,
     view: withoutDrafts({
       ...view,
       society: {
         ...view.society,
+        personalCoins: wallet.balance,
+        recentCoins,
         exhibitions,
         games,
         commissions,

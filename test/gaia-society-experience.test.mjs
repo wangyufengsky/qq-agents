@@ -2348,3 +2348,92 @@ test("two pending observation encodings keep independent delivery evidence", asy
   await inlineGaia(runtime, chat, { detail: "l0" });
   assert.equal(chat.toolCalls.at(-1).gaia, undefined);
 });
+
+test("Subject and world discover prices, transfer and read only their own paginated wallet", async (t) => {
+  const { runtime, store } = fixture(t, {
+    cfg: configuration(),
+    clock: () => new Date(100),
+  });
+  runtime.initializeRuntime();
+  const a = context(runtime, first, "@subject"),
+    b = context(runtime, second, "@world");
+  for (const ctx of [a, b]) {
+    const { tools } = scopedCatalog(runtime, ctx, {
+      names: ["gaia_act", "gaia_observe", "gaia_action_status"],
+    });
+    assert.match(tools[0].description, /wallet.transfer.*kind:coins/);
+    assert.match(tools[1].description, /wallet=true/);
+    assert.match(tools[2].description, /payment.balanceAfter/);
+    const branch = (action) =>
+      scopedCatalog(runtime, ctx, { names: ["gaia_act"], action }).tools[0]
+        .inputSchema.oneOf[0];
+    assert.equal(branch("wallet.transfer").properties.amount.type, "integer");
+    assert.ok(
+      branch("commission.create").properties.exchange.oneOf.some(
+        (x) => x.properties.kind.const === "coins",
+      ),
+    );
+    assert.equal(
+      (await inlineGaia(runtime, ctx, { detail: "l0" })).my.personalCoins,
+      300,
+    );
+  }
+  const diary = store
+    .bind(first)
+    .diaryWrite({ title: "个人日记", body: "阳光晒在窗台上。" }, "ai-diary", {
+      conversation: "@subject",
+    });
+  await runtime.callModelTool(a, "memory_read", { id: diary.id });
+  const send = {
+    requestId: "pay",
+    action: "wallet.transfer",
+    amount: 10,
+    recipient: second,
+  };
+  const result = await inlineGaia(runtime, a, send, "gaia_act");
+  assert.equal(result.payment.balanceAfter, 290);
+  assert.deepEqual(
+    (
+      await inlineGaia(
+        runtime,
+        a,
+        { requestId: send.requestId },
+        "gaia_action_status",
+      )
+    ).payment,
+    result.payment,
+  );
+  const entries = await inlineGaia(runtime, b, { wallet: true });
+  assert.equal(entries.balance, 310);
+  assert.equal(entries.entries[0].peer, first);
+  assert.equal(entries.entries[0].delta, 10);
+  for (let i = 0; i < 10; i++)
+    runtime.gaia.societyActFor(first, { ...send, requestId: "repeat-" + i });
+  const page = await inlineGaia(runtime, b, { wallet: true });
+  assert.equal(page.entries.length, 10);
+  assert.equal(page.balance, 410);
+  const last = await inlineGaia(runtime, b, page.next);
+  assert.deepEqual(last.entries, entries.entries);
+  assert.equal(last.next, undefined);
+  const stranger = context(runtime, bystander);
+  const own = await inlineGaia(runtime, stranger, { wallet: true });
+  assert.deepEqual(
+    own.entries.map((row) => row.kind),
+    ["welcome"],
+  );
+  assert.equal(own.balance, 300);
+  await assert.rejects(async () =>
+    runtime.callModelTool(stranger, "gaia_observe", {
+      wallet: true,
+      agentId: first,
+    }),
+  );
+  stranger.allowedTools = ["gaia_observe"];
+  await assert.rejects(async () =>
+    runtime.callModelTool(stranger, "gaia_act", { ...send, requestId: "deny" }),
+  );
+  assert.equal(
+    (await inlineGaia(runtime, stranger, { wallet: true })).balance,
+    300,
+  );
+});
