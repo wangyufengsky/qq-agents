@@ -35,6 +35,7 @@ function commitInputSubmission(runtime, ctx, memory) {
   if (
     !ctx.desktopRoleMailIds?.length &&
     !ctx.subjectMailOffered?.length &&
+    !ctx.workspaceFeedback?.length &&
     !ctx.desktopRoleMailWorld
   ) {
     recordInputSubmission(memory, ctx.turnId);
@@ -45,6 +46,7 @@ function commitInputSubmission(runtime, ctx, memory) {
     recordInputSubmission(memory, ctx.turnId);
     runtime.desktopRoleMailbox.acknowledge(ctx);
     runtime.subjectMail.acknowledge(ctx);
+    runtime.workspaces.feedback.acknowledge(ctx);
   });
 }
 
@@ -157,6 +159,7 @@ export function conversationExchange(
           runtime.gaiaLife.personalOpening(ctx) +
           recall +
           (mail ? "\n\n" + mail : "") +
+          runtime.workspaces.feedback.opening(ctx) +
           (ctx.projectWorkOpening.length
             ? (ctx.conversation === "@subject"
                 ? "\n\n居民私有的项目进展。只用于自己了解进度，不能自动向现场或 QQ 转述。\n"

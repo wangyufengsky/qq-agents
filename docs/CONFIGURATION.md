@@ -30,6 +30,8 @@
 
 在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）、`maxFileBytes`（默认 2 MiB，上限 20 MiB）以及 `git`（默认关闭，支持 `allowCommit`、`allowPushAndPr`、`branchPrefix`、`baseBranch`、`remote`、`auth` 与 `tokenEnv`）。
 
+工作区启用 Git 并允许主人格访问后，系统会定期查询角色通过该工作区创建的新旧 PR，向原作者送达反馈。`git.allowPushAndPr` 同时允许作者以绑定的 GitHub 账号署名回复自己的 PR。再开启 `git.allowCommit` 可在自己的协作分支同步主线、处理文本冲突。主人格收件箱开启时，新反馈可能唤醒模型。合并仍由管理员决定。
+
 在管理台左侧「共享工作区」即可浏览文件、在线编辑、查看改动历史与 diff，并在折叠的「工作区配置」中增删改目录。角色侧工具、归属规则与安全边界见[共享工作区指南](SHARED-WORKSPACE.md)。
 
 ## 聊天屏蔽词

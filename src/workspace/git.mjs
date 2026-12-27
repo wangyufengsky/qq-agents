@@ -3,8 +3,14 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { promisify } from "node:util";
-import { isSensitiveWorkspaceEntry, normalizeRelPath } from "./service.mjs";
+import { readDiscussion, discussionPage } from "./pull-feedback.mjs";
+import {
+  decodeWorkspaceText,
+  isSensitiveWorkspaceEntry,
+  normalizeRelPath,
+} from "./service.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_CHARS = 16000;
@@ -412,13 +418,19 @@ export class SharedWorkspaceGit {
    * @param {"GET" | "POST"} method
    * @param {string} endpoint
    * @param {unknown} [body]
+   * @param {string} [credential]
    */
-  async #githubRequest(gitConfig, method, endpoint, body) {
-    const token = await this.#credential(gitConfig);
+  async #githubRequest(gitConfig, method, endpoint, body, credential) {
+    const token = credential ?? (await this.#credential(gitConfig));
     const url = new URL(endpoint, GH_API_ORIGIN);
     if (url.origin !== GH_API_ORIGIN)
       throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
     const fetchFn = this.runtime.workspaceGithubFetch || fetch;
+    // A lost response or a failed gateway cannot rule out an already published reply.
+    const uncertain =
+      method === "POST" && /\/(comments|replies)$/.test(endpoint)
+        ? "WORKSPACE_GIT_REPLY_UNCONFIRMED"
+        : "WORKSPACE_GIT_PR_FAILED";
     let response;
     try {
       response = await fetchFn(url.href, {
@@ -435,7 +447,7 @@ export class SharedWorkspaceGit {
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
     } catch (error) {
-      throw Error("WORKSPACE_GIT_PR_FAILED", { cause: error });
+      throw Error(uncertain, { cause: error });
     }
     /** @type {any} */
     let payload;
@@ -445,6 +457,7 @@ export class SharedWorkspaceGit {
       payload = null;
     }
     if (!response.ok) {
+      if (response.status >= 500) throw Error(uncertain);
       if (response.status === 401 || response.status === 403) {
         throw Error("WORKSPACE_GIT_AUTH_UNAVAILABLE");
       }
@@ -473,6 +486,324 @@ export class SharedWorkspaceGit {
     return payload;
   }
 
+  /** Use the same fixed GitHub origin for fetch and non-forced push.
+   * @param {import("./policy.mjs").WorkspaceGitConfig} config */
+  async #networkOptions(config) {
+    const token = await this.#credential(config);
+    const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+    return {
+      network: true,
+      env: {
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
+        GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+      },
+    };
+  }
+
+  /** Keep the shared checkout usable while the author considers a resolution.
+   * @param {{ws:import("./policy.mjs").SharedWorkspaceConfig,actor:any,cwd:string,baseBranch:string,pr:any,repository:string,get:(path:string)=>Promise<any>,payload:any,finish:Function}} input
+   */
+  async #syncPull({
+    ws,
+    actor,
+    cwd,
+    baseBranch,
+    pr,
+    repository,
+    get,
+    payload,
+    finish,
+  }) {
+    const branch = pr.head.ref;
+    const info = {
+      action: "pr_sync",
+      workspaceId: ws.id,
+      number: pr.number,
+      branch,
+      baseBranch,
+    };
+    if (
+      pr.state !== "open" ||
+      pr.merged ||
+      pr.base.ref !== baseBranch ||
+      !/^[0-9a-f]{40}$/.test(pr.head.sha)
+    )
+      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    assertAgentBranch(ws, actor.id, branch, baseBranch);
+    if ((await this.#currentBranch(cwd)) !== branch)
+      return {
+        ...info,
+        status: "switch_branch",
+        slug: branch.split("/").at(-1),
+        notice: "先用 branch 切回自己的 PR 分支。",
+      };
+    const head = (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    const dirty = async () =>
+      Boolean(
+        (await this.#git(cwd, ["status", "--porcelain", "-z", "-uall"])).stdout,
+      );
+    if (await dirty())
+      return {
+        ...info,
+        status: "dirty",
+        notice:
+          "工作区有未提交改动，请先核对归属、保存自己的修改，保留协作者的工作。",
+      };
+    if (
+      !(
+        await this.#git(
+          cwd,
+          ["merge-base", "--is-ancestor", pr.head.sha, head],
+          { allowFailure: true },
+        )
+      ).ok
+    )
+      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    // A pull's base.sha can still point at the commit from when it was opened.
+    const base = (await get(`branches/${encodeURIComponent(baseBranch)}`))
+      ?.commit?.sha;
+    if (!/^[0-9a-f]{40}$/.test(base)) throw Error("WORKSPACE_GIT_PR_FAILED");
+    if (
+      !(
+        await this.#git(cwd, ["cat-file", "-e", `${base}^{commit}`], {
+          allowFailure: true,
+        })
+      ).ok
+    )
+      await this.#git(
+        cwd,
+        [
+          "fetch",
+          "--no-tags",
+          "--no-recurse-submodules",
+          "--no-write-fetch-head",
+          `https://github.com/${repository}.git`,
+          `refs/heads/${baseBranch}`,
+        ],
+        await this.#networkOptions(ws.git),
+      );
+    if (
+      (
+        await this.#git(cwd, ["merge-base", "--is-ancestor", base, head], {
+          allowFailure: true,
+        })
+      ).ok
+    )
+      return { ...info, status: "up_to_date", commit: head };
+
+    const merged = await this.#git(
+      cwd,
+      [
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--no-messages",
+        "-z",
+        head,
+        base,
+      ],
+      { allowFailure: true },
+    );
+    const [initial, ...paths] = merged.stdout.split("\0").filter(Boolean);
+    if (
+      !/^[0-9a-f]{40}$/.test(initial) ||
+      (!merged.ok && (merged.code !== 1 || !paths.length))
+    )
+      throw Error("WORKSPACE_GIT_COMMAND_FAILED");
+    const preview = fingerprintOf({ head, base, paths });
+    const resolutions = new Map(
+      (payload.resolutions ?? []).map(
+        (/** @type {{path:string,text:string}} */ item) => [
+          item.path,
+          item.text,
+        ],
+      ),
+    );
+    if (
+      payload.resolutions &&
+      (payload.preview !== preview ||
+        resolutions.size !== paths.length ||
+        !paths.every((p) => resolutions.has(p)))
+    )
+      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+
+    let tree = initial;
+    if (paths.length) {
+      const conflicts = [];
+      let remaining = MAX_DIFF_CHARS;
+      for (const p of paths) {
+        normalizeRelPath(p);
+        const entry = (
+          await this.#git(cwd, [
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            tree,
+            "--",
+            p,
+          ])
+        ).stdout;
+        const file = /^(100644|100755) blob ([a-f0-9]{40})\t/.exec(entry);
+        if (!file) throw Error("WORKSPACE_PATH_DENIED");
+        const text = (await this.#git(cwd, ["cat-file", "blob", file[2]]))
+          .stdout;
+        if (
+          !decodeWorkspaceText(p, Buffer.from(text)).isText ||
+          text.includes("\uFFFD") ||
+          Buffer.byteLength(text) > ws.maxFileBytes
+        )
+          throw Error("WORKSPACE_PATH_DENIED");
+        if (!payload.resolutions && text.length > remaining)
+          return {
+            ...info,
+            status: "needs_admin",
+            notice: "冲突内容超出可完整展示的范围，请管理员协助。",
+          };
+        remaining -= text.length;
+        conflicts.push({ path: p, mode: file[1], text });
+      }
+      if (!payload.resolutions)
+        return {
+          ...info,
+          status: "conflict",
+          preview,
+          conflicts,
+          notice:
+            "工作区未改动。冲突标记上方是自己的内容，下方是主线。可自行取舍，重用 pr_sync 和 preview，传 resolutions 数组，每项包含 path 和解决后完整 text。",
+        };
+      // Resolve only the files reported by merge-tree. Never stage other collaborators' edits.
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qq-pr-"));
+      try {
+        const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
+        await this.#git(cwd, ["read-tree", tree], { env });
+        for (const file of conflicts) {
+          const text = String(resolutions.get(file.path));
+          if (
+            Buffer.byteLength(text) > ws.maxFileBytes ||
+            text.includes("\0") ||
+            /^(<<<<<<< |>>>>>>> )/m.test(text)
+          )
+            throw Error("INVALID_REQUEST");
+          this.runtime.assertSafeOutput(actor.ctx, text);
+          const tempFile = path.join(tmp, "resolution");
+          fs.writeFileSync(tempFile, text, { mode: 0o600 });
+          const blob = (
+            await this.#git(cwd, [
+              "hash-object",
+              "-w",
+              "--no-filters",
+              tempFile,
+            ])
+          ).stdout.trim();
+          await this.#git(
+            cwd,
+            ["update-index", "--cacheinfo", file.mode, blob, file.path],
+            { env },
+          );
+        }
+        tree = (await this.#git(cwd, ["write-tree"], { env })).stdout.trim();
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+    const commit = (
+      await this.#git(cwd, [
+        "-c",
+        `user.name=${actor.name}`,
+        "-c",
+        `user.email=${actor.id}@workspace.local`,
+        "commit-tree",
+        tree,
+        "-p",
+        head,
+        "-p",
+        base,
+        "-m",
+        `Sync ${baseBranch} into ${branch}`,
+      ])
+    ).stdout.trim();
+    if (
+      (await this.#currentBranch(cwd)) !== branch ||
+      (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim() !== head ||
+      (await dirty())
+    )
+      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    this.runtime.assertActive(actor.ctx);
+    await this.#git(cwd, [
+      "-c",
+      "merge.autoStash=false",
+      "merge",
+      "--ff-only",
+      "--no-edit",
+      commit,
+    ]);
+    return finish(
+      {
+        ...info,
+        status: "synced",
+        commit,
+        notice: "已在自己的本地分支同步，请检查后自行决定是否 push 更新原 PR。",
+      },
+      {
+        relPath: `PR#${pr.number}`,
+        action: "git_pr_sync",
+        summary: `向 ${branch} 同步 ${baseBranch}`,
+      },
+    );
+  }
+
+  /** @param {import("./policy.mjs").SharedWorkspaceConfig} ws @param {string} repository @param {number} number */
+  async #pull(ws, repository, number) {
+    const token = await this.#credential(ws.git);
+    /** @param {string} endpoint */
+    const get = (endpoint) =>
+      this.#githubRequest(
+        ws.git,
+        "GET",
+        `/repos/${repository}/${endpoint}`,
+        undefined,
+        token,
+      );
+    const pr = await get(`pulls/${number}`);
+    if (pr?.number !== number || !["open", "closed"].includes(pr.state))
+      throw Error("WORKSPACE_GIT_PR_FAILED");
+    return { pr, get, repository };
+  }
+
+  /** @param {import("./policy.mjs").SharedWorkspaceConfig} ws @param {string} repository
+   * @param {import("./pull-feedback.mjs").Submission} sub */
+  async #ownedPull(ws, repository, sub) {
+    if (
+      sub.repository &&
+      sub.repository.toLowerCase() !== repository.toLowerCase()
+    )
+      throw Error("WORKSPACE_GIT_PR_NOT_OWNED");
+    const result = await this.#pull(ws, repository, sub.number);
+    const { pr } = result;
+    if (
+      !pr.head?.ref ||
+      (sub.head && sub.head !== pr.head.ref) ||
+      pr.head.repo?.full_name?.toLowerCase() !== repository.toLowerCase()
+    )
+      throw Error("WORKSPACE_GIT_PR_NOT_OWNED");
+    assertAgentBranch(ws, sub.agentId, pr.head.ref, pr.base?.ref);
+    return result;
+  }
+
+  /** @param {import("./policy.mjs").SharedWorkspaceConfig} ws @param {import("./pull-feedback.mjs").Submission} sub */
+  async pollPull(ws, sub) {
+    const root = await this.#assertRepoRoot(ws);
+    const { github } = await this.#remoteInfo(root.realPath, ws);
+    if (!github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
+    const { pr, get, repository } = await this.#ownedPull(
+      ws,
+      github.fullName,
+      sub,
+    );
+    return { pr, repository, ...(await readDiscussion(get, pr)) };
+  }
+
   /**
    * Filters a `git diff` response so sensitive files never appear in output.
    * @param {string} cwd
@@ -497,7 +828,7 @@ export class SharedWorkspaceGit {
    * @param {import("./service.mjs").WorkspaceCaller} actor
    * @param {string} workspaceId
    * @param {{
-   *   kind: "status" | "diff" | "log" | "show" | "branches" | "pr_list" | "pr_view",
+   *   kind: "status" | "diff" | "log" | "show" | "branches" | "pr_list" | "pr_view" | "pr_inbox",
    *   ref?: string,
    *   staged?: boolean,
    *   againstBase?: boolean,
@@ -702,6 +1033,15 @@ export class SharedWorkspaceGit {
       };
     }
 
+    if (input.kind === "pr_inbox") {
+      if (actor.type !== "agent" || !remote.github)
+        throw Error("WORKSPACE_ACCESS_DENIED");
+      return {
+        workspaceId: ws.id,
+        kind: input.kind,
+        ...this.workspaces.feedback.list(ws, actor.id, input),
+      };
+    }
     if (input.kind === "pr_list") {
       if (!remote.github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
       const state = input.state || "open";
@@ -723,6 +1063,7 @@ export class SharedWorkspaceGit {
         number: pr.number,
         title: pr.title,
         state: pr.state,
+        merged: Boolean(pr.merged_at),
         draft: Boolean(pr.draft),
         url: pr.html_url,
         head: pr.head?.ref ?? "",
@@ -744,11 +1085,8 @@ export class SharedWorkspaceGit {
       const num = input.pullNumber;
       if (!Number.isSafeInteger(num) || !num || num < 1)
         throw Error("INVALID_REQUEST");
-      const pr = await this.#githubRequest(
-        ws.git,
-        "GET",
-        `/repos/${remote.github.owner}/${remote.github.repo}/pulls/${num}`,
-      );
+      const { pr, get } = await this.#pull(ws, remote.github.fullName, num);
+      const { feedback, unavailable } = await readDiscussion(get, pr);
       const bodyBound = boundText(String(pr.body || ""), 8000);
       return {
         workspaceId: ws.id,
@@ -760,6 +1098,17 @@ export class SharedWorkspaceGit {
         bodyTruncated: bodyBound.truncated,
         state: pr.state,
         merged: Boolean(pr.merged),
+        mergedAt: pr.merged_at,
+        closedAt: pr.closed_at,
+        mergeable: pr.mergeable ?? null,
+        conflict:
+          pr.state !== "open"
+            ? false
+            : pr.mergeable == null
+              ? null
+              : !pr.mergeable,
+        ...discussionPage(feedback, input.offset, input.limit),
+        unavailable,
         draft: Boolean(pr.draft),
         url: pr.html_url,
         head: pr.head?.ref ?? "",
@@ -782,7 +1131,12 @@ export class SharedWorkspaceGit {
     if (actor.type !== "agent") throw Error("WORKSPACE_ACCESS_DENIED");
     const ws = this.workspaces.resolveWorkspace(actor, workspaceId);
     if (!ws.git?.enabled) throw Error("WORKSPACE_GIT_DISABLED");
-    const { requestId, ...payload } = input;
+    const {
+      requestId = ["pr_create", "pr_reply"].includes(input.action)
+        ? randomUUID()
+        : undefined,
+      ...payload
+    } = input;
     const actorKey = `agent:${actor.id}`;
     const fingerprint = fingerprintOf({
       workspaceId: ws.id,
@@ -1001,19 +1355,12 @@ export class SharedWorkspaceGit {
           }
           const refspec = `refs/heads/${branch}:refs/heads/${branch}`;
           if (remote.github) {
-            const token = await this.#credential(ws.git);
-            const basic = Buffer.from(`x-access-token:${token}`).toString(
-              "base64",
+            const pushUrl = `https://github.com/${remote.github.fullName}.git`;
+            await this.#git(
+              cwd,
+              ["push", pushUrl, refspec],
+              await this.#networkOptions(ws.git),
             );
-            const pushUrl = `https://github.com/${remote.github.owner}/${remote.github.repo}.git`;
-            await this.#git(cwd, ["push", pushUrl, refspec], {
-              network: true,
-              env: {
-                GIT_CONFIG_COUNT: "1",
-                GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
-                GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
-              },
-            });
             // Track the pushed remote ref locally without persisting any credential in git config.
             const head = await this.#git(
               cwd,
@@ -1068,6 +1415,81 @@ export class SharedWorkspaceGit {
           );
         }
 
+        if (payload.action === "pr_reply" || payload.action === "pr_sync") {
+          if (!ws.git.allowPushAndPr)
+            throw Error("WORKSPACE_GIT_PUSH_DISABLED");
+          const num = payload.pullNumber;
+          const sub = this.workspaces.feedback
+            .submissions(ws.id, actor.id)
+            .find((row) => row.number === num);
+          if (!sub) throw Error("WORKSPACE_GIT_PR_NOT_OWNED");
+          const { github } = await this.#remoteInfo(cwd, ws);
+          if (!github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
+          const { pr, get, repository } = await this.#ownedPull(
+            ws,
+            github.fullName,
+            sub,
+          );
+          if (payload.action === "pr_sync") {
+            if (!ws.git.allowCommit)
+              throw Error("WORKSPACE_GIT_CONTRIBUTE_DISABLED");
+            return this.#syncPull({
+              ws,
+              actor,
+              cwd,
+              baseBranch,
+              pr,
+              repository,
+              get,
+              payload,
+              finish,
+            });
+          }
+          let endpoint = `issues/${num}/comments`;
+          const type = payload.replyTo ? "inline" : "comment";
+          if (payload.replyTo) {
+            const { feedback, unavailable } = await readDiscussion(
+              get,
+              pr,
+              true,
+            );
+            if (unavailable.includes("inline"))
+              throw Error("WORKSPACE_GIT_PR_FAILED");
+            const target = feedback.find(
+              (item) => item.type === "inline" && item.id === payload.replyTo,
+            );
+            if (!target) throw Error("RECORD_NOT_FOUND");
+            endpoint = `pulls/${num}/comments/${target.replyTo}/replies`;
+          }
+          const body = `${payload.body}\n\n— ${actor.name} (\`${actor.id}\`)`;
+          this.runtime.assertSafeOutput(actor.ctx, body);
+          this.runtime.assertActive(actor.ctx);
+          const reply = await this.#githubRequest(
+            ws.git,
+            "POST",
+            `/repos/${repository}/${endpoint}`,
+            { body },
+          );
+          if (!Number.isSafeInteger(reply?.id))
+            throw Error("WORKSPACE_GIT_REPLY_UNCONFIRMED");
+          return finish(
+            {
+              workspaceId: ws.id,
+              action: "pr_reply",
+              repository,
+              number: num,
+              commentId: reply.id,
+              type,
+              url: reply.html_url,
+            },
+            {
+              relPath: `PR#${num}`,
+              action: "git_pr_reply",
+              summary: `回复 PR #${num}`,
+            },
+          );
+        }
+
         if (payload.action === "pr_create") {
           if (!ws.git.allowPushAndPr)
             throw Error("WORKSPACE_GIT_PUSH_DISABLED");
@@ -1105,7 +1527,8 @@ export class SharedWorkspaceGit {
               base: baseBranch,
               draft: Boolean(pr.draft),
               private: Boolean(pr.head?.repo?.private),
-              notice: "PR 已创建，等待管理员审阅和合并；角色无法自行合并 PR。",
+              notice:
+                "PR 已创建，等待管理员审阅和合并。可用 pr_view 看反馈、pr_reply 回复，向原分支 push 继续修改。角色无法自行合并 PR。",
             },
             {
               relPath: `PR#${pr.number}`,

@@ -317,6 +317,12 @@ function safeFailure(error) {
       "No message was sent. Use a registered standard QQ face ID in segments, such as {type:'face',id:'20'} for 偷笑. Do not guess an unknown ID or use a textual [QQ表情：名称] marker as a send command.",
     REACT_ALREADY_ATTEMPTED:
       "This message and face already have a pending or unknown reaction. Do not submit the same reaction with another requestId. Inspect the original delivery receipt; waiting, rewriting the reference or starting another turn does not establish non-delivery.",
+    WORKSPACE_GIT_PR_NOT_OWNED:
+      "只能回复或同步经本工作区创建、属于自己的 PR。请核对工作区和编号。",
+    WORKSPACE_GIT_REPLY_UNCONFIRMED:
+      "回复可能已发表。先用 pr_view 查看，不要重复发送。",
+    WORKSPACE_GIT_SYNC_REQUIRED:
+      "请用 pr_view 和 status 核对开放状态及分支。主线或冲突预览有变化时重新调用 pr_sync，若远端分支已分叉请管理员协助。",
     PROFILE_UPDATE_UNCONFIRMED:
       "An earlier change of this profile field is still pending or unknown and may already be visible. Do not submit it again with another requestId; the administrator reconciles it in the console.",
     PROFILE_ORDINARY_TURN_REQUIRED:

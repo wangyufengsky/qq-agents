@@ -199,7 +199,8 @@ async function api(url, data, method, signal, request = fetch) {
         WORKSPACE_GIT_DISABLED: "该共享工作区未开启 Git 协作。",
         WORKSPACE_GIT_NOT_REPO: "共享目录本身不是独立的 Git 仓库根目录。",
         WORKSPACE_GIT_CONTRIBUTE_DISABLED: "该共享工作区未允许角色提交更改。",
-        WORKSPACE_GIT_PUSH_DISABLED: "该共享工作区未允许角色推送或创建 PR。",
+        WORKSPACE_GIT_PUSH_DISABLED:
+          "该共享工作区未允许角色推送、创建或回复 PR。",
         WORKSPACE_GIT_BRANCH_DENIED: "角色只能在自己的协作分支前缀下操作。",
         WORKSPACE_GIT_DEFAULT_BRANCH_PROTECTED:
           "不允许直接提交或推送到默认分支（main/master）。",

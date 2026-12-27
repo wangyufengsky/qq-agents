@@ -41,6 +41,19 @@ export function initializeWorkspaceTables(db) {
       ON shared_workspace_edits(workspace_id, seq DESC);
     CREATE INDEX IF NOT EXISTS shared_workspace_edits_ws_path_seq
       ON shared_workspace_edits(workspace_id, rel_path, seq DESC);
+    CREATE TABLE IF NOT EXISTS shared_workspace_pr_feedback(
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      edit_id TEXT NOT NULL,
+      scope TEXT NOT NULL,
+      source TEXT NOT NULL,
+      revision TEXT NOT NULL,
+      message_json TEXT NOT NULL,
+      received_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS shared_workspace_pr_revisions
+      ON shared_workspace_pr_feedback(edit_id,scope,source,seq DESC);
+    CREATE INDEX IF NOT EXISTS shared_workspace_pr_pending
+      ON shared_workspace_pr_feedback(seq) WHERE received_at IS NULL;
     CREATE TABLE IF NOT EXISTS shared_workspace_receipts(
       workspace_id TEXT NOT NULL,
       actor_key TEXT NOT NULL,
