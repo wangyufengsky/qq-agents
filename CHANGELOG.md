@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 共享工作区新增 Git 分支提交与 GitHub PR 协作
+### 共享工作区新增 Git 分支提交与 GitHub PR 协作（[#638](https://github.com/wangyufengsky/qq-agents/pull/638)）
 
 - **按工作区配置 Git 与认证**：`sharedWorkspaces[].git` 新增 `enabled`（默认 `false`）、`allowCommit`（默认 `true`）、`allowPushAndPr`（默认 `false`）、`branchPrefix`（默认 `collab/`）、`baseBranch`、`remote`（默认 `origin`）、`auth`（`token` / `gh`）与 `tokenEnv`（默认 `QQ_GITHUB_WORKSPACE_TOKEN`）。权限变更纳入 `configImpact`，支持私有仓库。
 - **分支隔离协作工具**：新增 `workspace_git_read`（`status` / `diff` / `log` / `show` / `branches` / `pr_list` / `pr_view`）和 `workspace_git_contribute`（`branch` / `commit` / `push` / `pr_create`）。角色只能在 `<branchPrefix><agentId>/<slug>` 分支提交、非强制推送和创建 PR；禁止直推默认分支、操作他人分支或自行合并 PR。执行 Git 强制禁用仓库 hooks 与 `protocol.file` 子传输，推送凭据仅经环境变量临时注入请求头，提交和 PR 均经过凭据拦截并写入编辑历史。
