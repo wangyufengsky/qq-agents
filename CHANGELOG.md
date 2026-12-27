@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 修复管理台共享工作区静态脚本与样式未放行导致页面报错
+### 修复管理台共享工作区静态脚本与样式未放行导致页面报错（[#639](https://github.com/wangyufengsky/qq-agents/pull/639)）
 
 - 在 `src/server.mjs` 的管理台静态资源放行列表补齐 `/workspaces-ui.js` 与 `/workspaces.css`，修复切换至「共享工作区」页面时因脚本返回 `401` 导致 `renderWorkspaces is not defined` 的问题。
 - 在 `test/shared-workspace.test.mjs` 新增 `public/index.html` 全部本地静态资源免鉴权 200 回归校验，以及 Chromium 打开管理台「共享工作区」页面的端到端渲染测试。
