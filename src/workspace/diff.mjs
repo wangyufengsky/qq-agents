@@ -88,7 +88,7 @@ export function unifiedDiff(
   const ops = [];
   for (let k = 0; k < prefix; k++) ops.push({ type: "equal", line: a[k] });
   if (midA.length * midB.length <= 400_000) {
-    ops.push(...lcsOps(midA, midB));
+    for (const op of lcsOps(midA, midB)) ops.push(op);
   } else {
     for (const line of midA) ops.push({ type: "del", line });
     for (const line of midB) ops.push({ type: "add", line });
@@ -164,7 +164,7 @@ export function unifiedDiff(
     out.push(
       `@@ -${hunkOldStart},${hunkOldLen} +${hunkNewStart},${hunkNewLen} @@`,
     );
-    out.push(...body);
+    for (const line of body) out.push(line);
   }
 
   const text = out.join("\n");

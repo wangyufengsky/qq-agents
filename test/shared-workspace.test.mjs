@@ -11,6 +11,7 @@ import { dispatchTool } from "../src/tools/index.mjs";
 import { safeToolFailure } from "../src/tools/errors.mjs";
 import { toolAvailable } from "../src/tools/catalog.mjs";
 import { WORKSPACE_TOOLS } from "../src/workspace/policy.mjs";
+import { unifiedDiff } from "../src/workspace/diff.mjs";
 import { FileStore } from "../src/tools/files.mjs";
 import { config, fixture, temp } from "./helpers.mjs";
 
@@ -688,4 +689,104 @@ test("admin HTTP API requires auth and supports tree, read, write, conflict, del
   assert.equal(delRes.status, 200);
   const del = await delRes.json();
   assert.equal(del.removed, true);
+});
+
+test("unifiedDiff handles >130k lines without argument overflow and create persists history", async (t) => {
+  const manyNewlines = "\n".repeat(135000);
+  const diff = unifiedDiff("", manyNewlines, { maxChars: 4000 });
+  assert.ok(diff.length > 0 && diff.length <= 4000);
+
+  const { runtime } = makeFixtureWithWorkspace(t);
+  const ctx = runtime.makeContext("agent-0", "@subject");
+  const created = await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "create",
+    workspaceId: "studio",
+    path: "many-lines.txt",
+    text: manyNewlines,
+    requestId: "many-lines-1",
+  });
+  assert.equal(created.bytes, manyNewlines.length);
+  const hist = await dispatchTool(runtime, ctx, "workspace_history", {
+    workspaceId: "studio",
+    path: "many-lines.txt",
+  });
+  assert.equal(hist.total, 1);
+  assert.equal(hist.items[0].action, "create");
+});
+
+test("rename reconciles stale destination DB state after out-of-band file or directory removal", async (t) => {
+  const { runtime, wsDir } = makeFixtureWithWorkspace(t);
+  const ctx = runtime.makeContext("agent-0", "@subject");
+
+  await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "create",
+    workspaceId: "studio",
+    path: "old-a.txt",
+    text: "alpha",
+  });
+  await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "create",
+    workspaceId: "studio",
+    path: "old-b.txt",
+    text: "beta",
+  });
+  fs.unlinkSync(path.join(wsDir, "old-b.txt"));
+
+  const renamed = await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "rename",
+    workspaceId: "studio",
+    path: "old-a.txt",
+    toPath: "old-b.txt",
+    requestId: "rename-stale-file-1",
+  });
+  assert.equal(renamed.toPath, "old-b.txt");
+  const replayed = await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "rename",
+    workspaceId: "studio",
+    path: "old-a.txt",
+    toPath: "old-b.txt",
+    requestId: "rename-stale-file-1",
+  });
+  assert.equal(replayed.replayed, true);
+  assert.equal(fs.readFileSync(path.join(wsDir, "old-b.txt"), "utf8"), "alpha");
+
+  const bHist = await dispatchTool(runtime, ctx, "workspace_history", {
+    workspaceId: "studio",
+    path: "old-b.txt",
+  });
+  assert.ok(bHist.items.some((item) => item.action === "external_delete"));
+  assert.ok(bHist.items.some((item) => item.action === "rename"));
+
+  // Directory rename over an out-of-band removed destination subtree
+  await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "create",
+    workspaceId: "studio",
+    path: "dir-a/f.txt",
+    text: "from-a",
+  });
+  await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "create",
+    workspaceId: "studio",
+    path: "dir-b/g.txt",
+    text: "from-b",
+  });
+  fs.rmSync(path.join(wsDir, "dir-b"), { recursive: true, force: true });
+
+  const dirRenamed = await dispatchTool(runtime, ctx, "workspace_write", {
+    action: "rename",
+    workspaceId: "studio",
+    path: "dir-a",
+    toPath: "dir-b",
+    requestId: "rename-stale-dir-1",
+  });
+  assert.equal(dirRenamed.toPath, "dir-b");
+  assert.equal(
+    fs.readFileSync(path.join(wsDir, "dir-b/f.txt"), "utf8"),
+    "from-a",
+  );
+  const gHist = await dispatchTool(runtime, ctx, "workspace_history", {
+    workspaceId: "studio",
+    path: "dir-b/g.txt",
+  });
+  assert.ok(gHist.items.some((item) => item.action === "external_delete"));
 });

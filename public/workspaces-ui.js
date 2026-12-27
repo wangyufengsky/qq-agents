@@ -1,6 +1,7 @@
 const wsState = {
   id: "",
   dir: "",
+  treeOffset: 0,
   file: null,
   fileText: "",
   fileOffset: 0,
@@ -121,9 +122,8 @@ function wsBreadcrumbEl(content) {
   const goDir = (dir) => () =>
     action(async () => {
       wsState.dir = dir;
-      wsState.tree = await api(
-        `/api/workspaces/tree?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.dir)}&limit=100`,
-      );
+      wsState.treeOffset = 0;
+      await wsLoadTree();
       await wsLoadHistory();
       wsPaint(content);
     });
@@ -186,9 +186,8 @@ function wsTreeEl(content) {
           ? () =>
               action(async () => {
                 wsState.dir = item.path;
-                wsState.tree = await api(
-                  `/api/workspaces/tree?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.dir)}&limit=100`,
-                );
+                wsState.treeOffset = 0;
+                await wsLoadTree();
                 await wsLoadHistory();
                 wsPaint(content);
               })
@@ -212,7 +211,42 @@ function wsTreeEl(content) {
       ]),
     );
   }
-  return list;
+  if ((tree.offset || 0) === 0 && tree.nextOffset === null) return list;
+  const frag = document.createDocumentFragment();
+  frag.append(
+    list,
+    wsEl("div", { className: "ws-pager" }, [
+      wsEl("span", { text: `共 ${tree.total ?? items.length} 项` }),
+      wsEl("div", { className: "ws-toolbar-group" }, [
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "上一页",
+          disabled: !tree.offset,
+          onclick: () =>
+            action(async () => {
+              wsState.treeOffset = Math.max(0, (tree.offset || 0) - 100);
+              await wsLoadTree();
+              wsPaint(content);
+            }),
+        }),
+        wsEl("button", {
+          type: "button",
+          className: "ghost",
+          text: "下一页",
+          disabled: tree.nextOffset === null,
+          onclick: () =>
+            action(async () => {
+              if (tree.nextOffset === null) return;
+              wsState.treeOffset = tree.nextOffset;
+              await wsLoadTree();
+              wsPaint(content);
+            }),
+        }),
+      ]),
+    ]),
+  );
+  return frag;
 }
 
 function wsViewerEl(content) {
@@ -803,6 +837,7 @@ function wsPaint(content) {
         action(async () => {
           wsState.id = e.target.value;
           wsState.dir = "";
+          wsState.treeOffset = 0;
           wsState.file = null;
           wsState.editMode = false;
           wsState.conflict = null;
@@ -942,12 +977,24 @@ function wsPaint(content) {
   content.replaceChildren(page);
 }
 
+async function wsLoadTree() {
+  const activeWs = wsState.workspaces.find((w) => w.id === wsState.id);
+  if (!activeWs?.rootValid) {
+    wsState.tree = null;
+    return;
+  }
+  wsState.tree = await api(
+    `/api/workspaces/tree?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.dir)}&offset=${wsState.treeOffset}&limit=100`,
+  );
+}
+
 async function wsLoadData() {
   const list = await api("/api/workspaces");
   wsState.workspaces = list.workspaces || [];
   if (!wsState.workspaces.some((w) => w.id === wsState.id)) {
     wsState.id = wsState.workspaces[0]?.id || "";
     wsState.dir = "";
+    wsState.treeOffset = 0;
     wsState.file = null;
     wsState.editMode = false;
     wsState.conflict = null;
@@ -958,14 +1005,7 @@ async function wsLoadData() {
     wsState.history = null;
     return;
   }
-  const activeWs = wsState.workspaces.find((w) => w.id === wsState.id);
-  if (activeWs?.rootValid) {
-    wsState.tree = await api(
-      `/api/workspaces/tree?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.dir)}&limit=100`,
-    );
-  } else {
-    wsState.tree = null;
-  }
+  await wsLoadTree();
   await wsLoadHistory();
 }
 
@@ -998,27 +1038,42 @@ async function wsOpenFile(filePath, offset = 0) {
 
 async function wsStartEdit() {
   if (!wsState.file?.isText) return;
-  let full = "";
-  let offset = 0;
-  let last = wsState.file;
-  for (let i = 0; i < 40; i++) {
-    const page = await api(
-      `/api/workspaces/read?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.file.path)}&offset=${offset}&maxChars=16000`,
-    );
-    full += page.text || "";
-    last = page;
-    if (page.nextOffset === null) break;
-    offset = page.nextOffset;
-  }
-  if (last.nextOffset !== null) {
-    notice("文件过大，暂不支持在线全文编辑。");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let full = "";
+    let offset = 0;
+    let firstEtag = null;
+    let last = wsState.file;
+    let stale = false;
+    for (let i = 0; i < 40; i++) {
+      const page = await api(
+        `/api/workspaces/read?id=${encodeURIComponent(wsState.id)}&path=${encodeURIComponent(wsState.file.path)}&offset=${offset}&maxChars=16000`,
+      );
+      if (firstEtag === null) firstEtag = page.etag;
+      else if (page.etag !== firstEtag) {
+        stale = true;
+        break;
+      }
+      full += page.text || "";
+      last = page;
+      if (page.nextOffset === null) break;
+      offset = page.nextOffset;
+    }
+    if (stale) {
+      if (attempt === 0) continue;
+      notice("文件在加载期间被他人更新，请刷新后重试编辑。");
+      return;
+    }
+    if (last.nextOffset !== null) {
+      notice("文件过大，暂不支持在线全文编辑。");
+      return;
+    }
+    wsState.file = last;
+    wsState.editDraft = full;
+    wsState.editSummary = "";
+    wsState.conflict = null;
+    wsState.editMode = true;
     return;
   }
-  wsState.file = last;
-  wsState.editDraft = full;
-  wsState.editSummary = "";
-  wsState.conflict = null;
-  wsState.editMode = true;
 }
 
 async function renderWorkspaces() {

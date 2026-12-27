@@ -1191,6 +1191,12 @@ export class SharedWorkspaceService {
             allowMissing: true,
           });
           if (toResolved.exists) throw Error("WORKSPACE_FILE_EXISTS");
+          // Reconcile any stale DB states at the destination path or subtree
+          // (e.g. files deleted out-of-band on disk) so commitEdit rename never hits PK conflicts.
+          for (const stale of this.store.listSubtreeStates(ws.id, toRel)) {
+            const staleInfo = this.#reconcileFile(ws, rootSnap, stale.rel_path);
+            if (staleInfo.exists) throw Error("WORKSPACE_FILE_EXISTS");
+          }
           if (fromResolved.stat?.isDirectory()) {
             if (isInside(fromResolved.target, toResolved.target))
               throw Error("WORKSPACE_PATH_DENIED");
