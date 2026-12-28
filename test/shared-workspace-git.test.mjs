@@ -36,7 +36,8 @@ function makeTempDir(t, prefix) {
 
 function makeGitFixture(t, gitOverrides = {}, wsOverrides = {}, options = {}) {
   const bareDir = makeTempDir(t, "qq-ws-bare-");
-  const repoDir = makeTempDir(t, "qq-ws-repo-");
+  const repoDir = path.join(makeTempDir(t, "qq-ws-repo-"), "story space");
+  fs.mkdirSync(repoDir);
   gitSync(bareDir, ["init", "--bare", "-b", "main"]);
   gitSync(repoDir, ["init", "-b", "main"]);
   fs.writeFileSync(path.join(repoDir, "README.md"), "# 初始故事\n");
@@ -1624,6 +1625,246 @@ test("all discussion pages are checked, long comments and grouped deliveries can
   assert.equal(inbox.items[0].truncated, true);
   assert.equal(inbox.items[0].id, 101);
   assert.equal(inbox.nextOffset, 8);
+});
+
+test("role worktrees isolate simultaneous edits, branches and commits from a staged local manuscript across restart", async (t) => {
+  const { runtime, repoDir, bareDir } = makeGitFixture(
+    t,
+    { roleWorktrees: true },
+    { allowDelete: true },
+  );
+  const git = (...args) => gitSync(repoDir, args);
+  const local = path.join(repoDir, "README.md");
+  const start = git("rev-parse", "HEAD");
+  fs.writeFileSync(local, "本机暂存");
+  git("add", "README.md");
+  fs.writeFileSync(local, "本机继续写");
+  const call = (id, name, input) =>
+    dispatchTool(
+      runtime,
+      runtime.makeContext(id, "@subject"),
+      "workspace_" + name,
+      { workspaceId: "story-git", ...input },
+    );
+  const authors = ["agent-0", "agent-1"];
+  const read = (id) => call(id, "read", { path: "README.md" });
+  const contribute = (id, action, extra = {}) =>
+    call(id, "git_contribute", { action, ...extra });
+  const owner = {
+    type: "administrator",
+    id: null,
+    name: "管理员",
+    conversation: "@local",
+  };
+  const adminRead = () =>
+    runtime.workspaces.readFile(owner, "story-git", "README.md");
+  assert.equal((await adminRead()).text, "本机继续写");
+  await Promise.all(
+    authors.map(async (id) => {
+      const { branch } = await contribute(id, "branch", { slug: "draft" });
+      assert.equal(branch, "collab/" + id + "/draft");
+      const initial = await read(id);
+      assert.match(initial.text, /初始故事/);
+      await call(id, "write", {
+        action: "edit",
+        path: "README.md",
+        text: "稿件 " + id,
+        baseEtag: initial.etag,
+      });
+    }),
+  );
+  runtime.workspaces = new SharedWorkspaceService(runtime);
+  for (const id of authors) {
+    const draft = await read(id);
+    assert.equal(draft.text, "稿件 " + id);
+    assert.equal(draft.lastActor.id, id);
+    const state = await call(id, "git_read", { kind: "status" });
+    assert.equal(state.roleWorktree, true);
+    assert.equal(state.branch, "collab/" + id + "/draft");
+    assert.deepEqual(
+      state.changes.map((c) => c.path),
+      ["README.md"],
+    );
+    assert.equal(JSON.stringify(state).includes(repoDir), false);
+    const listing = await call(id, "list", {});
+    assert.deepEqual(
+      listing.items.map((i) => i.etag),
+      [draft.etag],
+    );
+  }
+  const [a, b] = authors;
+  await contribute(a, "commit", { message: "first draft" });
+  await contribute(a, "push");
+  assert.equal(
+    gitSync(bareDir, ["show", "collab/agent-0/draft:README.md"]),
+    "稿件 " + a,
+  );
+  await call(b, "write", {
+    action: "rename",
+    path: "README.md",
+    toPath: "notes/new.md",
+  });
+  const moved = await call(b, "read", { path: "notes/new.md" });
+  assert.equal(moved.lastActor.id, b);
+  await call(b, "delete", { path: "notes/new.md", baseEtag: moved.etag });
+  assert.equal((await read(a)).text, "稿件 " + a);
+  assert.equal((await adminRead()).text, "本机继续写");
+  const edits = (await call(a, "history", {})).items;
+  assert.deepEqual(
+    edits
+      .filter((e) => e.action === "edit")
+      .map((e) => e.actor.id)
+      .sort(),
+    authors,
+  );
+  assert.deepEqual(
+    edits.filter((e) => e.actor.type === "administrator").map((e) => e.action),
+    ["external_create"],
+  );
+  assert.equal(git("branch", "--show-current"), "main");
+  assert.equal(git("rev-parse", "HEAD"), start);
+  assert.equal(git("show", ":README.md"), "本机暂存");
+  assert.equal(fs.readFileSync(local, "utf8"), "本机继续写");
+});
+
+test("a pre-existing directory or another checkout cannot be taken over as a role worktree", async (t) => {
+  const { runtime, repoDir } = makeGitFixture(t, { roleWorktrees: true });
+  const target = path.join(repoDir + "-worktrees", "agent-0");
+  fs.mkdirSync(target, { recursive: true });
+  const note = path.join(target, "notes.md");
+  fs.writeFileSync(note, "keep");
+  const ctx = runtime.makeContext("agent-0", "@subject");
+  const write = () =>
+    dispatchTool(runtime, ctx, "workspace_write", {
+      workspaceId: "story-git",
+      action: "create",
+      path: "new.md",
+      text: "a",
+    });
+  await assert.rejects(write(), /WORKSPACE_GIT_NOT_REPO/);
+  assert.equal(fs.readFileSync(note, "utf8"), "keep");
+  fs.renameSync(target, target + "-old");
+  gitSync(repoDir, [
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "collab/agent-1/notes",
+    target,
+    "main",
+  ]);
+  await assert.rejects(write(), /WORKSPACE_GIT_BRANCH_DENIED/);
+  assert.equal(fs.existsSync(path.join(target, "new.md")), false);
+  assert.equal(gitSync(repoDir, ["status", "--porcelain"]), "");
+});
+
+test("pre-existing PR feedback and review work after enabling role worktrees without switching the owner's branch", async (t) => {
+  const { ws, git, repoDir, pr, discussion, poll, pending, act, read, peer } =
+    await reviewFixture(t, { peerReview: true });
+  ws.git.roleWorktrees = true;
+  discussion.comments.push({ id: 9, body: "请再核对结尾" });
+  await poll();
+  assert.deepEqual(
+    pending().map((x) => x.id),
+    [9],
+  );
+  assert.equal((await read({ kind: "pr_inbox" })).items.length, 1);
+  assert.equal(
+    (await read({ kind: "pr_files", pullNumber: 7 }, peer)).items.length,
+    1,
+  );
+  assert.equal(fs.existsSync(repoDir + "-worktrees"), false);
+  assert.equal(
+    (await act({ action: "branch", slug: "draft" })).status,
+    "in_use",
+  );
+  assert.equal(git("branch", "--show-current"), pr.head.ref);
+  git("checkout", "-q", "main");
+  assert.equal(
+    (await act({ action: "branch", slug: "draft" })).branch,
+    pr.head.ref,
+  );
+  assert.equal(
+    (await act({ action: "pr_sync", pullNumber: 7 })).status,
+    "up_to_date",
+  );
+  assert.equal(git("branch", "--show-current"), "main");
+});
+
+test("one base fetch fast-forwards eligible role trees, leaves drafts and local main alone, and supports an immediate refresh", async (t) => {
+  const { runtime, repoDir, git, tick, advance, branch, status, ctx } =
+    syncFixture(t, { roleWorktrees: true });
+  const mine = path.join(repoDir + "-worktrees", "agent-0");
+  const theirs = path.join(repoDir + "-worktrees", "agent-1");
+  const peer = runtime.makeContext("agent-1", "@subject");
+  const start = git("rev-parse", "HEAD");
+  let now = Date.now();
+  runtime.now = () => now;
+  const write = (role, text) =>
+    dispatchTool(runtime, role, "workspace_write", {
+      workspaceId: "story-git",
+      action: "create",
+      path: "draft.md",
+      text,
+    });
+  const contribute = (role, action, extra) =>
+    dispatchTool(runtime, role, "workspace_git_contribute", {
+      workspaceId: "story-git",
+      action,
+      ...extra,
+    });
+  assert.equal((await status()).branch, null);
+  await write(peer, "未取分支名的草稿");
+  const first = advance("first.md");
+  await tick();
+  assert.equal(git("rev-parse", "origin/main"), first);
+  assert.equal(git("rev-parse", "main"), start);
+  assert.equal(gitSync(mine, ["rev-parse", "HEAD"]), first);
+  assert.equal(gitSync(theirs, ["rev-parse", "HEAD"]), start);
+  assert.equal((await status()).baseIncluded, true);
+  const own = await contribute(peer, "branch", { slug: "first" });
+  assert.equal(own.keptDraft, true);
+  assert.equal(gitSync(theirs, ["rev-parse", "HEAD"]), start);
+  assert.equal(
+    fs.readFileSync(path.join(theirs, "draft.md"), "utf8"),
+    "未取分支名的草稿",
+  );
+  const { commit } = await contribute(peer, "commit", {
+    message: "peer draft",
+  });
+  await branch("polish");
+  const second = advance("second.md");
+  now += 180000;
+  await tick();
+  assert.equal(gitSync(mine, ["rev-parse", "HEAD"]), second);
+  assert.equal(gitSync(theirs, ["rev-parse", "HEAD"]), commit);
+  const latest = advance("merged.md");
+  assert.equal((await branch("polish")).fastForwarded, true);
+  assert.equal(gitSync(mine, ["rev-parse", "HEAD"]), latest);
+  const diff = await dispatchTool(runtime, ctx, "workspace_git_read", {
+    workspaceId: "story-git",
+    kind: "diff",
+    againstBase: true,
+  });
+  assert.equal(diff.diff, "");
+  await write(ctx, "继续修改");
+  const last = advance("later.md");
+  assert.equal((await branch("next")).status, "dirty");
+  assert.equal((await status()).baseIncluded, false);
+  assert.equal(gitSync(mine, ["rev-parse", "HEAD"]), latest);
+  assert.equal(
+    fs.readFileSync(path.join(mine, "draft.md"), "utf8"),
+    "继续修改",
+  );
+  assert.equal(git("rev-parse", "origin/main"), last);
+  assert.equal(git("branch", "--show-current"), "main");
+  assert.equal(git("rev-parse", "main"), start);
+  assert.equal(fs.existsSync(path.join(repoDir, "first.md")), false);
+  const tools = scopedCatalog(runtime, ctx, {
+    names: ["workspace_git_read", "workspace_git_contribute"],
+  }).tools;
+  assert.match(tools[0].description, /baseIncluded/);
+  assert.match(tools[1].description, /keptDraft/);
 });
 
 function syncFixture(t, options = {}) {

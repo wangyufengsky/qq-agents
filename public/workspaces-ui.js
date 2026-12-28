@@ -129,6 +129,7 @@ function wsDefaultGit() {
     allowPeerReview: false,
     useRoleApps: false,
     autoSyncBase: false,
+    roleWorktrees: false,
     branchPrefix: "collab/",
     baseBranch: "",
     remote: "origin",
@@ -176,7 +177,7 @@ function wsGitPanelEl(content, ws) {
   const badges = wsEl("div", { className: "ws-toolbar-group" }, [
     wsEl("span", {
       className: "pill accent",
-      text: `分支：${st.branch || "游离 HEAD"}`,
+      text: `${ws.git.roleWorktrees ? "管理员分支" : "分支"}：${st.branch || "游离 HEAD"}`,
     }),
     wsEl("span", {
       className: "pill",
@@ -194,6 +195,8 @@ function wsGitPanelEl(content, ws) {
   if (st.baseSync) {
     const messages = {
       pending: "等待首次检查",
+      fetched: "已拉取远端主线，保留管理员目录",
+      partial: "已拉取远端主线，部分角色工作树无法更新",
       current: "本地与远端一致",
       updated: "已快进本地主线",
       dirty: "主线有未提交的改动，保留现场，稍后重试",
@@ -988,6 +991,17 @@ function wsSettingsEl(content) {
                   }),
                   "自动同步默认分支（后台每 3 分钟用工作区认证拉取，切换协作分支时再检查，只快进）",
                 ]),
+                wsEl("label", {}, [
+                  wsEl("input", {
+                    type: "checkbox",
+                    disabled: !git.enabled,
+                    checked: Boolean(git.roleWorktrees),
+                    onchange: (e) => {
+                      git.roleWorktrees = e.target.checked;
+                    },
+                  }),
+                  "每个角色使用独立工作树（在仓库旁自动创建，保留管理员目录，启用前请先交接未提交的稿件）",
+                ]),
               ]),
               wsEl("div", { className: "ws-form-grid" }, [
                 wsEl("label", {}, [
@@ -1149,6 +1163,7 @@ function wsSettingsEl(content) {
                     ...(git.allowPeerReview && { allowPeerReview: true }),
                     ...(git.useRoleApps && { useRoleApps: true }),
                     ...(git.autoSyncBase && { autoSyncBase: true }),
+                    ...(git.roleWorktrees && { roleWorktrees: true }),
                     branchPrefix: (git.branchPrefix || "collab/").trim(),
                     ...((git.baseBranch || "").trim()
                       ? { baseBranch: git.baseBranch.trim() }

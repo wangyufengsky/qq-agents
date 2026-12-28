@@ -123,6 +123,15 @@ export class SharedWorkspaceStore {
     initializeWorkspaceTables(db);
   }
 
+  /** @param {string} workspaceId @param {string} relPath */
+  deleteState(workspaceId, relPath) {
+    this.db
+      .prepare(
+        "DELETE FROM shared_workspace_states WHERE workspace_id=? AND rel_path=?",
+      )
+      .run(workspaceId, relPath);
+  }
+
   /** @param {string} workspaceId @param {string} relPath @returns {WorkspaceStateRow | undefined} */
   getState(workspaceId, relPath) {
     return /** @type {WorkspaceStateRow | undefined} */ (
@@ -198,6 +207,7 @@ export class SharedWorkspaceStore {
    * @param {{
    *   id?: string,
    *   workspaceId: string,
+   *   stateId?: string,
    *   relPath: string,
    *   action: string,
    *   actor: WorkspaceActorRef,
@@ -219,6 +229,8 @@ export class SharedWorkspaceStore {
   commitEdit(params) {
     return withImmediateTransaction(this.db, () => {
       const editId = params.id ?? randomUUID();
+      // File snapshots follow the checkout. History and idempotency stay with the shared project.
+      const stateId = params.stateId ?? params.workspaceId;
       if (params.stateOp?.kind === "upsert") {
         const op = params.stateOp;
         const snapshot = keepSnapshot(op.snapshotText, op.bytes, op.isText);
@@ -239,7 +251,7 @@ export class SharedWorkspaceStore {
               updated_at=excluded.updated_at`,
           )
           .run(
-            params.workspaceId,
+            stateId,
             params.relPath,
             op.sha256,
             op.bytes,
@@ -251,15 +263,11 @@ export class SharedWorkspaceStore {
             params.createdAt,
           );
       } else if (params.stateOp?.kind === "delete") {
-        this.db
-          .prepare(
-            "DELETE FROM shared_workspace_states WHERE workspace_id=? AND rel_path=?",
-          )
-          .run(params.workspaceId, params.relPath);
+        this.deleteState(stateId, params.relPath);
       } else if (params.stateOp?.kind === "rename") {
         const fromPath = params.stateOp.fromPath ?? params.relPath;
         const toPath = params.stateOp.toPath;
-        const rows = this.listSubtreeStates(params.workspaceId, fromPath);
+        const rows = this.listSubtreeStates(stateId, fromPath);
         const delStmt = this.db.prepare(
           "DELETE FROM shared_workspace_states WHERE workspace_id=? AND rel_path=?",
         );
@@ -274,9 +282,9 @@ export class SharedWorkspaceStore {
             row.rel_path === fromPath
               ? toPath
               : toPath + row.rel_path.slice(fromPath.length);
-          delStmt.run(params.workspaceId, row.rel_path);
+          delStmt.run(stateId, row.rel_path);
           insStmt.run(
-            params.workspaceId,
+            stateId,
             nextPath,
             row.sha256,
             row.bytes,

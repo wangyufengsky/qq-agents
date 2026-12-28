@@ -434,7 +434,14 @@ export class SharedWorkspaceService {
     } catch {
       throw Error("WORKSPACE_PATH_DENIED");
     }
-    const realRoot = snap.realPath;
+    this.assertAllowedRoot(snap.realPath);
+    return snap;
+  }
+
+  /** Also check the destination before letting Git create a worktree.
+   * @param {string} realRoot
+   */
+  assertAllowedRoot(realRoot) {
     const home = resolveExistingRealPath(os.homedir());
     const forbiddenExact = [
       path.parse(realRoot).root,
@@ -459,7 +466,16 @@ export class SharedWorkspaceService {
       if (overlaps(realRoot, realProtected))
         throw Error("WORKSPACE_PATH_DENIED");
     }
-    return snap;
+  }
+
+  /** @param {SharedWorkspaceConfig} ws @param {WorkspaceCaller} actor */
+  async #fileRoot(ws, actor) {
+    if (actor.type === "agent" && ws.git.roleWorktrees) {
+      const snap = await this.git.roleRoot(ws, actor.id);
+      this.runtime.assertActive(actor.ctx);
+      return { ...snap, root: snap.realPath, stateId: ws.id + ":" + actor.id };
+    }
+    return { ...this.validateRoot(ws.root), root: ws.root, stateId: ws.id };
   }
 
   /**
@@ -547,9 +563,9 @@ export class SharedWorkspaceService {
 
   /**
    * Compares an on-disk regular file against SQLite state and records any
-   * out-of-band change as an administrator edit with diff.
+   * out-of-band change to the original directory as an administrator edit.
    * @param {SharedWorkspaceConfig} ws
-   * @param {{realPath: string, dev: bigint, ino: bigint}} rootSnap
+   * @param {{realPath: string, dev: bigint, ino: bigint, stateId:string}} rootSnap
    * @param {string} relPath
    * @returns {{
    *   exists: boolean,
@@ -565,9 +581,12 @@ export class SharedWorkspaceService {
     const resolved = this.#resolveSafeTarget(rootSnap, relPath, {
       allowMissing: true,
     });
-    const stored = this.store.getState(ws.id, relPath);
+    const managed = rootSnap.stateId !== ws.id;
+    const stored = this.store.getState(rootSnap.stateId, relPath);
     if (!resolved.exists) {
-      if (stored) {
+      if (stored && managed) {
+        this.store.deleteState(rootSnap.stateId, relPath);
+      } else if (stored) {
         const diffText =
           stored.is_text && typeof stored.snapshot_text === "string"
             ? unifiedDiff(stored.snapshot_text, "", {
@@ -603,6 +622,17 @@ export class SharedWorkspaceService {
     const buffer = readRegularFile(resolved.target, ws.maxFileBytes);
     const digest = sha256(buffer);
     const decoded = decodeWorkspaceText(relPath, buffer);
+    // A checkout or fast-forward is not an edit made by the administrator.
+    const file = {
+      exists: true,
+      buffer,
+      sha256: digest,
+      bytes: buffer.length,
+      isText: decoded.isText,
+      text: decoded.text,
+    };
+    if (managed)
+      return { ...file, state: stored?.sha256 === digest ? stored : undefined };
     if (!stored) {
       const diffText = decoded.isText
         ? unifiedDiff("", decoded.text, { maxChars: MAX_DIFF_CHARS })
@@ -657,16 +687,7 @@ export class SharedWorkspaceService {
         },
       });
     }
-    const nextState = this.store.getState(ws.id, relPath);
-    return {
-      exists: true,
-      buffer,
-      sha256: digest,
-      bytes: buffer.length,
-      isText: decoded.isText,
-      text: decoded.text,
-      state: nextState,
-    };
+    return { ...file, state: this.store.getState(ws.id, relPath) };
   }
 
   /**
@@ -774,6 +795,7 @@ export class SharedWorkspaceService {
             auth: ws.git.auth,
             ...(ws.git.autoSyncBase && { autoSyncBase: true }),
             ...(ws.git.useRoleApps && { useRoleApps: true }),
+            ...(ws.git.roleWorktrees && { roleWorktrees: true }),
             ...(actor.type === "administrator"
               ? { tokenEnv: ws.git.tokenEnv }
               : {}),
@@ -816,8 +838,8 @@ export class SharedWorkspaceService {
     const safeLimit = Math.min(Math.max(1, limit), MAX_DIR_LIMIT);
     return this.acquire(
       ws.id,
-      () => {
-        const rootSnap = this.validateRoot(ws.root);
+      async () => {
+        const rootSnap = await this.#fileRoot(ws, actor);
         const resolved = this.#resolveSafeTarget(rootSnap, dirRel);
         if (!resolved.stat || !resolved.stat.isDirectory())
           throw Error("WORKSPACE_PATH_DENIED");
@@ -876,7 +898,7 @@ export class SharedWorkspaceService {
                   info.state?.updated_at ?? childStat.mtime.toISOString(),
               });
             } else {
-              const stored = this.store.getState(ws.id, childRel);
+              const stored = this.store.getState(rootSnap.stateId, childRel);
               entries.push({
                 name: entry.name,
                 path: childRel,
@@ -897,7 +919,10 @@ export class SharedWorkspaceService {
           }
         }
         // Detect tracked files that vanished directly in this directory.
-        for (const state of this.store.listDirectStates(ws.id, dirRel)) {
+        for (const state of this.store.listDirectStates(
+          rootSnap.stateId,
+          dirRel,
+        )) {
           if (!seenFiles.has(state.rel_path)) {
             this.#reconcileFile(ws, rootSnap, state.rel_path);
           }
@@ -945,8 +970,8 @@ export class SharedWorkspaceService {
     const normalized = normalizeRelPath(relPath);
     return this.acquire(
       ws.id,
-      () => {
-        const rootSnap = this.validateRoot(ws.root);
+      async () => {
+        const rootSnap = await this.#fileRoot(ws, actor);
         const info = this.#reconcileFile(ws, rootSnap, normalized);
         if (!info.exists) throw Error("WORKSPACE_FILE_NOT_FOUND");
         const lastActor = info.state
@@ -1030,7 +1055,7 @@ export class SharedWorkspaceService {
 
     return this.acquire(
       ws.id,
-      () => {
+      async () => {
         if (requestId) {
           const existing = this.store.getReceipt(ws.id, actorKey, requestId);
           if (existing) {
@@ -1039,7 +1064,7 @@ export class SharedWorkspaceService {
             return { ...JSON.parse(existing.result_json), replayed: true };
           }
         }
-        const rootSnap = this.validateRoot(ws.root);
+        const rootSnap = await this.#fileRoot(ws, actor);
         const nowIso = this.#nowIso();
         const actorRef = { type: actor.type, id: actor.id, name: actor.name };
         const summary =
@@ -1055,6 +1080,7 @@ export class SharedWorkspaceService {
           const finalResult = { ...result, editId };
           this.store.commitEdit({
             ...commitArgs,
+            stateId: rootSnap.stateId,
             id: editId,
             workspaceId: ws.id,
             actor: actorRef,
@@ -1107,7 +1133,7 @@ export class SharedWorkspaceService {
               fs.mkdirSync(current, { mode: 0o755 });
             }
           }
-          this.validateRoot(ws.root, rootSnap);
+          this.validateRoot(rootSnap.root, rootSnap);
           const result = { workspaceId: ws.id, path: relPath, action: "mkdir" };
           return finish(result, { relPath, action: "mkdir" });
         }
@@ -1125,7 +1151,7 @@ export class SharedWorkspaceService {
           });
           if (resolved.exists) throw Error("WORKSPACE_FILE_EXISTS");
           const digest = sha256(buffer);
-          this.#writeAtomic(ws.root, rootSnap, resolved.target, buffer);
+          this.#writeAtomic(rootSnap.root, rootSnap, resolved.target, buffer);
           const diffText = unifiedDiff("", payload.text, {
             maxChars: MAX_DIFF_CHARS,
           });
@@ -1203,7 +1229,7 @@ export class SharedWorkspaceService {
             };
           }
           const resolved = this.#resolveSafeTarget(rootSnap, relPath);
-          this.#writeAtomic(ws.root, rootSnap, resolved.target, buffer);
+          this.#writeAtomic(rootSnap.root, rootSnap, resolved.target, buffer);
           const diffText = unifiedDiff(info.text, nextText, {
             maxChars: MAX_DIFF_CHARS,
           });
@@ -1244,7 +1270,10 @@ export class SharedWorkspaceService {
           if (toResolved.exists) throw Error("WORKSPACE_FILE_EXISTS");
           // Reconcile any stale DB states at the destination path or subtree
           // (e.g. files deleted out-of-band on disk) so commitEdit rename never hits PK conflicts.
-          for (const stale of this.store.listSubtreeStates(ws.id, toRel)) {
+          for (const stale of this.store.listSubtreeStates(
+            rootSnap.stateId,
+            toRel,
+          )) {
             const staleInfo = this.#reconcileFile(ws, rootSnap, stale.rel_path);
             if (staleInfo.exists) throw Error("WORKSPACE_FILE_EXISTS");
           }
@@ -1282,7 +1311,7 @@ export class SharedWorkspaceService {
               }
             }
           }
-          this.validateRoot(ws.root, rootSnap);
+          this.validateRoot(rootSnap.root, rootSnap);
           try {
             fs.renameSync(fromResolved.target, toResolved.target);
           } catch {
@@ -1334,7 +1363,7 @@ export class SharedWorkspaceService {
           );
           const digest = sha256(buffer);
           const decoded = decodeWorkspaceText(relPath, buffer);
-          this.#writeAtomic(ws.root, rootSnap, resolved.target, buffer);
+          this.#writeAtomic(rootSnap.root, rootSnap, resolved.target, buffer);
           const diffText =
             decoded.isText &&
             decoded.text.length <= WORKSPACE_SNAPSHOT_MAX_BYTES
@@ -1401,7 +1430,7 @@ export class SharedWorkspaceService {
     }
     return this.acquire(
       ws.id,
-      () => {
+      async () => {
         if (input.requestId) {
           const existing = this.store.getReceipt(
             ws.id,
@@ -1414,7 +1443,7 @@ export class SharedWorkspaceService {
             return { ...JSON.parse(existing.result_json), replayed: true };
           }
         }
-        const rootSnap = this.validateRoot(ws.root);
+        const rootSnap = await this.#fileRoot(ws, actor);
         const info = this.#reconcileFile(ws, rootSnap, relPath);
         if (!info.exists) throw Error("WORKSPACE_FILE_NOT_FOUND");
         if (actor.type === "agent" && input.baseEtag !== info.sha256) {
@@ -1435,7 +1464,7 @@ export class SharedWorkspaceService {
         }
         const resolved = this.#resolveSafeTarget(rootSnap, relPath);
         if (!resolved.stat?.isFile()) throw Error("WORKSPACE_PATH_DENIED");
-        this.validateRoot(ws.root, rootSnap);
+        this.validateRoot(rootSnap.root, rootSnap);
         try {
           fs.unlinkSync(resolved.target);
         } catch {
@@ -1465,6 +1494,7 @@ export class SharedWorkspaceService {
         this.store.commitEdit({
           id: editId,
           workspaceId: ws.id,
+          stateId: rootSnap.stateId,
           relPath,
           action: "delete",
           actor: actorRef,
@@ -1544,6 +1574,11 @@ export class SharedWorkspaceService {
             ? ws.description.slice(0, 200) + "…"
             : ws.description,
         allowDelete: ws.allowDelete,
+        ...(ws.git.enabled &&
+          ws.git.roleWorktrees && {
+            worktreeHint:
+              "文件和分支在你自己的工作树中，开新稿前看 status，用 branch 选分支。",
+          }),
         ...(ws.git.enabled &&
           ws.git.allowPeerReview &&
           ws.git.allowPushAndPr && {
