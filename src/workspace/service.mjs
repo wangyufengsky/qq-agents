@@ -470,7 +470,7 @@ export class SharedWorkspaceService {
 
   /** @param {SharedWorkspaceConfig} ws @param {WorkspaceCaller} actor */
   async #fileRoot(ws, actor) {
-    if (actor.type === "agent" && ws.git.roleWorktrees) {
+    if (actor.type === "agent" && ws.git.enabled && ws.git.roleWorktrees) {
       const snap = await this.git.roleRoot(ws, actor.id);
       this.runtime.assertActive(actor.ctx);
       return { ...snap, root: snap.realPath, stateId: ws.id + ":" + actor.id };
@@ -795,7 +795,8 @@ export class SharedWorkspaceService {
             auth: ws.git.auth,
             ...(ws.git.autoSyncBase && { autoSyncBase: true }),
             ...(ws.git.useRoleApps && { useRoleApps: true }),
-            ...(ws.git.roleWorktrees && { roleWorktrees: true }),
+            ...(ws.git.enabled &&
+              ws.git.roleWorktrees && { roleWorktrees: true }),
             ...(actor.type === "administrator"
               ? { tokenEnv: ws.git.tokenEnv }
               : {}),

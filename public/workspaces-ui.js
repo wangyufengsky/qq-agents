@@ -995,12 +995,14 @@ function wsSettingsEl(content) {
                   wsEl("input", {
                     type: "checkbox",
                     disabled: !git.enabled,
-                    checked: Boolean(git.roleWorktrees),
+                    checked: Boolean(git.enabled && git.roleWorktrees),
                     onchange: (e) => {
                       git.roleWorktrees = e.target.checked;
                     },
                   }),
-                  "每个角色使用独立工作树（在仓库旁自动创建，保留管理员目录，启用前请先交接未提交的稿件）",
+                  git.enabled
+                    ? "每个角色使用独立工作树（在仓库旁自动创建，保留管理员目录，启用前请先交接未提交的稿件）"
+                    : "每个角色使用独立工作树（Git 协作关闭时共用原目录，已建工作树保留）",
                 ]),
               ]),
               wsEl("div", { className: "ws-form-grid" }, [

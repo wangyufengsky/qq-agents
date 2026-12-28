@@ -890,6 +890,10 @@ test("console shared workspace page renders and allows adding a workspace withou
   await sync.check();
   assert.equal(await separate.isChecked(), false);
   await separate.check();
+  await check("启用 Git 协作").uncheck();
+  assert.equal(await separate.isChecked(), false);
+  await check("启用 Git 协作").check();
+  assert.equal(await separate.isChecked(), true);
   await check(/允许角色推送/).click();
   assert.equal(await peer.isEnabled(), true);
   assert.equal(await peer.isChecked(), false);

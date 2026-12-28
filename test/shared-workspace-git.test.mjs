@@ -1727,6 +1727,41 @@ test("role worktrees isolate simultaneous edits, branches and commits from a sta
   assert.equal(fs.readFileSync(local, "utf8"), "本机继续写");
 });
 
+test("turning Git off restores ordinary file operations and preserves the separate draft for later", async (t) => {
+  const { runtime, repoDir } = makeGitFixture(
+    t,
+    { roleWorktrees: true },
+    { allowDelete: true },
+  );
+  const ws = runtime.config.sharedWorkspaces[0];
+  const ctx = runtime.makeContext("agent-0", "@subject");
+  const call = (kind, args = {}) =>
+    dispatchTool(runtime, ctx, "workspace_" + kind, {
+      workspaceId: ws.id,
+      ...args,
+    });
+  const file = "draft.md";
+  const create = (text) =>
+    call("write", { action: "create", path: file, text });
+  const read = () => call("read", { path: file });
+  await create("独立草稿");
+  ws.git.enabled = false;
+  assert.deepEqual(
+    (await call("list")).items.map((i) => i.path),
+    ["README.md"],
+  );
+  const { workspaces } = await dispatchTool(runtime, ctx, "workspace_list", {});
+  assert.equal(workspaces[0].git.roleWorktrees, undefined);
+  await create("共享稿件");
+  const shared = await read();
+  assert.equal(shared.text, "共享稿件");
+  assert.equal(fs.readFileSync(path.join(repoDir, file), "utf8"), shared.text);
+  await call("delete", { path: file, baseEtag: shared.etag });
+  ws.git.enabled = true;
+  assert.equal((await read()).text, "独立草稿");
+  assert.equal(gitSync(repoDir, ["status", "--porcelain"]), "");
+});
+
 test("a pre-existing directory or another checkout cannot be taken over as a role worktree", async (t) => {
   const { runtime, repoDir } = makeGitFixture(t, { roleWorktrees: true });
   const target = path.join(repoDir + "-worktrees", "agent-0");
