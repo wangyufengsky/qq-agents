@@ -843,6 +843,7 @@ test("console shared workspace page renders and allows adding a workspace withou
     return t.skip("local Chromium unavailable");
   }
   const cfg = config(1);
+  cfg.mode = "isolated";
   cfg.sharedWorkspaces = [];
   const { runtime } = fixture(t, { cfg });
   const adminToken = "test-admin-token-0123456789abcdef";
@@ -874,6 +875,29 @@ test("console shared workspace page renders and allows adding a workspace withou
   await addBtn.waitFor();
   await addBtn.click();
   await page.getByText("工作区 #1").waitFor();
+  const check = (name) => page.getByRole("checkbox", { name });
+  const peer = check(/允许角色互审/);
+  assert.equal(await peer.isDisabled(), true);
+  await page
+    .getByPlaceholder("/path/to/shared-workspace")
+    .fill(makeWorkspaceDir(t));
+  await check("启用 Git 协作").click();
+  await check(/允许角色推送/).click();
+  assert.equal(await peer.isEnabled(), true);
+  assert.equal(await peer.isChecked(), false);
+  await peer.check();
+  await check(/角色使用各自的 GitHub App/).click();
+  assert.equal(await peer.isChecked(), true);
+  const saved = page.waitForRequest(
+    (req) =>
+      req.method() === "PUT" && new URL(req.url()).pathname === "/api/config",
+  );
+  await page.getByRole("button", { name: "保存工作区配置" }).click();
+  const request = await saved;
+  const git = request.postDataJSON().config.sharedWorkspaces[0].git;
+  assert.equal(git.useRoleApps, true);
+  assert.equal(git.allowPeerReview, true);
+  assert.equal((await request.response()).status(), 200);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(badResponses, []);
 });

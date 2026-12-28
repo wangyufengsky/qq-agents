@@ -212,6 +212,7 @@ export class SharedWorkspaceStore {
    *     | { kind: "upsert", sha256: string, bytes: number, isText: boolean, snapshotText: string | null }
    *     | { kind: "delete" }
    *     | { kind: "rename", fromPath?: string, toPath: string },
+   *   invitations?: {scope:string, message:{recipientId:string}}[],
    *   receipt?: { actorKey: string, requestId: string, fingerprint: string, result: unknown },
    * }} params
    */
@@ -331,6 +332,20 @@ export class SharedWorkspaceStore {
           );
       }
 
+      // Queue only confirmed publications and commit them with the idempotency receipt.
+      for (const { scope, message } of params.invitations ?? []) {
+        this.db
+          .prepare(
+            "INSERT INTO shared_workspace_pr_feedback(edit_id,scope,source,revision,message_json) VALUES(?,?,?,?,?)",
+          )
+          .run(
+            editId,
+            scope,
+            "invitation:" + message.recipientId,
+            editId,
+            JSON.stringify(message),
+          );
+      }
       return editId;
     });
   }

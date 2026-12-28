@@ -8,6 +8,7 @@ import { recallBoundary } from "../core/recall-boundary.mjs";
 import { snapshotRoot } from "../tools/files.mjs";
 import { unifiedDiff } from "./diff.mjs";
 import { SharedWorkspaceGit } from "./git.mjs";
+import { reviewers } from "./peer-review.mjs";
 import { PullFeedback } from "./pull-feedback.mjs";
 import { accessibleWorkspaces, workspaceAllows } from "./policy.mjs";
 import {
@@ -184,7 +185,7 @@ const textFormat = (relPath) =>
  * @param {string} text
  * @param {{offset?: number, maxChars?: number}} [options]
  */
-function pageText(
+export function pageText(
   relPath,
   text,
   { offset = 0, maxChars = DEFAULT_MAX_CHARS } = {},
@@ -717,6 +718,13 @@ export class SharedWorkspaceService {
     }
   }
 
+  /** @param {SharedWorkspaceConfig} ws @param {string|null} sender */
+  reviewers(ws, sender) {
+    return reviewers(ws, this.runtime.config.agents, sender).filter((agent) =>
+      this.runtime.toolsFor(agent, "@subject").includes("workspace_git_read"),
+    );
+  }
+
   /** @param {WorkspaceCaller} actor */
   listWorkspaces(actor) {
     const list =
@@ -751,6 +759,15 @@ export class SharedWorkspaceService {
             enabled: ws.git.enabled,
             allowCommit: ws.git.allowCommit,
             allowPushAndPr: ws.git.allowPushAndPr,
+            ...(ws.git.allowPeerReview && {
+              allowPeerReview: true,
+              ...(actor.type === "agent" && {
+                reviewers: this.reviewers(ws, actor.id).map(({ id, name }) => ({
+                  id,
+                  name,
+                })),
+              }),
+            }),
             branchPrefix: ws.git.branchPrefix,
             ...(ws.git.baseBranch ? { baseBranch: ws.git.baseBranch } : {}),
             remote: ws.git.remote,
@@ -1526,6 +1543,15 @@ export class SharedWorkspaceService {
             ? ws.description.slice(0, 200) + "…"
             : ws.description,
         allowDelete: ws.allowDelete,
+        ...(ws.git.enabled &&
+          ws.git.allowPeerReview &&
+          ws.git.allowPushAndPr && {
+            reviewers: this.reviewers(ws, agentId).map(({ id, name }) => ({
+              id,
+              name,
+            })),
+            reviewHint: "可用 pr_list 看同伴的新稿，自行决定是否审阅。",
+          }),
         recentEdits: recent,
       };
     });
