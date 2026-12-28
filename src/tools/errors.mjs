@@ -328,7 +328,7 @@ function safeFailure(error) {
     WORKSPACE_GIT_REPLY_UNCONFIRMED:
       "回复或审阅可能已发表。先用 pr_view 查看，不要重复发送。",
     WORKSPACE_GIT_SYNC_REQUIRED:
-      "请用 pr_view 和 status 核对开放状态及分支。主线或冲突预览有变化时重新调用 pr_sync，若远端分支已分叉请管理员协助。",
+      "请用 status 核对分支。主线或草稿有变化时，用原动作 sync_base 或 pr_sync 重新预览，先不传 preview 和 resolutions。涉及 PR 可用 pr_view 查看状态。",
     PROFILE_UPDATE_UNCONFIRMED:
       "An earlier change of this profile field is still pending or unknown and may already be visible. Do not submit it again with another requestId; the administrator reconciles it in the console.",
     PROFILE_ORDINARY_TURN_REQUIRED:
