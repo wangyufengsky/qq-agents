@@ -1409,6 +1409,24 @@ test("a published site is an explicit project snapshot with a replaceable, revoc
   assert.equal((await f.open(neighbor)).status, 200);
 });
 
+// A new sandboxed frame can expose its DOM before Chromium routes pointer
+// events to its surface. Confirm the hit inside the document, never retry an action.
+async function clickWebButton(button) {
+  const hit = await button.evaluateHandle((el) => {
+    const pointer = { ready: false };
+    el.addEventListener("pointermove", () => (pointer.ready = true), {
+      once: true,
+    });
+    return pointer;
+  });
+  const deadline = Date.now() + 12000;
+  do {
+    await button.hover();
+    if (await hit.evaluate((pointer) => pointer.ready)) return button.click();
+  } while (Date.now() < deadline);
+  assert.fail("Pointer did not reach the web button");
+}
+
 test("a visitor opens the selected HTML, CSS, script and image in an isolated Astral frame", async (t) => {
   let executablePath;
   try {
@@ -1473,7 +1491,7 @@ test("a visitor opens the selected HTML, CSS, script and image in an isolated As
     await page.screenshot({
       path: path.join(process.env.XINGYU_SCREENSHOT_DIR, "public-site.png"),
     });
-  await content.getByRole("button", { name: "敲钟" }).click();
+  await clickWebButton(content.getByRole("button", { name: "敲钟" }));
   assert.equal(await content.locator("output").textContent(), "叮！");
   const next = page.locator(".astral-site").filter({ hasText: "池边钟楼" });
   assert.equal(await next.count(), 1);
@@ -1674,7 +1692,7 @@ async function loseWebReply(page, panel, button) {
     },
     { times: 1 },
   );
-  await button.click();
+  await clickWebButton(button);
   await panel.getByText(/还没收到结果/).waitFor();
   assert.ok(lost.id);
   return lost;
@@ -1849,7 +1867,7 @@ test("an Astral web reader accepts host controls and the author's button, then c
   );
   assert.equal(lost.result.page.text, "野蔷薇");
   const retry = page.waitForRequest("**/api/gaia/astral-web-play");
-  await frame.getByRole("button", { name: "翻一页" }).click();
+  await clickWebButton(frame.getByRole("button", { name: "翻一页" }));
   assert.equal((await retry).postDataJSON().requestId, lost.id);
   await panel.getByText("野蔷薇").waitFor();
   await frame.getByText("野蔷薇").waitFor();
@@ -1880,7 +1898,7 @@ test("an Astral web reader accepts host controls and the author's button, then c
       await next.evaluate((el) => el.ownerDocument.activeElement === el),
     );
   }
-  await frame.getByRole("button", { name: "翻一页" }).click();
+  await clickWebButton(frame.getByRole("button", { name: "翻一页" }));
   await panel.getByText("蓝刺头").waitFor();
   await frame.getByText("蓝刺头").waitFor();
   await frame.getByRole("link", { name: "大字版" }).click();

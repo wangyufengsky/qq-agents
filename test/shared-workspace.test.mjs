@@ -876,12 +876,16 @@ test("console shared workspace page renders and allows adding a workspace withou
   await addBtn.click();
   await page.getByText("工作区 #1").waitFor();
   const check = (name) => page.getByRole("checkbox", { name });
+  const sync = check(/自动同步默认分支/);
+  assert.equal(await sync.isDisabled(), true);
   const peer = check(/允许角色互审/);
   assert.equal(await peer.isDisabled(), true);
   await page
     .getByPlaceholder("/path/to/shared-workspace")
     .fill(makeWorkspaceDir(t));
   await check("启用 Git 协作").click();
+  assert.equal(await sync.isChecked(), false);
+  await sync.check();
   await check(/允许角色推送/).click();
   assert.equal(await peer.isEnabled(), true);
   assert.equal(await peer.isChecked(), false);
@@ -897,6 +901,7 @@ test("console shared workspace page renders and allows adding a workspace withou
   const git = request.postDataJSON().config.sharedWorkspaces[0].git;
   assert.equal(git.useRoleApps, true);
   assert.equal(git.allowPeerReview, true);
+  assert.equal(git.autoSyncBase, true);
   assert.equal((await request.response()).status(), 200);
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(badResponses, []);

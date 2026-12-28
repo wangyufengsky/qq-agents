@@ -1625,3 +1625,171 @@ test("all discussion pages are checked, long comments and grouped deliveries can
   assert.equal(inbox.items[0].id, 101);
   assert.equal(inbox.nextOffset, 8);
 });
+
+function syncFixture(t, options = {}) {
+  const f = makeGitFixture(t, { autoSyncBase: true, ...options });
+  const { runtime, repoDir, bareDir } = f;
+  const git = (...args) => gitSync(repoDir, args);
+  const other = makeTempDir(t, "qq-ws-owner-");
+  gitSync(other, ["clone", "-q", bareDir, "."]);
+  const advance = (file) => {
+    fs.writeFileSync(path.join(other, file), "新稿\n");
+    gitSync(other, ["add", file]);
+    gitSync(other, ["commit", "-qm", "merge story"]);
+    gitSync(other, ["push", "-q", "origin", "main"]);
+    return gitSync(other, ["rev-parse", "HEAD"]);
+  };
+  const ctx = runtime.makeContext("agent-0", "@subject");
+  const branch = (slug) =>
+    dispatchTool(runtime, ctx, "workspace_git_contribute", {
+      workspaceId: "story-git",
+      action: "branch",
+      slug,
+    });
+  const status = () =>
+    dispatchTool(runtime, ctx, "workspace_git_read", {
+      workspaceId: "story-git",
+      kind: "status",
+    });
+  const tick = async () => {
+    runtime.workspaces.git.tick();
+    await settle(runtime);
+  };
+  return { ...f, git, advance, branch, status, tick, ctx };
+}
+
+test("auto sync refreshes a stale follow-up and a new branch immediately after a merge", async (t) => {
+  const { git, advance, branch, status, runtime, ctx, repoDir } =
+    syncFixture(t);
+  git("branch", "collab/agent-0/polish");
+  const merged = advance("story.md");
+  const result = await branch("polish");
+  assert.equal(git("rev-parse", "HEAD"), merged);
+  assert.equal(result.fastForwarded, true);
+  assert.equal(git("rev-parse", "main"), merged);
+  assert.equal(
+    fs.readFileSync(path.join(repoDir, "story.md"), "utf8").trim(),
+    "新稿",
+  );
+  git("commit", "--allow-empty", "-qm", "own changes");
+  const draft = git("rev-parse", "HEAD");
+  const next = advance("second.md");
+  assert.equal((await branch("next")).existed, false);
+  assert.equal(git("rev-parse", "HEAD"), next);
+  assert.equal(git("rev-parse", "main"), next);
+  assert.equal((await branch("polish")).fastForwarded, false);
+  assert.equal(git("rev-parse", "HEAD"), draft);
+  assert.equal((await status()).baseSync.commit, next);
+  const tools = scopedCatalog(runtime, ctx, {
+    names: ["workspace_git_read", "workspace_git_contribute"],
+  }).tools;
+  assert.match(tools[0].description, /baseSync/);
+  assert.match(tools[1].description, /已合并.*新.*分支/);
+});
+
+test("background sync respects the schedule, the pause switch and uncommitted work on main", async (t) => {
+  const { git, advance, runtime, tick, status, repoDir } = syncFixture(t);
+  const start = git("rev-parse", "HEAD");
+  const latest = advance("merged.md");
+  let now = Date.now();
+  runtime.now = () => now;
+  runtime.config.globalPaused = true;
+  await tick();
+  runtime.config.globalPaused = false;
+  runtime.config.mode = "isolated";
+  await tick();
+  assert.equal(git("rev-parse", "origin/main"), start);
+  runtime.config.mode = "live";
+  const note = path.join(repoDir, "notes.md");
+  fs.writeFileSync(note, "unsaved");
+  await tick();
+  assert.equal(git("rev-parse", "origin/main"), latest);
+  assert.equal(git("rev-parse", "main"), start);
+  assert.equal((await status()).baseSync.status, "dirty");
+  assert.equal(fs.readFileSync(note, "utf8"), "unsaved");
+  fs.unlinkSync(note);
+  now += 60000;
+  await tick();
+  assert.equal(git("rev-parse", "HEAD"), start);
+  now += 120000;
+  await tick();
+  assert.equal(git("rev-parse", "HEAD"), latest);
+  assert.equal((await status()).baseSync.status, "updated");
+});
+
+test("background sync never switches an active draft or overwrites a separate checkout", async (t) => {
+  const { git, advance, tick, repoDir, runtime, status } = syncFixture(t);
+  let now = Date.now();
+  runtime.now = () => now;
+  git("checkout", "-qb", "collab/agent-1/draft");
+  const draft = git("rev-parse", "HEAD");
+  const text = path.join(repoDir, "README.md");
+  fs.writeFileSync(text, "pending");
+  git("add", "README.md");
+  const merged = advance("merged.md");
+  await tick();
+  assert.equal(git("rev-parse", "main"), merged);
+  assert.equal(git("branch", "--show-current"), "collab/agent-1/draft");
+  assert.equal(git("rev-parse", "HEAD"), draft);
+  assert.equal(git("show", ":README.md"), "pending");
+  assert.equal(fs.existsSync(path.join(repoDir, "merged.md")), false);
+  const other = makeTempDir(t, "qq-main-checkout-");
+  git("worktree", "add", "-q", other, "main");
+  advance("later.md");
+  now += 180000;
+  await tick();
+  assert.equal(git("rev-parse", "main"), merged);
+  assert.equal((await status()).baseSync.status, "in_use");
+});
+
+test("a divergent main stays intact and a new branch starts at the remote commit", async (t) => {
+  const { git, advance, branch, status } = syncFixture(t);
+  git("commit", "--allow-empty", "-qm", "private changes");
+  const local = git("rev-parse", "HEAD");
+  const remote = advance("merged.md");
+  await branch("new");
+  assert.equal(git("rev-parse", "main"), local);
+  assert.equal(git("rev-parse", "HEAD"), remote);
+  assert.equal((await status()).baseSync.status, "diverged");
+});
+
+test("a failed fetch does not silently start from a stale base and is retried on the next branch request", async (t) => {
+  const { git, advance, branch, status, bareDir, tick } = syncFixture(t);
+  const latest = advance("chapter.md");
+  git("remote", "set-url", "origin", "https://example.invalid/sample/story");
+  await tick();
+  assert.equal((await status()).baseSync.status, "failed");
+  await assert.rejects(branch("fresh"), /WORKSPACE_GIT_REMOTE_UNSUPPORTED/);
+  assert.equal(git("branch", "--show-current"), "main");
+  git("remote", "set-url", "origin", bareDir);
+  await branch("fresh");
+  assert.equal(git("rev-parse", "HEAD"), latest);
+});
+
+test("branch preserves staged work and never falls back to admin authentication", async (t) => {
+  const { git, advance, branch, repoDir, runtime } = syncFixture(t);
+  const head = git("rev-parse", "HEAD");
+  advance("new.md");
+  fs.writeFileSync(path.join(repoDir, "README.md"), "pending");
+  git("add", "README.md");
+  assert.equal((await branch("polish")).status, "dirty");
+  assert.equal(git("branch", "--show-current"), "main");
+  assert.equal(git("rev-parse", "HEAD"), head);
+  assert.equal(git("show", ":README.md"), "pending");
+  runtime.config.sharedWorkspaces[0].git.useRoleApps = true;
+  git("remote", "set-url", "origin", "https://github.com/sample/story.git");
+  await assert.rejects(branch("polish"), /WORKSPACE_GIT_AUTH_UNAVAILABLE/);
+  assert.equal(git("branch", "--list", "collab/*"), "");
+});
+
+test("opted-out workspaces keep offline branch behavior", async (t) => {
+  const { git, advance, branch, status, tick } = syncFixture(t, {
+    autoSyncBase: false,
+  });
+  const start = git("rev-parse", "HEAD");
+  advance("later.md");
+  await tick();
+  await branch("offline");
+  assert.equal(git("rev-parse", "HEAD"), start);
+  assert.equal((await status()).baseSync, undefined);
+});

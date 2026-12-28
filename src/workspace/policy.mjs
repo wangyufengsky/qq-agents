@@ -50,6 +50,7 @@ export const workspaceGitSchema = z
       .default("origin"),
     auth: z.enum(["token", "gh"]).default("token"),
     useRoleApps: z.boolean().optional(),
+    autoSyncBase: z.boolean().optional(),
     tokenEnv: z
       .string()
       .regex(/^QQ_GITHUB_[A-Z0-9_]{1,90}$/)

@@ -28,9 +28,11 @@
 
 ## 共享工作区
 
-在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）、`maxFileBytes`（默认 2 MiB，上限 20 MiB）以及 `git`（默认关闭，支持 `allowCommit`、`allowPushAndPr`、`branchPrefix`、`baseBranch`、`remote`、`auth`、`tokenEnv`、`useRoleApps` 与 `allowPeerReview`）。
+在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）、`maxFileBytes`（默认 2 MiB，上限 20 MiB）以及 `git`（默认关闭，支持 `allowCommit`、`allowPushAndPr`、`branchPrefix`、`baseBranch`、`remote`、`auth`、`tokenEnv`、`useRoleApps`、`allowPeerReview` 与 `autoSyncBase`）。
 
 `git.allowPeerReview` 默认关闭。与 Git 和 `allowPushAndPr` 同时开启后，角色能[读稿、提意见、邀请和跟进](SHARED-WORKSPACE.md#邀请同伴审阅和跟进)。邀请和关注动态会进入对应角色的主人格收件箱，可能消耗模型额度。最终合并仍由管理员决定。
+
+`git.autoSyncBase` 默认关闭。开启后，服务运行且全局未暂停时约每 3 分钟用工作区认证拉取默认分支，角色开分支时用自己的协作身份再拉一次。只快进可安全更新的分支，不推送或合并 PR。详见[自动同步默认分支](SHARED-WORKSPACE.md#自动同步默认分支)。
 
 `git.useRoleApps` 默认关闭。已按[独立 GitHub App 绑定说明](SHARED-WORKSPACE.md#按角色使用-github-app)为角色配置身份后，开启该选项即可让角色按自己的身份提交、推送和参与 PR。管理员仍使用工作区的 `auth`。私钥单独保存在数据目录的 `github-apps`，不写入配置。
 

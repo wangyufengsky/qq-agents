@@ -128,6 +128,7 @@ function wsDefaultGit() {
     allowPushAndPr: false,
     allowPeerReview: false,
     useRoleApps: false,
+    autoSyncBase: false,
     branchPrefix: "collab/",
     baseBranch: "",
     remote: "origin",
@@ -190,6 +191,30 @@ function wsGitPanelEl(content, ws) {
     }),
   ]);
   section.append(badges);
+  if (st.baseSync) {
+    const messages = {
+      pending: "等待首次检查",
+      current: "本地与远端一致",
+      updated: "已快进本地主线",
+      dirty: "主线有未提交的改动，保留现场，稍后重试",
+      ahead: "本地主线有未推送的提交，已保留",
+      diverged: "本地与远端主线已分叉，请人工核对",
+      in_use: "主线在其他工作树中使用，已保留",
+      failed: "拉取或快进失败，请检查远端、认证和工作区，稍后重试",
+    };
+    section.append(
+      wsEl("p", {
+        className: "hint",
+        text: [
+          "主线自动同步",
+          wsFormatTime(st.baseSync.checkedAt),
+          messages[st.baseSync.status],
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      }),
+    );
+  }
 
   const commits = wsState.gitLog?.items || [];
   const commitList = wsEl("div", { className: "ws-list" });
@@ -952,6 +977,17 @@ function wsSettingsEl(content) {
                   }),
                   "角色使用各自的 GitHub App（未绑定时不会借用管理员身份）",
                 ]),
+                wsEl("label", {}, [
+                  wsEl("input", {
+                    type: "checkbox",
+                    disabled: !git.enabled,
+                    checked: Boolean(git.autoSyncBase),
+                    onchange: (e) => {
+                      git.autoSyncBase = e.target.checked;
+                    },
+                  }),
+                  "自动同步默认分支（后台每 3 分钟用工作区认证拉取，切换协作分支时再检查，只快进）",
+                ]),
               ]),
               wsEl("div", { className: "ws-form-grid" }, [
                 wsEl("label", {}, [
@@ -1112,6 +1148,7 @@ function wsSettingsEl(content) {
                     allowPushAndPr: Boolean(git.allowPushAndPr),
                     ...(git.allowPeerReview && { allowPeerReview: true }),
                     ...(git.useRoleApps && { useRoleApps: true }),
+                    ...(git.autoSyncBase && { autoSyncBase: true }),
                     branchPrefix: (git.branchPrefix || "collab/").trim(),
                     ...((git.baseBranch || "").trim()
                       ? { baseBranch: git.baseBranch.trim() }
