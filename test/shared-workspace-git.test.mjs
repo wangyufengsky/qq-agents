@@ -1888,6 +1888,9 @@ test("one base fetch fast-forwards eligible role trees, leaves drafts and local 
   assert.equal(gitSync(mine, ["rev-parse", "HEAD"]), first);
   assert.equal(gitSync(theirs, ["rev-parse", "HEAD"]), start);
   assert.equal((await status()).baseIncluded, true);
+  const [notice] = runtime.workspaces.feedback.pending(peer.agentId);
+  assert.equal(notice.baseSha, first);
+  assert.deepEqual(notice.overlapFiles, []);
   const own = await contribute(peer, "branch", { slug: "first" });
   assert.equal(own.keptDraft, true);
   assert.equal(gitSync(theirs, ["rev-parse", "HEAD"]), start);
@@ -1933,8 +1936,13 @@ test("one base fetch fast-forwards eligible role trees, leaves drafts and local 
   assert.match(tools[1].description, /keptDraft/);
 });
 
-function syncFixture(t, options = {}) {
-  const f = makeGitFixture(t, { autoSyncBase: true, ...options });
+function syncFixture(t, options = {}, fixtureOptions = {}) {
+  const f = makeGitFixture(
+    t,
+    { autoSyncBase: true, ...options },
+    {},
+    fixtureOptions,
+  );
   const { runtime, repoDir, bareDir } = f;
   const git = (...args) => gitSync(repoDir, args);
   const other = makeTempDir(t, "qq-ws-owner-");
@@ -1962,8 +1970,147 @@ function syncFixture(t, options = {}) {
     runtime.workspaces.git.tick();
     await settle(runtime);
   };
-  return { ...f, git, advance, branch, status, tick, ctx };
+  return { ...f, git, advance, branch, status, tick, ctx, other };
 }
+
+test("base updates reach just the blocked author once, even without a branch or PR", async (t) => {
+  const prompts = [];
+  const { runtime, repoDir, advance, status, ctx, tick, git } = syncFixture(
+    t,
+    { roleWorktrees: true, allowPushAndPr: false },
+    { run: async ({ prompt }) => prompts.push(prompt) },
+  );
+  const agent = runtime.agent("agent-0");
+  agent.subject.inboxEnabled = true;
+  const ws = runtime.config.sharedWorkspaces[0];
+  const mine = path.join(repoDir + "-worktrees", agent.id);
+  const draft = path.join(mine, "README.md");
+  const pending = () => runtime.workspaces.feedback.pending(agent.id);
+  const read = (input, role = ctx) =>
+    dispatchTool(runtime, role, "workspace_git_read", {
+      workspaceId: ws.id,
+      ...input,
+    });
+  const peer = runtime.makeContext("agent-1", "@subject");
+  let now = Date.parse("2026-06-01T04:00:00Z");
+  runtime.now = () => now;
+  const start = git("rev-parse", "HEAD");
+  assert.equal((await status()).branch, null);
+  await read({ kind: "status" }, peer);
+  fs.writeFileSync(draft, "我的未提交稿件");
+  const first = advance("README.md");
+  await tick();
+  assert.equal((await status()).baseIncluded, false);
+  assert.equal((await read({ kind: "status" }, peer)).baseIncluded, true);
+  assert.deepEqual(runtime.workspaces.feedback.pending(peer.agentId), []);
+  assert.equal(pending().length, 1);
+  const [notice] = pending();
+  assert.equal(notice.type, "base_update");
+  assert.equal(notice.reason, "dirty");
+  assert.equal(notice.baseBranch, "main");
+  assert.equal(notice.baseSha, first);
+  assert.deepEqual(notice.overlapFiles, ["README.md"]);
+  assert.deepEqual((await read({ kind: "pr_inbox" }, peer)).items, []);
+  assert.match((await read({ kind: "show", ref: first })).diff, /新稿/);
+  const [tool] = scopedCatalog(runtime, ctx, {
+    names: ["workspace_git_read"],
+  }).tools;
+  assert.match(tool.description, /base_update.*overlapFiles/);
+  ws.roles = [peer.agentId];
+  assert.deepEqual(pending(), []);
+  ws.roles = [];
+  ws.git.autoSyncBase = false;
+  assert.deepEqual(pending(), []);
+  ws.git.autoSyncBase = true;
+  runtime.workspaces = new SharedWorkspaceService(runtime);
+  await tick();
+  assert.deepEqual(pending(), [notice]);
+  assert.equal(runtime.subjectInbox.dispatch(agent), true);
+  await settle(runtime);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /同一文件/);
+  assert.match(prompts[0], /README\.md/);
+  assert.doesNotMatch(prompts[0], /我的未提交稿件/);
+  assert.deepEqual(pending(), []);
+  now += 180000;
+  await tick();
+  assert.equal(runtime.subjectInbox.dispatch(agent), false);
+  const history = await read({ kind: "pr_inbox" });
+  assert.equal(history.items.length, 1);
+  assert.ok(history.items[0].receivedAt);
+  const next = advance("next.md");
+  now += 180000;
+  await tick();
+  assert.deepEqual(
+    pending().map((m) => m.baseSha),
+    [next],
+  );
+  assert.equal(gitSync(mine, ["rev-parse", "HEAD"]), start);
+  assert.equal(fs.readFileSync(draft, "utf8"), "我的未提交稿件");
+  assert.equal(git("rev-parse", "HEAD"), start);
+});
+
+test("base updates distinguish ahead and diverged drafts and compare both sides from their common commit", async (t) => {
+  const { runtime, repoDir, advance, branch, tick } = syncFixture(t, {
+    roleWorktrees: true,
+  });
+  const mine = path.join(repoDir + "-worktrees", "agent-0");
+  const pending = () => runtime.workspaces.feedback.pending("agent-0");
+  let now = Date.now();
+  runtime.now = () => now;
+  await branch("draft");
+  fs.writeFileSync(path.join(mine, "README.md"), "已提交的修改");
+  fs.writeFileSync(path.join(mine, "local.md"), "只有本地修改");
+  gitSync(mine, ["add", "."]);
+  gitSync(mine, ["commit", "-qm", "draft"]);
+  await tick();
+  assert.deepEqual(pending(), []);
+  advance("README.md");
+  now += 180000;
+  await tick();
+  assert.equal(pending().length, 1);
+  assert.equal(pending()[0].reason, "diverged");
+  assert.deepEqual(pending()[0].overlapFiles, ["README.md"]);
+  assert.equal(pending()[0].branch, "collab/agent-0/draft");
+  assert.equal(
+    fs.existsSync(path.join(repoDir + "-worktrees", "agent-1")),
+    false,
+  );
+});
+
+test("base updates include safe overlaps in staged renames and new drafts and let the author inspect a merge", async (t) => {
+  const { runtime, repoDir, other, branch, tick, ctx } = syncFixture(t, {
+    roleWorktrees: true,
+  });
+  const mine = path.join(repoDir + "-worktrees", "agent-0");
+  await branch("draft");
+  gitSync(mine, ["mv", "README.md", "renamed.md"]);
+  gitSync(other, ["checkout", "-qb", "revision"]);
+  fs.writeFileSync(path.join(other, "README.md"), "主线修订");
+  for (const file of ["new.md", ".env"]) {
+    fs.writeFileSync(path.join(mine, file), "草稿");
+    fs.writeFileSync(path.join(other, file), "主线新文件");
+  }
+  gitSync(other, ["add", "-f", "README.md", "new.md", ".env"]);
+  gitSync(other, ["commit", "-qm", "revision"]);
+  gitSync(other, ["checkout", "-q", "main"]);
+  gitSync(other, ["merge", "--no-ff", "-qm", "merge revision", "revision"]);
+  gitSync(other, ["push", "-q", "origin", "main"]);
+  const before = gitSync(mine, ["status", "--porcelain"]);
+  assert.equal((await branch("draft")).status, "dirty");
+  await tick();
+  const [notice] = runtime.workspaces.feedback.pending("agent-0");
+  assert.deepEqual(notice.overlapFiles, ["README.md", "new.md"]);
+  assert.equal(notice.overlapCount, 2);
+  const { diff } = await dispatchTool(runtime, ctx, "workspace_git_read", {
+    workspaceId: "story-git",
+    kind: "show",
+    ref: notice.baseSha,
+  });
+  assert.match(diff, /主线修订/);
+  assert.doesNotMatch(diff, /\.env/);
+  assert.equal(gitSync(mine, ["status", "--porcelain"]), before);
+});
 
 test("auto sync refreshes a stale follow-up and a new branch immediately after a merge", async (t) => {
   const { git, advance, branch, status, runtime, ctx, repoDir } =

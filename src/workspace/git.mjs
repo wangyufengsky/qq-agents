@@ -612,10 +612,14 @@ export class SharedWorkspaceGit {
   }
 
   /** @param {string} cwd */
+  async #porcelain(cwd) {
+    return (await this.#git(cwd, ["status", "--porcelain=v1", "-z", "-uall"]))
+      .stdout;
+  }
+
+  /** @param {string} cwd */
   async #dirty(cwd) {
-    return Boolean(
-      (await this.#git(cwd, ["status", "--porcelain", "-z", "-uall"])).stdout,
-    );
+    return Boolean(await this.#porcelain(cwd));
   }
 
   /** @param {string} cwd @param {string|null} branch @param {string} commit */
@@ -636,24 +640,55 @@ export class SharedWorkspaceGit {
   /** @param {string} cwd @param {string|null} branch @param {string} commit */
   async #advanceDraft(cwd, branch, commit) {
     const head = (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
-    if (
-      head === commit ||
-      !(
-        await this.#git(cwd, ["merge-base", "--is-ancestor", head, commit], {
-          allowFailure: true,
-        })
-      ).ok ||
-      (await this.#dirty(cwd))
-    )
-      return false;
+    if (head === commit) return { status: "current" };
+    const common = (
+      await this.#git(cwd, ["merge-base", head, commit], {
+        allowFailure: true,
+      })
+    ).stdout.trim();
+    if (common === commit) return { status: "current" };
+    if (!common) return { status: "blocked" };
+    const porcelain = await this.#porcelain(cwd);
+    if (porcelain || common !== head)
+      return {
+        status: porcelain ? "dirty" : "diverged",
+        common,
+        head,
+        porcelain,
+      };
     await this.#fastForward(cwd, branch, commit);
-    return true;
+    return { status: "updated" };
+  }
+
+  /** Compare each side with its fork point so a local-only edit never looks like a change on main.
+   * @param {string} cwd @param {string} commit @param {string} common @param {string} head @param {string} porcelain
+   */
+  async #overlap(cwd, commit, common, head, porcelain) {
+    const changed = async (/** @type {string} */ ref) => {
+      const diff = await this.#git(cwd, [
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        common,
+        ref,
+        "--",
+      ]);
+      return diff.stdout.split("\0").filter((p) => p && isSafeGitPath(p));
+    };
+    const local = new Set(common === head ? [] : await changed(head));
+    for (const file of parsePorcelainZ(porcelain)) {
+      local.add(file.path);
+      if (file.origPath) local.add(file.origPath);
+    }
+    const files = (await changed(commit)).filter((p) => local.has(p));
+    return { overlapFiles: files.slice(0, 8), overlapCount: files.length };
   }
 
   /** The tracking ref is shared. Only advance existing role checkouts, never the owner's local branch.
-   * @param {Workspace} ws @param {string} cwd @param {string} commit
+   * @param {Workspace} ws @param {string} cwd @param {string} base @param {string} commit
    */
-  async #advanceRoleTrees(ws, cwd, commit) {
+  async #advanceRoleTrees(ws, cwd, base, commit) {
     let status = "fetched";
     for (const { id } of this.runtime.config.agents) {
       if (ws.roles.length && !ws.roles.includes(id)) continue;
@@ -661,10 +696,41 @@ export class SharedWorkspaceGit {
       if (!this.#syncEnabled(ws)) break;
       try {
         const tree = await this.roleRoot(ws, id);
-        await this.#advanceDraft(tree.realPath, tree.branch, commit);
+        const result = await this.#advanceDraft(
+          tree.realPath,
+          tree.branch,
+          commit,
+        );
+        if (result.status === "current" || result.status === "updated")
+          continue;
+        await this.workspaces.feedback.baseUpdate(
+          ws,
+          id,
+          base,
+          commit,
+          async () => ({
+            reason: result.status,
+            branch: tree.branch,
+            ...(result.common &&
+              (await this.#overlap(
+                tree.realPath,
+                commit,
+                result.common,
+                result.head,
+                result.porcelain,
+              ))),
+          }),
+        );
       } catch {
-        // One unavailable checkout must not hold back the other authors.
+        // One unavailable checkout must not hold back the other authors or expose Git diagnostics.
         status = "partial";
+        await this.workspaces.feedback.baseUpdate(
+          ws,
+          id,
+          base,
+          commit,
+          async () => ({ reason: "blocked" }),
+        );
       }
     }
     return status;
@@ -712,7 +778,7 @@ export class SharedWorkspaceGit {
     const status = ws.git.roleWorktrees
       ? actor
         ? "fetched"
-        : await this.#advanceRoleTrees(ws, cwd, commit)
+        : await this.#advanceRoleTrees(ws, cwd, base, commit)
       : await this.#advanceBase(cwd, base, localRef, commit);
     const result = { status, commit, checkedAt: this.workspaces.nowIso() };
     this.syncResults.set(ws, result);
@@ -1136,13 +1202,7 @@ export class SharedWorkspaceGit {
     const remote = await this.#remoteInfo(cwd, ws);
 
     if (input.kind === "status") {
-      const st = await this.#git(cwd, [
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "-uall",
-      ]);
-      const changes = parsePorcelainZ(st.stdout);
+      const changes = parsePorcelainZ(await this.#porcelain(cwd));
       /** @type {number | null} */
       let ahead = null;
       /** @type {number | null} */
@@ -1315,6 +1375,7 @@ export class SharedWorkspaceGit {
         this.#authorEmails().has(authorEmail);
       const diff = await this.#safeDiff(cwd, [
         "diff-tree",
+        "--diff-merges=first-parent",
         "--no-commit-id",
         "-r",
         "-p",
@@ -1357,12 +1418,19 @@ export class SharedWorkspaceGit {
     }
 
     if (input.kind === "pr_inbox") {
-      if (actor.type !== "agent" || !remote.github)
+      if (
+        actor.type !== "agent" ||
+        (!remote.github &&
+          !(remote.localBare && ws.git.roleWorktrees && ws.git.autoSyncBase))
+      )
         throw Error("WORKSPACE_ACCESS_DENIED");
       return {
         workspaceId: ws.id,
         kind: input.kind,
-        ...this.workspaces.feedback.list(ws, actor.id, input),
+        ...this.workspaces.feedback.list(ws, actor.id, {
+          ...input,
+          includePulls: Boolean(remote.github),
+        }),
       };
     }
     const participants =
@@ -1633,11 +1701,9 @@ export class SharedWorkspaceGit {
             if (exists.ok) {
               await this.#git(cwd, [...checkout, targetBranch]);
               if (sync)
-                fastForwarded = await this.#advanceDraft(
-                  cwd,
-                  targetBranch,
-                  sync.commit,
-                );
+                fastForwarded =
+                  (await this.#advanceDraft(cwd, targetBranch, sync.commit))
+                    .status === "updated";
             } else {
               const start = keptDraft
                 ? "HEAD"

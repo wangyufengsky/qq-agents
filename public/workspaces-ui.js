@@ -989,7 +989,7 @@ function wsSettingsEl(content) {
                       git.autoSyncBase = e.target.checked;
                     },
                   }),
-                  "自动同步默认分支（后台每 3 分钟用工作区认证拉取，切换协作分支时再检查，只快进）",
+                  "自动同步默认分支（后台每 3 分钟拉取，切换协作分支时再检查，只快进。独立工作树未跟上时会提醒对应角色，可能消耗模型额度）",
                 ]),
                 wsEl("label", {}, [
                   wsEl("input", {
