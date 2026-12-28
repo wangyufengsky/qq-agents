@@ -19,6 +19,8 @@ import {
   normalizeRelPath,
 } from "./service.mjs";
 
+/** @typedef {import("./policy.mjs").SharedWorkspaceConfig} Workspace */
+
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_CHARS = 16000;
 const MAX_BUFFER = 2 * 1024 * 1024;
@@ -210,6 +212,10 @@ export class SharedWorkspaceGit {
   constructor(workspaces) {
     this.workspaces = workspaces;
     this.appTokens = new RoleAppTokens();
+    this.nextPoll = 0;
+    this.polling = false;
+    /** @type {WeakMap<Workspace, {status:string, checkedAt:string, commit?:string}>} */
+    this.syncResults = new WeakMap();
   }
 
   /** @returns {any} */
@@ -457,7 +463,7 @@ export class SharedWorkspaceGit {
   }
 
   /** Use the same fixed GitHub origin for fetch and non-forced push.
-   * @param {import("./policy.mjs").WorkspaceGitConfig} config @param {string} agentId @param {string} repository */
+   * @param {import("./policy.mjs").WorkspaceGitConfig} config @param {string|null} agentId @param {string} repository */
   async #networkOptions(config, agentId, repository) {
     const token = await this.#credential(config, agentId, repository);
     const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
@@ -471,6 +477,166 @@ export class SharedWorkspaceGit {
         GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
       },
     };
+  }
+
+  /** @param {Workspace} ws */
+  #syncEnabled(ws) {
+    const r = this.runtime;
+    return (
+      ws.enabled &&
+      ws.git.enabled &&
+      ws.git.autoSyncBase &&
+      r.config.mode === "live" &&
+      !r.config.globalPaused &&
+      !r.closed &&
+      !r.maintenance.active &&
+      r.config.sharedWorkspaces.includes(ws)
+    );
+  }
+
+  tick() {
+    const r = this.runtime;
+    if (this.polling || r.now() < this.nextPoll) return;
+    const targets = /** @type {Workspace[]} */ (
+      r.config.sharedWorkspaces
+    ).filter((ws) => this.#syncEnabled(ws));
+    if (!targets.length) return;
+    this.nextPoll = r.now() + 180_000;
+    this.polling = true;
+    r.trackJob(
+      this.#poll(targets).finally(() => {
+        this.polling = false;
+      }),
+      "workspace-base",
+    );
+  }
+
+  /** @param {Workspace[]} targets */
+  async #poll(targets) {
+    for (const ws of targets) {
+      try {
+        await this.workspaces.acquire(ws.id, async () => {
+          if (!this.#syncEnabled(ws)) return;
+          const { realPath } = await this.#assertRepoRoot(ws);
+          const base = await this.#resolveBaseBranch(realPath, ws);
+          await this.#refreshBase(ws, realPath, base, null);
+        });
+      } catch {
+        // Report only the outcome. Git diagnostics can include private URLs.
+        this.syncResults.set(ws, {
+          status: "failed",
+          checkedAt: this.workspaces.nowIso(),
+        });
+      }
+    }
+  }
+
+  /** @param {string} cwd */
+  async #dirty(cwd) {
+    return Boolean(
+      (await this.#git(cwd, ["status", "--porcelain", "-z", "-uall"])).stdout,
+    );
+  }
+
+  /** @param {string} cwd @param {string} branch @param {string} commit */
+  async #fastForward(cwd, branch, commit) {
+    if ((await this.#currentBranch(cwd)) !== branch)
+      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    await this.#git(cwd, [
+      "-c",
+      "merge.autoStash=false",
+      "merge",
+      "--ff-only",
+      "--no-edit",
+      "--no-overwrite-ignore",
+      commit,
+    ]);
+  }
+
+  /** The background task uses workspace authentication. A branch request always uses its own role.
+   * @param {Workspace} ws @param {string} cwd @param {string} base @param {any} actor
+   */
+  async #refreshBase(ws, cwd, base, actor) {
+    if (!this.#syncEnabled(ws)) throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    const remote = await this.#remoteInfo(cwd, ws);
+    if (!remote.url || (!remote.github && !remote.localBare))
+      throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
+    const localRef = `refs/heads/${base}`;
+    const tracking = `refs/remotes/${ws.git.remote}/${base}`;
+    await this.#git(cwd, ["check-ref-format", localRef]);
+    await this.#git(cwd, ["check-ref-format", tracking]);
+    const url = remote.github
+      ? `https://github.com/${remote.github.fullName}.git`
+      : remote.url;
+    const options = remote.github
+      ? await this.#networkOptions(
+          ws.git,
+          actor?.id ?? null,
+          remote.github.fullName,
+        )
+      : { allowFileProtocol: true };
+    await this.#git(
+      cwd,
+      [
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        url,
+        `${localRef}:${tracking}`,
+      ],
+      options,
+    );
+    const commit = (
+      await this.#git(cwd, ["rev-parse", "--verify", `${tracking}^{commit}`])
+    ).stdout.trim();
+    if (actor) this.runtime.assertActive(actor.ctx);
+    if (!this.#syncEnabled(ws)) throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    const status = await this.#advanceBase(cwd, base, localRef, commit);
+    const result = { status, commit, checkedAt: this.workspaces.nowIso() };
+    this.syncResults.set(ws, result);
+    return result;
+  }
+
+  /** @param {string} cwd @param {string} base @param {string} localRef @param {string} commit */
+  async #advanceBase(cwd, base, localRef, commit) {
+    const local = (
+      await this.#git(cwd, ["rev-parse", "--verify", "--quiet", localRef], {
+        allowFailure: true,
+      })
+    ).stdout.trim();
+    if (local === commit) return "current";
+    if (
+      local &&
+      !(
+        await this.#git(cwd, ["merge-base", "--is-ancestor", local, commit], {
+          allowFailure: true,
+        })
+      ).ok
+    )
+      return (
+        await this.#git(cwd, ["merge-base", "--is-ancestor", commit, local], {
+          allowFailure: true,
+        })
+      ).ok
+        ? "ahead"
+        : "diverged";
+    if ((await this.#currentBranch(cwd)) === base) {
+      if (await this.#dirty(cwd)) return "dirty";
+      await this.#fastForward(cwd, base, commit);
+    } else {
+      // Never move the branch underneath another checkout, or replace a concurrent local commit.
+      const list = await this.#git(cwd, [
+        "worktree",
+        "list",
+        "--porcelain",
+        "-z",
+      ]);
+      if (list.stdout.split("\0").includes("branch " + localRef))
+        return "in_use";
+      await this.#git(cwd, ["update-ref", localRef, commit, local]);
+    }
+    return "updated";
   }
 
   /** Keep the shared checkout usable while the author considers a resolution.
@@ -511,11 +677,7 @@ export class SharedWorkspaceGit {
         notice: "先用 branch 切回自己的 PR 分支。",
       };
     const head = (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
-    const dirty = async () =>
-      Boolean(
-        (await this.#git(cwd, ["status", "--porcelain", "-z", "-uall"])).stdout,
-      );
-    if (await dirty())
+    if (await this.#dirty(cwd))
       return {
         ...info,
         status: "dirty",
@@ -698,18 +860,11 @@ export class SharedWorkspaceGit {
     if (
       (await this.#currentBranch(cwd)) !== branch ||
       (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim() !== head ||
-      (await dirty())
+      (await this.#dirty(cwd))
     )
       throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
     this.runtime.assertActive(actor.ctx);
-    await this.#git(cwd, [
-      "-c",
-      "merge.autoStash=false",
-      "merge",
-      "--ff-only",
-      "--no-edit",
-      commit,
-    ]);
+    await this.#fastForward(cwd, branch, commit);
     return finish(
       {
         ...info,
@@ -894,6 +1049,9 @@ export class SharedWorkspaceGit {
         remote: ws.git.remote,
         remoteRepo: remote.github?.fullName ?? null,
         hasRemote: Boolean(remote.url),
+        ...(ws.git.autoSyncBase && {
+          baseSync: this.syncResults.get(ws) ?? { status: "pending" },
+        }),
         hasUpstream,
         clean: changes.length === 0,
         changes,
@@ -1262,7 +1420,60 @@ export class SharedWorkspaceGit {
             ["show-ref", "--verify", "--quiet", `refs/heads/${targetBranch}`],
             { allowFailure: true },
           );
-          if (exists.ok) {
+          let sync;
+          let fastForwarded = false;
+          if (ws.git.autoSyncBase) {
+            try {
+              sync = await this.#refreshBase(ws, cwd, baseBranch, actor);
+            } catch (error) {
+              this.syncResults.set(ws, {
+                status: "failed",
+                checkedAt: this.workspaces.nowIso(),
+              });
+              throw error;
+            }
+            if (await this.#dirty(cwd))
+              return {
+                workspaceId: ws.id,
+                action: "branch",
+                status: "dirty",
+                baseSync: sync,
+                notice:
+                  "未切换分支。请先核对 status，保留他人的改动，待工作区干净后重试。",
+              };
+            this.runtime.assertActive(actor.ctx);
+            if (exists.ok) {
+              await this.#git(cwd, [
+                "checkout",
+                "--no-overwrite-ignore",
+                targetBranch,
+              ]);
+              const head = (
+                await this.#git(cwd, ["rev-parse", "HEAD"])
+              ).stdout.trim();
+              if (
+                head !== sync.commit &&
+                (
+                  await this.#git(
+                    cwd,
+                    ["merge-base", "--is-ancestor", head, sync.commit],
+                    { allowFailure: true },
+                  )
+                ).ok
+              ) {
+                await this.#fastForward(cwd, targetBranch, sync.commit);
+                fastForwarded = true;
+              }
+            } else {
+              await this.#git(cwd, [
+                "checkout",
+                "--no-overwrite-ignore",
+                "-b",
+                targetBranch,
+                sync.commit,
+              ]);
+            }
+          } else if (exists.ok) {
             await this.#git(cwd, ["checkout", targetBranch]);
           } else {
             const hasBase = await this.#git(
@@ -1282,6 +1493,7 @@ export class SharedWorkspaceGit {
               branch: targetBranch,
               baseBranch,
               existed: exists.ok,
+              ...(sync && { baseSync: sync, fastForwarded }),
             },
             {
               relPath: ".git-branch",

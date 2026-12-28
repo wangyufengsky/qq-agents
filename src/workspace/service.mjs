@@ -772,6 +772,7 @@ export class SharedWorkspaceService {
             ...(ws.git.baseBranch ? { baseBranch: ws.git.baseBranch } : {}),
             remote: ws.git.remote,
             auth: ws.git.auth,
+            ...(ws.git.autoSyncBase && { autoSyncBase: true }),
             ...(ws.git.useRoleApps && { useRoleApps: true }),
             ...(actor.type === "administrator"
               ? { tokenEnv: ws.git.tokenEnv }

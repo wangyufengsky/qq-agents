@@ -350,6 +350,7 @@ export class Runtime {
     this.backendConnections.tick();
     this.connectionRecovery.tick();
     this.contexts.tick();
+    this.workspaces.git.tick();
     this.workspaces.feedback.tick();
     this.subject.tick();
     this.conversations.tick();
