@@ -32,6 +32,7 @@ export const workspaceGitSchema = z
     enabled: z.boolean().default(false),
     allowCommit: z.boolean().default(true),
     allowPushAndPr: z.boolean().default(false),
+    allowPeerReview: z.boolean().optional(),
     branchPrefix: z
       .string()
       .trim()

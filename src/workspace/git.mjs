@@ -12,6 +12,7 @@ import {
   RoleAppTokens,
 } from "./github-app.mjs";
 import { readDiscussion, discussionPage } from "./pull-feedback.mjs";
+import { invitations, pullFiles } from "./peer-review.mjs";
 import {
   decodeWorkspaceText,
   isSensitiveWorkspaceEntry,
@@ -781,11 +782,14 @@ export class SharedWorkspaceGit {
     const root = await this.#assertRepoRoot(ws);
     const { github } = await this.#remoteInfo(root.realPath, ws);
     if (!github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
-    const { pr, get, repository } = await this.#ownedPull(
-      ws,
-      github.fullName,
-      sub,
-    );
+    if (
+      sub.following &&
+      sub.repository?.toLowerCase() !== github.fullName.toLowerCase()
+    )
+      throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
+    const { pr, get, repository } = sub.following
+      ? await this.#pull(ws, github.fullName, sub.number, sub.agentId)
+      : await this.#ownedPull(ws, github.fullName, sub);
     return { pr, repository, ...(await readDiscussion(get, pr)) };
   }
 
@@ -813,7 +817,9 @@ export class SharedWorkspaceGit {
    * @param {import("./service.mjs").WorkspaceCaller} actor
    * @param {string} workspaceId
    * @param {{
-   *   kind: "status" | "diff" | "log" | "show" | "branches" | "pr_list" | "pr_view" | "pr_inbox",
+   *   kind: "status" | "diff" | "log" | "show" | "branches" | "pr_list" | "pr_view" | "pr_inbox" | "pr_files",
+   *   path?: string,
+   *   view?: "patch" | "text",
    *   ref?: string,
    *   staged?: boolean,
    *   againstBase?: boolean,
@@ -1040,6 +1046,23 @@ export class SharedWorkspaceGit {
         ...this.workspaces.feedback.list(ws, actor.id, input),
       };
     }
+    const participants =
+      remote.github && ws.git.allowPeerReview && ws.git.allowPushAndPr
+        ? this.workspaces.feedback.participants(
+            ws,
+            remote.github.fullName,
+            actor.id,
+          )
+        : null;
+    const details = (/** @type {any} */ pr) => {
+      if (!participants) return {};
+      const { owner, watch } = participants(pr.number);
+      return {
+        headSha: pr.head?.sha,
+        authorAgentId: owner?.agentId ?? null,
+        following: owner?.agentId === actor.id || Boolean(watch?.following),
+      };
+    };
     if (input.kind === "pr_list") {
       if (!remote.github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
       const state = input.state || "open";
@@ -1060,6 +1083,7 @@ export class SharedWorkspaceGit {
       );
       const items = (Array.isArray(rows) ? rows : []).map((pr) => ({
         number: pr.number,
+        ...details(pr),
         title: pr.title,
         state: pr.state,
         merged: Boolean(pr.merged_at),
@@ -1079,7 +1103,9 @@ export class SharedWorkspaceGit {
       };
     }
 
-    if (input.kind === "pr_view") {
+    if (input.kind === "pr_view" || input.kind === "pr_files") {
+      if (input.kind === "pr_files" && !participants)
+        throw Error("WORKSPACE_GIT_PEER_DISABLED");
       if (!remote.github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
       const num = input.pullNumber;
       if (!Number.isSafeInteger(num) || !num || num < 1)
@@ -1090,6 +1116,7 @@ export class SharedWorkspaceGit {
         num,
         actor.id,
       );
+      if (input.kind === "pr_files") return pullFiles(get, pr, ws, input);
       const { feedback, unavailable } = await readDiscussion(get, pr);
       const bodyBound = boundText(String(pr.body || ""), 8000);
       return {
@@ -1097,6 +1124,7 @@ export class SharedWorkspaceGit {
         kind: "pr_view",
         repository: remote.github.fullName,
         number: pr.number,
+        ...details(pr),
         title: pr.title,
         body: bodyBound.text,
         bodyTruncated: bodyBound.truncated,
@@ -1136,7 +1164,9 @@ export class SharedWorkspaceGit {
     const ws = this.workspaces.resolveWorkspace(actor, workspaceId);
     if (!ws.git?.enabled) throw Error("WORKSPACE_GIT_DISABLED");
     const {
-      requestId = ["pr_create", "pr_reply"].includes(input.action)
+      requestId = ["pr_create", "pr_reply", "pr_review", "pr_follow"].includes(
+        input.action,
+      )
         ? randomUUID()
         : undefined,
       ...payload
@@ -1177,6 +1207,12 @@ export class SharedWorkspaceGit {
         const baseBranch = await this.#resolveBaseBranch(cwd, ws);
         const nowIso = this.workspaces.nowIso();
         const actorRef = { type: actor.type, id: actor.id, name: actor.name };
+        if (payload.reviewers?.length && !ws.git.allowPeerReview)
+          throw Error("WORKSPACE_GIT_PEER_DISABLED");
+        const invitation = invitations(
+          this.workspaces.reviewers(ws, actor.id),
+          payload,
+        );
 
         /** @param {any} result @param {any} editMeta */
         const finish = (result, editMeta) => {
@@ -1189,6 +1225,13 @@ export class SharedWorkspaceGit {
             action: editMeta.action,
             actor: actorRef,
             summary: editMeta.summary,
+            invitations: this.workspaces.feedback.invitations(
+              ws,
+              actor.name,
+              result,
+              editMeta.pr,
+              invitation.body || invitation.comments?.[0]?.body || "",
+            ),
             diffText: editMeta.diffText ?? null,
             conversation: actor.conversation,
             requestId: requestId ?? null,
@@ -1423,21 +1466,37 @@ export class SharedWorkspaceGit {
           );
         }
 
-        if (payload.action === "pr_reply" || payload.action === "pr_sync") {
+        if (
+          ["pr_reply", "pr_sync", "pr_review", "pr_follow"].includes(
+            payload.action,
+          )
+        ) {
           if (!ws.git.allowPushAndPr)
             throw Error("WORKSPACE_GIT_PUSH_DISABLED");
           const num = payload.pullNumber;
-          const sub = this.workspaces.feedback
-            .submissions(ws.id, actor.id)
-            .find((row) => row.number === num);
-          if (!sub) throw Error("WORKSPACE_GIT_PR_NOT_OWNED");
           const { github } = await this.#remoteInfo(cwd, ws);
           if (!github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
-          const { pr, get, repository, post } = await this.#ownedPull(
+          const { owner, watch } = this.workspaces.feedback.participants(
             ws,
             github.fullName,
-            sub,
-          );
+            actor.id,
+          )(num);
+          const mine = owner?.agentId === actor.id;
+          if (
+            !mine &&
+            (payload.action === "pr_sync" ||
+              (!ws.git.allowPeerReview && payload.action === "pr_reply"))
+          )
+            throw Error("WORKSPACE_GIT_PR_NOT_OWNED");
+          if (["pr_review", "pr_follow"].includes(payload.action)) {
+            if (!ws.git.allowPeerReview)
+              throw Error("WORKSPACE_GIT_PEER_DISABLED");
+            if (mine) throw Error("INVALID_REQUEST");
+          }
+          const { pr, get, repository, post } =
+            mine && owner
+              ? await this.#ownedPull(ws, github.fullName, owner)
+              : await this.#pull(ws, github.fullName, num, actor.id);
           if (payload.action === "pr_sync") {
             if (!ws.git.allowCommit)
               throw Error("WORKSPACE_GIT_CONTRIBUTE_DISABLED");
@@ -1452,6 +1511,85 @@ export class SharedWorkspaceGit {
               payload,
               finish,
             });
+          }
+          const following = payload.follow ?? watch?.following ?? true;
+          const info = {
+            workspaceId: ws.id,
+            repository,
+            number: num,
+            ...(!mine && {
+              following,
+              ...(watch?.following !== following && { followChanged: true }),
+              headSha: pr.head.sha,
+              pullState: pr.merged ? "merged" : pr.state,
+            }),
+          };
+          if (payload.action === "pr_follow") {
+            this.runtime.assertActive(actor.ctx);
+            return finish(
+              { ...info, action: "pr_follow" },
+              {
+                relPath: `PR#${num}`,
+                action: "git_pr_follow",
+                summary: `${following ? "关注" : "取消关注"} PR #${num}`,
+              },
+            );
+          }
+          const signature = `— ${actor.name} (\`${actor.id}\`)`;
+          const body = invitation.body
+            ? `${invitation.body}\n\n${signature}`
+            : "";
+          this.runtime.assertSafeOutput(actor.ctx, body);
+          if (payload.action === "pr_review") {
+            if (!payload.body && !payload.comments?.length)
+              throw Error("INVALID_REQUEST");
+            if (
+              pr.state !== "open" ||
+              !pr.head?.sha ||
+              (payload.comments?.length && !payload.headSha) ||
+              (payload.headSha && payload.headSha !== pr.head.sha)
+            )
+              throw Error("WORKSPACE_GIT_REVIEW_STALE");
+            const comments = invitation.comments?.map((comment) => {
+              const text = ws.git.useRoleApps
+                ? comment.body
+                : `${comment.body}\n\n${signature}`;
+              this.runtime.assertSafeOutput(actor.ctx, text);
+              return {
+                path: normalizeRelPath(comment.path),
+                line: comment.line,
+                side: "RIGHT",
+                body: text,
+              };
+            });
+            this.runtime.assertActive(actor.ctx);
+            const review = await post(`pulls/${num}/reviews`, {
+              event: "COMMENT",
+              commit_id: pr.head.sha,
+              ...(body && { body }),
+              comments,
+            });
+            if (
+              !Number.isSafeInteger(review?.id) ||
+              review.state !== "COMMENTED"
+            )
+              throw Error("WORKSPACE_GIT_REPLY_UNCONFIRMED");
+            return finish(
+              {
+                ...info,
+                action: "pr_review",
+                type: "review",
+                reviewId: review.id,
+                url: review.html_url,
+                invited: invitation.invited,
+              },
+              {
+                relPath: `PR#${num}`,
+                action: "git_pr_review",
+                summary: `审阅 PR #${num}`,
+                pr,
+              },
+            );
           }
           let endpoint = `issues/${num}/comments`;
           const type = payload.replyTo ? "inline" : "comment";
@@ -1469,18 +1607,15 @@ export class SharedWorkspaceGit {
             if (!target) throw Error("RECORD_NOT_FOUND");
             endpoint = `pulls/${num}/comments/${target.replyTo}/replies`;
           }
-          const body = `${payload.body}\n\n— ${actor.name} (\`${actor.id}\`)`;
-          this.runtime.assertSafeOutput(actor.ctx, body);
           this.runtime.assertActive(actor.ctx);
           const reply = await post(endpoint, { body });
           if (!Number.isSafeInteger(reply?.id))
             throw Error("WORKSPACE_GIT_REPLY_UNCONFIRMED");
           return finish(
             {
-              workspaceId: ws.id,
+              ...info,
               action: "pr_reply",
-              repository,
-              number: num,
+              invited: invitation.invited,
               commentId: reply.id,
               type,
               url: reply.html_url,
@@ -1488,6 +1623,7 @@ export class SharedWorkspaceGit {
             {
               relPath: `PR#${num}`,
               action: "git_pr_reply",
+              pr,
               summary: `回复 PR #${num}`,
             },
           );
@@ -1501,13 +1637,20 @@ export class SharedWorkspaceGit {
           const remote = await this.#remoteInfo(cwd, ws);
           if (!remote.github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
           const title = String(payload.title || "").trim();
-          const rawBody = String(payload.body || "").trim();
+          const rawBody = invitation.body.trim();
           if (!title) throw Error("INVALID_REQUEST");
           const footer = `由角色 **${actor.name}** (\`${actor.id}\`) 在共享工作区提交，等待管理员审阅与合并。`;
           const fullBody = rawBody ? `${rawBody}\n\n---\n${footer}` : footer;
+          this.runtime.assertSafeOutput(actor.ctx, fullBody);
+          const token = await this.#credential(
+            ws.git,
+            actor.id,
+            remote.github.fullName,
+          );
+          this.runtime.assertActive(actor.ctx);
           const pr = await requestGithub(
             this.fetchGithub,
-            await this.#credential(ws.git, actor.id, remote.github.fullName),
+            token,
             "POST",
             `/repos/${remote.github.owner}/${remote.github.repo}/pulls`,
             {
@@ -1522,6 +1665,7 @@ export class SharedWorkspaceGit {
             {
               workspaceId: ws.id,
               action: "pr_create",
+              invited: invitation.invited,
               repository: remote.github.fullName,
               number: pr.number,
               url: pr.html_url,
@@ -1537,6 +1681,7 @@ export class SharedWorkspaceGit {
             {
               relPath: `PR#${pr.number}`,
               action: "git_pr_create",
+              pr,
               summary: `创建 PR #${pr.number}：${title}`,
             },
           );

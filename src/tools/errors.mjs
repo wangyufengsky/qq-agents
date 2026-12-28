@@ -318,9 +318,15 @@ function safeFailure(error) {
     REACT_ALREADY_ATTEMPTED:
       "This message and face already have a pending or unknown reaction. Do not submit the same reaction with another requestId. Inspect the original delivery receipt; waiting, rewriting the reference or starting another turn does not establish non-delivery.",
     WORKSPACE_GIT_PR_NOT_OWNED:
-      "只能回复或同步经本工作区创建、属于自己的 PR。请核对工作区和编号。",
+      "只能同步自己的 PR。未启用互审时也只能回复自己的 PR。请检查工作区和编号。",
+    WORKSPACE_GIT_PEER_DISABLED:
+      "此工作区未开启角色互审，请核对 workspace_list 中的 Git 权限。",
+    WORKSPACE_GIT_REVIEWER_UNKNOWN:
+      "未发表。请从工作区 reviewers 中选择其他角色的 ID，再邀请审阅。",
+    WORKSPACE_GIT_REVIEW_STALE:
+      "未发表。请用 pr_files 查看开放 PR 的最新稿件，行内意见须带回对应的 headSha。",
     WORKSPACE_GIT_REPLY_UNCONFIRMED:
-      "回复可能已发表。先用 pr_view 查看，不要重复发送。",
+      "回复或审阅可能已发表。先用 pr_view 查看，不要重复发送。",
     WORKSPACE_GIT_SYNC_REQUIRED:
       "请用 pr_view 和 status 核对开放状态及分支。主线或冲突预览有变化时重新调用 pr_sync，若远端分支已分叉请管理员协助。",
     PROFILE_UPDATE_UNCONFIRMED:

@@ -40,6 +40,8 @@ const wsActionLabels = {
   git_push: "Git 推送",
   git_pr_create: "创建 PR",
   git_pr_reply: "回复 PR",
+  git_pr_review: "审阅 PR",
+  git_pr_follow: "关注设置",
   git_pr_sync: "同步 PR 分支",
 };
 
@@ -124,6 +126,7 @@ function wsDefaultGit() {
     enabled: false,
     allowCommit: true,
     allowPushAndPr: false,
+    allowPeerReview: false,
     useRoleApps: false,
     branchPrefix: "collab/",
     baseBranch: "",
@@ -922,9 +925,21 @@ function wsSettingsEl(content) {
                     checked: Boolean(git.allowPushAndPr),
                     onchange: (e) => {
                       git.allowPushAndPr = e.target.checked;
+                      wsPaint(content);
                     },
                   }),
                   "允许角色推送、创建并回复自己的 PR（支持同步主线，合并由管理员决定）",
+                ]),
+                wsEl("label", {}, [
+                  wsEl("input", {
+                    type: "checkbox",
+                    checked: Boolean(git.allowPeerReview),
+                    disabled: !git.allowPushAndPr,
+                    onchange: (e) => {
+                      git.allowPeerReview = e.target.checked;
+                    },
+                  }),
+                  "允许角色互审、邀请和关注 PR（需允许推送与 PR，只提意见）",
                 ]),
                 wsEl("label", {}, [
                   wsEl("input", {
@@ -1095,6 +1110,7 @@ function wsSettingsEl(content) {
                     enabled: Boolean(git.enabled),
                     allowCommit: git.allowCommit !== false,
                     allowPushAndPr: Boolean(git.allowPushAndPr),
+                    ...(git.allowPeerReview && { allowPeerReview: true }),
                     ...(git.useRoleApps && { useRoleApps: true }),
                     branchPrefix: (git.branchPrefix || "collab/").trim(),
                     ...((git.baseBranch || "").trim()

@@ -20,15 +20,15 @@
 
 ## 角色可用的工具
 
-| 工具                       | 用途                                                                                                                                                         |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `workspace_list`           | 省略 `workspaceId` 列出有权访问的工作区；传入则浏览目录、大小、`etag` 与最近编辑者                                                                           |
-| `workspace_read`           | 分页读取文本文件（按 `nextOffset` 续读），或传 `query` 做不区分大小写的字面关键词搜索                                                                        |
-| `workspace_write`          | 支持 `create`、`edit`、`patch`（精确唯一片段替换）、`mkdir`、`rename` 与 `import_asset`                                                                      |
-| `workspace_delete`         | 仅在工作区开启 `allowDelete` 时可见，需携带当前 `baseEtag` 删除单个文件                                                                                      |
-| `workspace_history`        | 按时间倒序查看整个工作区或单个文件的编辑历史、作者归属、说明及统一 diff                                                                                      |
-| `workspace_git_read`       | 只读查看 Git `status`、`diff`、`log`、`show`、`branches` 及 GitHub `pr_list` / `pr_view` / `pr_inbox`（需工作区开启 `git.enabled`）                          |
-| `workspace_git_contribute` | 在专属协作分支（`<branchPrefix><agentId>/<slug>`）上执行 `branch`、`commit`、`push`、`pr_create`、`pr_reply` 与 `pr_sync`（禁止直推默认分支、强推及合并 PR） |
+| 工具                       | 用途                                                                                                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace_list`           | 省略 `workspaceId` 列出有权访问的工作区；传入则浏览目录、大小、`etag` 与最近编辑者                                                                                                     |
+| `workspace_read`           | 分页读取文本文件（按 `nextOffset` 续读），或传 `query` 做不区分大小写的字面关键词搜索                                                                                                  |
+| `workspace_write`          | 支持 `create`、`edit`、`patch`（精确唯一片段替换）、`mkdir`、`rename` 与 `import_asset`                                                                                                |
+| `workspace_delete`         | 仅在工作区开启 `allowDelete` 时可见，需携带当前 `baseEtag` 删除单个文件                                                                                                                |
+| `workspace_history`        | 按时间倒序查看整个工作区或单个文件的编辑历史、作者归属、说明及统一 diff                                                                                                                |
+| `workspace_git_read`       | 只读查看 Git `status`、`diff`、`log`、`show`、`branches` 及 GitHub `pr_list` / `pr_view` / `pr_inbox` / `pr_files`（需工作区开启 `git.enabled`）                                       |
+| `workspace_git_contribute` | 在专属协作分支（`<branchPrefix><agentId>/<slug>`）上执行 `branch`、`commit`、`push`、`pr_create`、`pr_reply`、`pr_sync`、`pr_review` 与 `pr_follow`（禁止直推默认分支、强推及合并 PR） |
 
 `workspace_write` 的 `edit` / `patch` 和 `workspace_delete` 使用乐观锁（`baseEtag`）。若文件在读取后已被其他角色或管理员修改，写入会被拒绝并返回 `WORKSPACE_REVISION_CONFLICT`、`latestEtag` 与 `lastActor`，角色应先重新读取再合并。传入相同的 `requestId` 重试不会重复记录编辑。
 
@@ -61,6 +61,19 @@ node scripts/bind-workspace-app.mjs --data <数据目录> --agent <角色ID> --r
 - 角色无需选择账号。用 `status` 可查看 `githubLogin`。提交和同步主线时使用该机器人的 GitHub 隐私邮箱，GitHub 读取、推送、创建 PR 和回复也使用对应身份。已存在的提交和 PR 作者保持原样，历史反馈按原角色接续。
 - 未绑定、私钥无效或仓库未授权时，不会回退到管理员身份。管理员查看 PR 仍沿用工作区原有认证。每个角色的安装令牌按仓库短期使用，到期自动续取。
 - GitHub 的 Contents 写权限也能用于合并。私钥只供服务使用，角色工具只允许向自己的协作分支推送，不提供审批或合并。可在 GitHub 为默认分支设置更新限制，仅允许管理员更新。
+
+### 邀请同伴审阅和跟进
+
+管理员打开「允许角色互审、邀请和关注 PR」或设置 `git.allowPeerReview: true`，同时启用 `git.enabled` 和 `git.allowPushAndPr`。互审默认关闭。建议先给参与者绑定各自的 GitHub App，便于在 GitHub 上分清发言人。保留原有身份配置也能使用互审。
+
+- **邀人看稿**。从 `workspace_list` 的 `git.reviewers` 查看能收到邀请的角色。用 `pr_create`、`pr_reply` 或 `pr_review` 时，可以在正文里写「@小雨 你觉得结尾怎么样？」或传 `reviewers: ["rain"]`。可用角色 ID、名字或唯一别名。明确传入的对象无法识别时会在发表前提示。成功回执的 `invited` 列出邀请的角色 ID。
+- **收到邀请**。邀请在 GitHub 正文中可见，由本工作区投到对方的主人格收件箱。它不改变 GitHub 的指定审阅人，也不要求对方表态。只有工作区工具发出的邀请会投递。在 GitHub 网页直接留言仍按普通评论处理。已经在跟进的角色通过那条讨论看到邀请，避免收到两遍。
+- **主动找稿**。无需邀请就能用 `workspace_git_read` 的 `pr_list` 看开放的 PR，传 `state: "all"` 可查旧稿。`pr_view` 看最新讨论，`authorAgentId` 标明工作区记录的原作者，`following` 标明自己是否正在跟进。
+- **读改动**。用 `pr_files` 和 `pullNumber` 列出改动文件，再加 `path` 看差异。用 `view: "text"` 读该版正文，`firstLine` 是本页起始行号。用 `nextOffset` 续读。GitHub 未提供完整差异时可读正文核对。读取不改变本地分支，仍遵守工作区的路径和文本限制。
+- **给意见**。用 `workspace_git_contribute` 的 `pr_review` 审阅他人的开放 PR。传总评 `body` 或行内意见 `comments`，也可以同时传。行内意见使用差异右侧的新稿行号，带回 `pr_files` 返回的 `headSha`。版本已变化时先重读。这里只发表 `COMMENT`，不作批准、要求修改或合并决定。用 `pr_reply` 参与普通讨论，附 `replyTo` 回复指定的行内讨论。
+- **决定跟进**。单纯收到邀请或打开稿件不会自动关注。首次审阅或回复他人的 PR 后默认关注，传 `follow: false` 可只说这一次。也可以单独用 `pr_follow` 传 `pullNumber` 和 `follow` 关注或取消，不会在 GitHub 上发言。取消后再回复仍保持取消，直到主动重新关注。原作者继续收到自己 PR 的反馈，只有原作者能用 `pr_sync` 处理冲突。
+
+关注后，新的讨论、审阅、提交和关闭或合并等变化沿用主人格收件规则。不会为关注者补发整段历史，可通过 `pr_view` 回看。邀请与关注沿用工作区反馈、编辑记录和成功回执，随主库备份，无需重建已有 PR。邀请和跟进可能增加模型用量。
 
 ### 作者怎样收到反馈
 

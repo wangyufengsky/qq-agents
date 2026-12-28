@@ -18,7 +18,7 @@ export async function requestGithub(fetchFn, token, method, endpoint, body) {
     throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
   // A lost response or a failed gateway cannot rule out an already published reply.
   const uncertain =
-    method === "POST" && /\/(comments|replies)$/.test(endpoint)
+    method === "POST" && /\/(comments|replies|reviews)$/.test(endpoint)
       ? "WORKSPACE_GIT_REPLY_UNCONFIRMED"
       : "WORKSPACE_GIT_PR_FAILED";
   let response;
