@@ -124,6 +124,7 @@ function wsDefaultGit() {
     enabled: false,
     allowCommit: true,
     allowPushAndPr: false,
+    useRoleApps: false,
     branchPrefix: "collab/",
     baseBranch: "",
     remote: "origin",
@@ -925,6 +926,17 @@ function wsSettingsEl(content) {
                   }),
                   "允许角色推送、创建并回复自己的 PR（支持同步主线，合并由管理员决定）",
                 ]),
+                wsEl("label", {}, [
+                  wsEl("input", {
+                    type: "checkbox",
+                    checked: Boolean(git.useRoleApps),
+                    onchange: (e) => {
+                      git.useRoleApps = e.target.checked;
+                      wsPaint(content);
+                    },
+                  }),
+                  "角色使用各自的 GitHub App（未绑定时不会借用管理员身份）",
+                ]),
               ]),
               wsEl("div", { className: "ws-form-grid" }, [
                 wsEl("label", {}, [
@@ -948,7 +960,9 @@ function wsSettingsEl(content) {
                   }),
                 ]),
                 wsEl("label", {}, [
-                  "GitHub 认证方式",
+                  git.useRoleApps
+                    ? "管理员浏览 GitHub 的认证方式"
+                    : "GitHub 认证方式",
                   wsEl(
                     "select",
                     {
@@ -1081,6 +1095,7 @@ function wsSettingsEl(content) {
                     enabled: Boolean(git.enabled),
                     allowCommit: git.allowCommit !== false,
                     allowPushAndPr: Boolean(git.allowPushAndPr),
+                    ...(git.useRoleApps && { useRoleApps: true }),
                     branchPrefix: (git.branchPrefix || "collab/").trim(),
                     ...((git.baseBranch || "").trim()
                       ? { baseBranch: git.baseBranch.trim() }

@@ -75,6 +75,7 @@
     "scripts/gaia-unification.mjs",
     "scripts/gaia-packs.mjs",
     "scripts/check.mjs",
+    "scripts/bind-workspace-app.mjs",
     "scripts/export.mjs",
     "src/core/secrets.mjs",
     "src/memory/evidence-references.mjs",

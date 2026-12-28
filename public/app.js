@@ -208,7 +208,7 @@ async function api(url, data, method, signal, request = fetch) {
         WORKSPACE_GIT_REMOTE_UNSUPPORTED:
           "仅支持 GitHub 远端或受支持的本地远端。",
         WORKSPACE_GIT_AUTH_UNAVAILABLE:
-          "GitHub 凭据不可用，请检查 Token 保存或本机 gh 登录状态。",
+          "GitHub 凭据不可用，请检查该角色的 App 绑定和仓库授权，或工作区的 Token、gh 登录状态。",
         WORKSPACE_GIT_PR_EXISTS: "当前分支已存在打开的 PR。",
         WORKSPACE_GIT_PR_FAILED: "调用 GitHub PR 接口失败，请稍后重试。",
         WORKSPACE_GIT_COMMAND_FAILED: "Git 命令执行失败，请检查仓库状态。",

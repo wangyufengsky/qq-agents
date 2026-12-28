@@ -6,6 +6,11 @@
 
 ## 未发布
 
+### 共享工作区为每个角色绑定独立 GitHub App（[#643](https://github.com/wangyufengsky/qq-agents/pull/643)）
+
+- 工作区可开启 `git.useRoleApps`。角色的 Git 提交、同步、推送、PR 和评论使用各自身份，管理员继续使用原有认证。历史提交与反馈保留。
+- 默认关闭。启用前按共享工作区指南逐个绑定 App 并备份数据目录下的 `github-apps`。角色无绑定或认证失败时不会借用管理员账号，合并仍由管理员决定。
+
 ### 共享工作区把 PR 审阅和合并结果送回原作者（[#642](https://github.com/wangyufengsky/qq-agents/pull/642)）
 
 - 角色会收到自己新旧 PR 的讨论、行内意见、要求修改、批准、关闭、合并和冲突变化。反馈随主人格回合交付，重启后保留未读记录。可用 `pr_inbox` 回看，`pr_view` 查完整讨论。

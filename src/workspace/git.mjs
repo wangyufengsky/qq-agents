@@ -5,6 +5,12 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { promisify } from "node:util";
+import {
+  requestGithub,
+  roleApp,
+  botEmail,
+  RoleAppTokens,
+} from "./github-app.mjs";
 import { readDiscussion, discussionPage } from "./pull-feedback.mjs";
 import {
   decodeWorkspaceText,
@@ -16,7 +22,6 @@ const execFileAsync = promisify(execFile);
 const MAX_DIFF_CHARS = 16000;
 const MAX_BUFFER = 2 * 1024 * 1024;
 const GIT_TIMEOUT_MS = 30000;
-const GH_API_ORIGIN = "https://api.github.com";
 const SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,60}$/;
 const HEX_REF_RE = /^[0-9a-fA-F]{4,40}$/;
 const LOG_SEP = "\x1f";
@@ -203,6 +208,7 @@ export class SharedWorkspaceGit {
   /** @param {import("./service.mjs").SharedWorkspaceService} workspaces */
   constructor(workspaces) {
     this.workspaces = workspaces;
+    this.appTokens = new RoleAppTokens();
   }
 
   /** @returns {any} */
@@ -393,8 +399,15 @@ export class SharedWorkspaceGit {
     };
   }
 
-  /** @param {import("./policy.mjs").WorkspaceGitConfig} gitConfig */
-  async #credential(gitConfig) {
+  /** @param {import("./policy.mjs").WorkspaceGitConfig} gitConfig @param {string|null} agentId @param {string} repository */
+  async #credential(gitConfig, agentId, repository) {
+    // Only the admin console has no agent id. Never publish as the admin when a binding is missing.
+    if (gitConfig.useRoleApps && agentId !== null)
+      return this.appTokens.get(
+        this.fetchGithub,
+        this.#app(agentId),
+        repository,
+      );
     if (gitConfig.auth === "gh") {
       try {
         const { stdout } = await execFileAsync(
@@ -413,88 +426,46 @@ export class SharedWorkspaceGit {
     return token;
   }
 
-  /**
-   * @param {import("./policy.mjs").WorkspaceGitConfig} gitConfig
-   * @param {"GET" | "POST"} method
-   * @param {string} endpoint
-   * @param {unknown} [body]
-   * @param {string} [credential]
-   */
-  async #githubRequest(gitConfig, method, endpoint, body, credential) {
-    const token = credential ?? (await this.#credential(gitConfig));
-    const url = new URL(endpoint, GH_API_ORIGIN);
-    if (url.origin !== GH_API_ORIGIN)
-      throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
-    const fetchFn = this.runtime.workspaceGithubFetch || fetch;
-    // A lost response or a failed gateway cannot rule out an already published reply.
-    const uncertain =
-      method === "POST" && /\/(comments|replies)$/.test(endpoint)
-        ? "WORKSPACE_GIT_REPLY_UNCONFIRMED"
-        : "WORKSPACE_GIT_PR_FAILED";
-    let response;
-    try {
-      response = await fetchFn(url.href, {
-        method,
-        redirect: "error",
-        signal: AbortSignal.timeout(15000),
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${token}`,
-          "X-GitHub-Api-Version": "2022-11-28",
-          "User-Agent": "qq-agents-shared-workspace",
-          ...(body !== undefined ? { "content-type": "application/json" } : {}),
-        },
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      });
-    } catch (error) {
-      throw Error(uncertain, { cause: error });
-    }
-    /** @type {any} */
-    let payload;
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-    if (!response.ok) {
-      if (response.status >= 500) throw Error(uncertain);
-      if (response.status === 401 || response.status === 403) {
-        throw Error("WORKSPACE_GIT_AUTH_UNAVAILABLE");
+  /** @param {string} agentId */
+  #app(agentId) {
+    return roleApp(this.runtime.installationRoot, agentId);
+  }
+
+  /** @param {import("./policy.mjs").WorkspaceGitConfig} config @param {string} agentId */
+  #authorEmail(config, agentId) {
+    return config.useRoleApps
+      ? botEmail(this.#app(agentId))
+      : `${agentId}@workspace.local`;
+  }
+
+  // The log may contain both legacy and App commits from the same role.
+  #authorEmails() {
+    const emails = new Set();
+    for (const a of this.runtime.config.agents) {
+      try {
+        emails.add(botEmail(this.#app(a.id)));
+      } catch {
+        /* No local binding for this role. */
       }
-      if (
-        method === "POST" &&
-        response.status === 422 &&
-        typeof payload?.message === "string" &&
-        /pull request already exists/i.test(payload.message)
-      ) {
-        throw Error("WORKSPACE_GIT_PR_EXISTS");
-      }
-      if (
-        method === "POST" &&
-        response.status === 422 &&
-        Array.isArray(payload?.errors) &&
-        payload.errors.some(
-          (/** @type {any} */ e) =>
-            typeof e?.message === "string" &&
-            /pull request already exists/i.test(e.message),
-        )
-      ) {
-        throw Error("WORKSPACE_GIT_PR_EXISTS");
-      }
-      throw Error("WORKSPACE_GIT_PR_FAILED");
     }
-    return payload;
+    return emails;
+  }
+
+  get fetchGithub() {
+    return this.runtime.workspaceGithubFetch || fetch;
   }
 
   /** Use the same fixed GitHub origin for fetch and non-forced push.
-   * @param {import("./policy.mjs").WorkspaceGitConfig} config */
-  async #networkOptions(config) {
-    const token = await this.#credential(config);
+   * @param {import("./policy.mjs").WorkspaceGitConfig} config @param {string} agentId @param {string} repository */
+  async #networkOptions(config, agentId, repository) {
+    const token = await this.#credential(config, agentId, repository);
     const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
     return {
       network: true,
       env: {
-        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_1: "credential.helper",
+        GIT_CONFIG_VALUE_1: "",
         GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
         GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
       },
@@ -581,7 +552,7 @@ export class SharedWorkspaceGit {
           `https://github.com/${repository}.git`,
           `refs/heads/${baseBranch}`,
         ],
-        await this.#networkOptions(ws.git),
+        await this.#networkOptions(ws.git, actor.id, repository),
       );
     if (
       (
@@ -712,7 +683,7 @@ export class SharedWorkspaceGit {
         "-c",
         `user.name=${actor.name}`,
         "-c",
-        `user.email=${actor.id}@workspace.local`,
+        `user.email=${this.#authorEmail(ws.git, actor.id)}`,
         "commit-tree",
         tree,
         "-p",
@@ -753,22 +724,36 @@ export class SharedWorkspaceGit {
     );
   }
 
-  /** @param {import("./policy.mjs").SharedWorkspaceConfig} ws @param {string} repository @param {number} number */
-  async #pull(ws, repository, number) {
-    const token = await this.#credential(ws.git);
+  /** @param {import("./policy.mjs").SharedWorkspaceConfig} ws @param {string} repository @param {number} number @param {string|null} agentId */
+  async #pull(ws, repository, number, agentId) {
+    const token = await this.#credential(ws.git, agentId, repository);
     /** @param {string} endpoint */
     const get = (endpoint) =>
-      this.#githubRequest(
-        ws.git,
+      requestGithub(
+        this.fetchGithub,
+        token,
         "GET",
         `/repos/${repository}/${endpoint}`,
-        undefined,
-        token,
       );
     const pr = await get(`pulls/${number}`);
     if (pr?.number !== number || !["open", "closed"].includes(pr.state))
       throw Error("WORKSPACE_GIT_PR_FAILED");
-    return { pr, get, repository };
+    return {
+      pr,
+      get,
+      repository,
+      post: /** @param {string} endpoint @param {unknown} body */ (
+        endpoint,
+        body,
+      ) =>
+        requestGithub(
+          this.fetchGithub,
+          token,
+          "POST",
+          `/repos/${repository}/${endpoint}`,
+          body,
+        ),
+    };
   }
 
   /** @param {import("./policy.mjs").SharedWorkspaceConfig} ws @param {string} repository
@@ -779,7 +764,7 @@ export class SharedWorkspaceGit {
       sub.repository.toLowerCase() !== repository.toLowerCase()
     )
       throw Error("WORKSPACE_GIT_PR_NOT_OWNED");
-    const result = await this.#pull(ws, repository, sub.number);
+    const result = await this.#pull(ws, repository, sub.number, sub.agentId);
     const { pr } = result;
     if (
       !pr.head?.ref ||
@@ -886,8 +871,17 @@ export class SharedWorkspaceGit {
           }
         }
       }
+      let githubLogin;
+      if (ws.git.useRoleApps && actor.type === "agent") {
+        try {
+          githubLogin = this.#app(actor.id).slug + "[bot]";
+        } catch {
+          githubLogin = null;
+        }
+      }
       return {
         workspaceId: ws.id,
+        ...(githubLogin !== undefined && { githubLogin }),
         kind: "status",
         branch: currentBranch,
         baseBranch,
@@ -952,10 +946,12 @@ export class SharedWorkspaceGit {
         .map((r) => r.trim())
         .filter(Boolean);
       const hasMore = rawRecords.length > safeLimit;
+      const agents = this.#authorEmails();
       const items = rawRecords.slice(0, safeLimit).map((rec) => {
         const [hash, shortHash, authorName, authorEmail, at, subject] =
           rec.split(LOG_SEP);
-        const isAgent = Boolean(authorEmail?.endsWith("@workspace.local"));
+        const isAgent =
+          authorEmail?.endsWith("@workspace.local") || agents.has(authorEmail);
         return {
           hash,
           shortHash,
@@ -989,7 +985,9 @@ export class SharedWorkspaceGit {
       const [hash, authorName, authorEmail, at, subject] = meta.stdout
         .trim()
         .split(LOG_SEP);
-      const isAgent = Boolean(authorEmail?.endsWith("@workspace.local"));
+      const isAgent =
+        authorEmail?.endsWith("@workspace.local") ||
+        this.#authorEmails().has(authorEmail);
       const diff = await this.#safeDiff(cwd, [
         "diff-tree",
         "--no-commit-id",
@@ -1054,8 +1052,9 @@ export class SharedWorkspaceGit {
         sort: "updated",
         direction: "desc",
       });
-      const rows = await this.#githubRequest(
-        ws.git,
+      const rows = await requestGithub(
+        this.fetchGithub,
+        await this.#credential(ws.git, actor.id, remote.github.fullName),
         "GET",
         `/repos/${remote.github.owner}/${remote.github.repo}/pulls?${query.toString()}`,
       );
@@ -1085,7 +1084,12 @@ export class SharedWorkspaceGit {
       const num = input.pullNumber;
       if (!Number.isSafeInteger(num) || !num || num < 1)
         throw Error("INVALID_REQUEST");
-      const { pr, get } = await this.#pull(ws, remote.github.fullName, num);
+      const { pr, get } = await this.#pull(
+        ws,
+        remote.github.fullName,
+        num,
+        actor.id,
+      );
       const { feedback, unavailable } = await readDiscussion(get, pr);
       const bodyBound = boundText(String(pr.body || ""), 8000);
       return {
@@ -1288,6 +1292,7 @@ export class SharedWorkspaceGit {
               throw Error("WORKSPACE_PATH_DENIED");
             }
           }
+          const authorEmail = this.#authorEmail(ws.git, actor.id);
           if (addPaths.length > 0) {
             await this.#git(cwd, ["add", "--", ...addPaths]);
           }
@@ -1308,7 +1313,6 @@ export class SharedWorkspaceGit {
             await this.#unstage(cwd, commitPaths);
             throw error;
           }
-          const authorEmail = `${actor.id}@workspace.local`;
           const message = String(payload.message || "").trim();
           if (!message) throw Error("INVALID_REQUEST");
           await this.#git(cwd, [
@@ -1359,7 +1363,11 @@ export class SharedWorkspaceGit {
             await this.#git(
               cwd,
               ["push", pushUrl, refspec],
-              await this.#networkOptions(ws.git),
+              await this.#networkOptions(
+                ws.git,
+                actor.id,
+                remote.github.fullName,
+              ),
             );
             // Track the pushed remote ref locally without persisting any credential in git config.
             const head = await this.#git(
@@ -1425,7 +1433,7 @@ export class SharedWorkspaceGit {
           if (!sub) throw Error("WORKSPACE_GIT_PR_NOT_OWNED");
           const { github } = await this.#remoteInfo(cwd, ws);
           if (!github) throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
-          const { pr, get, repository } = await this.#ownedPull(
+          const { pr, get, repository, post } = await this.#ownedPull(
             ws,
             github.fullName,
             sub,
@@ -1464,12 +1472,7 @@ export class SharedWorkspaceGit {
           const body = `${payload.body}\n\n— ${actor.name} (\`${actor.id}\`)`;
           this.runtime.assertSafeOutput(actor.ctx, body);
           this.runtime.assertActive(actor.ctx);
-          const reply = await this.#githubRequest(
-            ws.git,
-            "POST",
-            `/repos/${repository}/${endpoint}`,
-            { body },
-          );
+          const reply = await post(endpoint, { body });
           if (!Number.isSafeInteger(reply?.id))
             throw Error("WORKSPACE_GIT_REPLY_UNCONFIRMED");
           return finish(
@@ -1502,8 +1505,9 @@ export class SharedWorkspaceGit {
           if (!title) throw Error("INVALID_REQUEST");
           const footer = `由角色 **${actor.name}** (\`${actor.id}\`) 在共享工作区提交，等待管理员审阅与合并。`;
           const fullBody = rawBody ? `${rawBody}\n\n---\n${footer}` : footer;
-          const pr = await this.#githubRequest(
-            ws.git,
+          const pr = await requestGithub(
+            this.fetchGithub,
+            await this.#credential(ws.git, actor.id, remote.github.fullName),
             "POST",
             `/repos/${remote.github.owner}/${remote.github.repo}/pulls`,
             {
