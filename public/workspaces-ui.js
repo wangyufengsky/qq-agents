@@ -43,6 +43,7 @@ const wsActionLabels = {
   git_pr_review: "审阅 PR",
   git_pr_follow: "关注设置",
   git_pr_sync: "同步 PR 分支",
+  git_sync_base: "同步工作树主线",
 };
 
 const wsScopeLabels = {
@@ -945,7 +946,7 @@ function wsSettingsEl(content) {
                       git.allowCommit = e.target.checked;
                     },
                   }),
-                  "允许角色在协作分支提交",
+                  "允许角色在协作分支提交（同时开启独立工作树和自动同步时，可带着草稿主动同步主线）",
                 ]),
                 wsEl("label", {}, [
                   wsEl("input", {
@@ -956,7 +957,7 @@ function wsSettingsEl(content) {
                       wsPaint(content);
                     },
                   }),
-                  "允许角色推送、创建并回复自己的 PR（支持同步主线，合并由管理员决定）",
+                  "允许角色推送、创建并回复自己的 PR（支持处理 PR 冲突，合并由管理员决定）",
                 ]),
                 wsEl("label", {}, [
                   wsEl("input", {

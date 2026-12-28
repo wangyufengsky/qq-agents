@@ -1947,8 +1947,8 @@ function syncFixture(t, options = {}, fixtureOptions = {}) {
   const git = (...args) => gitSync(repoDir, args);
   const other = makeTempDir(t, "qq-ws-owner-");
   gitSync(other, ["clone", "-q", bareDir, "."]);
-  const advance = (file) => {
-    fs.writeFileSync(path.join(other, file), "新稿\n");
+  const advance = (file, text = "新稿\n") => {
+    fs.writeFileSync(path.join(other, file), text);
     gitSync(other, ["add", file]);
     gitSync(other, ["commit", "-qm", "merge story"]);
     gitSync(other, ["push", "-q", "origin", "main"]);
@@ -2110,6 +2110,269 @@ test("base updates include safe overlaps in staged renames and new drafts and le
   assert.match(diff, /主线修订/);
   assert.doesNotMatch(diff, /\.env/);
   assert.equal(gitSync(mine, ["status", "--porcelain"]), before);
+});
+
+function localSyncFixture(t, options = {}) {
+  const f = syncFixture(t, {
+    roleWorktrees: true,
+    allowPushAndPr: false,
+    ...options,
+  });
+  const mine = path.join(f.repoDir + "-worktrees", "agent-0");
+  const local = (...args) => gitSync(mine, args);
+  const write = (name, text) => fs.writeFileSync(path.join(mine, name), text);
+  const read = (name) =>
+    fs.readFileSync(path.join(mine, name), "utf8").replaceAll("\r\n", "\n");
+  const contribute = (action, extra = {}) =>
+    dispatchTool(f.runtime, f.ctx, "workspace_git_contribute", {
+      workspaceId: "story-git",
+      action,
+      ...extra,
+    });
+  const sync = (extra) => contribute("sync_base", extra);
+  return { ...f, mine, local, write, read, contribute, sync };
+}
+
+test("sync_base keeps a first draft unpublished and untouched until the author resolves the latest preview", async (t) => {
+  const {
+    runtime,
+    ctx,
+    git,
+    local,
+    repoDir,
+    bareDir,
+    status,
+    advance,
+    tick,
+    branch,
+    sync,
+    write,
+    read,
+  } = localSyncFixture(t);
+  const file = "README.md";
+  const before = git("rev-parse", "HEAD");
+  assert.equal((await status()).branch, null);
+  write(file, "我的稿子\n");
+  write("notes.md", "未跟踪");
+  const first = advance(file);
+  await tick();
+  const preview = await sync();
+  assert.equal(preview.status, "conflict");
+  assert.equal(preview.baseSha, first);
+  assert.match(preview.conflicts[0].text, /我的稿子[\s\S]*新稿/);
+  assert.equal(local("rev-parse", "HEAD"), before);
+  assert.equal(read(file), "我的稿子\n");
+  assert.equal(local("diff", "--cached"), "");
+  const resolution = (p) => ({
+    preview: p.preview,
+    resolutions: [{ path: file, text: "取两稿之长\n" }],
+  });
+  write(file, "继续改的稿子\n");
+  await assert.rejects(
+    sync(resolution(preview)),
+    /WORKSPACE_GIT_SYNC_REQUIRED/,
+  );
+  assert.equal(read(file), "继续改的稿子\n");
+  const second = await sync();
+  assert.notEqual(second.preview, preview.preview);
+  const latest = advance("later.md");
+  await assert.rejects(sync(resolution(second)), /WORKSPACE_GIT_SYNC_REQUIRED/);
+  assert.equal(local("rev-parse", "HEAD"), before);
+  const current = await sync();
+  assert.match(current.conflicts[0].text, /继续改的稿子/);
+  const args = { ...resolution(current), requestId: "keep-both" };
+  const receipt = await sync(args);
+  assert.equal(receipt.status, "synced");
+  assert.equal(receipt.commit, latest);
+  assert.equal((await sync(args)).replayed, true);
+  assert.equal(read(file), "取两稿之长\n");
+  assert.equal(read("notes.md"), "未跟踪");
+  assert.equal(read("later.md"), "新稿\n");
+  assert.equal(local("show", "HEAD:README.md"), "新稿");
+  assert.equal(local("diff", "--cached"), "");
+  assert.equal((await status()).baseIncluded, true);
+  assert.equal((await status()).clean, false);
+  assert.equal((await sync()).status, "up_to_date");
+  assert.equal((await branch("my-story")).keptDraft, true);
+  assert.equal(read(file), "取两稿之长\n");
+  assert.equal(git("rev-parse", "HEAD"), before);
+  assert.equal(fs.existsSync(path.join(repoDir, "later.md")), false);
+  assert.equal(
+    gitSync(bareDir, ["branch", "--format=%(refname:short)"]),
+    "main",
+  );
+  const [tool] = scopedCatalog(runtime, ctx, {
+    names: ["workspace_git_contribute"],
+  }).tools;
+  assert.match(tool.description, /sync_base.*preview.*resolutions/);
+  assert.match(JSON.stringify(tool.inputSchema), /sync_base/);
+  const prompt = runtime.workspaces.feedback.opening({
+    ...ctx,
+    allowedTools: ["workspace_git_read", "workspace_git_contribute"],
+  });
+  assert.match(prompt, /sync_base/);
+  runtime.config.sharedWorkspaces[0].git.allowCommit = false;
+  assert.doesNotMatch(
+    runtime.workspaces.feedback.opening({
+      ...ctx,
+      allowedTools: ["workspace_git_read", "workspace_git_contribute"],
+    }),
+    /sync_base/,
+  );
+});
+
+test("sync_base integrates a divergent branch and keeps staged and unstaged work separate from its merge commit", async (t) => {
+  const { git, local, contribute, branch, advance, sync, write, read } =
+    localSyncFixture(t);
+  await branch("story");
+  write("story.md", "第一稿");
+  const saved = await contribute("commit", { message: "first draft" });
+  write("story.md", "暂存稿");
+  local("add", "story.md");
+  write("story.md", "继续改稿");
+  write("idea.md", "灵感");
+  const latest = advance("index.md");
+  const result = await sync();
+  assert.equal(result.status, "synced");
+  assert.equal(result.branch, "collab/agent-0/story");
+  assert.equal(local("rev-parse", "HEAD^1"), saved.commit);
+  assert.equal(local("rev-parse", "HEAD^2"), latest);
+  assert.equal(local("show", "HEAD:story.md"), "第一稿");
+  assert.equal(local("show", ":story.md"), "暂存稿");
+  assert.equal(read("story.md"), "继续改稿");
+  assert.equal(read("idea.md"), "灵感");
+  assert.equal(read("index.md"), "新稿\n");
+  assert.equal(git("status", "--porcelain"), "");
+  assert.equal(local("log", "-1", "--format=%ae"), "agent-0@workspace.local");
+});
+
+test("sync_base combines distant edits in one file and restores both drafts if the branch cannot move", async (t) => {
+  const { mine, local, branch, advance, sync, write, read } =
+    localSyncFixture(t);
+  const story = "稿件 1.md";
+  const start = advance(story, "第一行\n中间段\n最后一行\n");
+  const { branch: name } = await branch("revision");
+  write(story, "暂存开头\n中间段\n最后一行\n");
+  local("add", story);
+  write(story, "新的开头\n中间段\n最后一行\n");
+  write("note.md", "手记");
+  const latest = advance(story, "第一行\n中间段\n新的结尾\n");
+  const lock = path.resolve(
+    mine,
+    local("rev-parse", "--git-path", "refs/heads/" + name) + ".lock",
+  );
+  fs.writeFileSync(lock, "", { flag: "wx" });
+  await assert.rejects(sync(), /WORKSPACE_GIT_COMMAND_FAILED/);
+  assert.equal(local("rev-parse", "HEAD"), start);
+  assert.equal(
+    local("show", ":" + story).replaceAll("\r\n", "\n"),
+    "暂存开头\n中间段\n最后一行",
+  );
+  assert.equal(read(story), "新的开头\n中间段\n最后一行\n");
+  assert.equal(read("note.md"), "手记");
+  fs.unlinkSync(lock);
+  assert.equal((await sync()).commit, latest);
+  assert.equal(
+    local("show", ":" + story).replaceAll("\r\n", "\n"),
+    "暂存开头\n中间段\n新的结尾",
+  );
+  assert.equal(read(story), "新的开头\n中间段\n新的结尾\n");
+  assert.equal(read("note.md"), "手记");
+});
+
+test("sync_base lets an author resolve different versions of one file separately", async (t) => {
+  const { local, branch, advance, sync, write, read, contribute } =
+    localSyncFixture(t);
+  const file = "README.md";
+  await branch("versions");
+  write(file, "已提交\n");
+  const { commit } = await contribute("commit", { message: "story" });
+  write(file, "暂存\n");
+  local("add", file);
+  write(file, "草稿\n");
+  advance(file);
+  const { status, preview, conflicts } = await sync();
+  assert.equal(status, "conflict");
+  assert.deepEqual(
+    conflicts.map((c) => c.layer),
+    ["branch", "staged", "draft"],
+  );
+  const resolutions = conflicts.map(({ path, layer }) => ({
+    path,
+    layer,
+    text: layer + " + 主线\n",
+  }));
+  await assert.rejects(
+    sync({
+      preview,
+      resolutions: resolutions.map(({ path, text }) => ({ path, text })),
+    }),
+    /WORKSPACE_GIT_SYNC_REQUIRED/,
+  );
+  assert.equal(local("rev-parse", "HEAD"), commit);
+  assert.equal(read(file), "草稿\n");
+  const resolved = await sync({ preview, resolutions: resolutions.reverse() });
+  assert.equal(resolved.status, "synced");
+  assert.equal(local("show", "HEAD:README.md"), "branch + 主线");
+  assert.equal(local("show", ":README.md"), "staged + 主线");
+  assert.equal(read(file), "draft + 主线\n");
+});
+
+test("sync_base asks once for the same staged conflict even when another file is new", async (t) => {
+  const { status, local, advance, sync, write, read } = localSyncFixture(t);
+  await status();
+  write("README.md", "我的暂存稿\n");
+  local("add", "README.md");
+  write("new.md", "新文件");
+  advance("README.md");
+  const { preview, conflicts } = await sync();
+  assert.equal(conflicts.length, 1);
+  const result = await sync({
+    preview,
+    resolutions: [{ path: "README.md", text: "我的修订稿\n" }],
+  });
+  assert.equal(result.status, "synced");
+  assert.equal(local("show", ":README.md"), "我的修订稿");
+  assert.equal(read("README.md"), "我的修订稿\n");
+  assert.equal(read("new.md"), "新文件");
+});
+
+test("sync_base does not overwrite an ignored local draft when main adds the same path", async (t) => {
+  const { status, local, advance, sync, write, read } = localSyncFixture(t);
+  await status();
+  const before = local("rev-parse", "HEAD");
+  write(".gitignore", "notes.md\n");
+  write("notes.md", "仅在本地\n");
+  advance("notes.md");
+  assert.equal((await sync()).status, "needs_admin");
+  assert.equal(read("notes.md"), "仅在本地\n");
+  assert.equal(local("rev-parse", "HEAD"), before);
+  assert.equal(local("diff", "--cached"), "");
+});
+
+test("sync_base requires an authorized role tree and a fresh fetch, never a PR or push grant", async (t) => {
+  const { runtime, repoDir, git, status, advance, sync, write, read } =
+    localSyncFixture(t);
+  const ws = runtime.config.sharedWorkspaces[0];
+  for (const key of ["roleWorktrees", "autoSyncBase", "allowCommit"]) {
+    ws.git[key] = false;
+    await assert.rejects(
+      sync(),
+      /WORKSPACE_GIT_CONTRIBUTE_DISABLED|TOOL_DISABLED/,
+    );
+    ws.git[key] = true;
+  }
+  assert.equal(fs.existsSync(repoDir + "-worktrees"), false);
+  await status();
+  write("draft.md", "保留草稿");
+  const latest = advance("story.md");
+  assert.equal((await sync()).commit, latest);
+  assert.equal(read("draft.md"), "保留草稿");
+  ws.git.useRoleApps = true;
+  git("remote", "set-url", "origin", "https://github.com/sample/story.git");
+  await assert.rejects(sync(), /WORKSPACE_GIT_AUTH_UNAVAILABLE/);
+  assert.equal(read("draft.md"), "保留草稿");
+  assert.equal((await status()).baseSync.status, "failed");
 });
 
 test("auto sync refreshes a stale follow-up and a new branch immediately after a merge", async (t) => {

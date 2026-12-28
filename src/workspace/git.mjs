@@ -20,6 +20,7 @@ import {
 } from "./service.mjs";
 
 /** @typedef {import("./policy.mjs").SharedWorkspaceConfig} Workspace */
+/** @typedef {{tree:string,paths:string[],layer?:string,source?:string}} MergePlan */
 
 const execFileAsync = promisify(execFile);
 const MAX_DIFF_CHARS = 16000;
@@ -913,6 +914,51 @@ export class SharedWorkspaceGit {
     )
       return { ...info, status: "up_to_date", commit: head };
 
+    const plan = await this.#mergeTree(cwd, head, base);
+    const preview = fingerprintOf({ head, base, paths: plan.paths });
+    const pending = await this.#resolveConflicts(
+      { ws, actor, cwd, info, payload, preview },
+      [plan],
+    );
+    if (pending) return pending;
+    const commit = await this.#mergeCommit(
+      ws,
+      actor,
+      cwd,
+      plan.tree,
+      head,
+      base,
+      baseBranch,
+      branch,
+    );
+    if (
+      (await this.#currentBranch(cwd)) !== branch ||
+      (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim() !== head ||
+      (await this.#dirty(cwd))
+    )
+      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    this.runtime.assertActive(actor.ctx);
+    await this.#fastForward(cwd, branch, commit);
+    return finish(
+      {
+        ...info,
+        status: "synced",
+        commit,
+        notice: "已在自己的本地分支同步，请检查后自行决定是否 push 更新原 PR。",
+      },
+      {
+        relPath: `PR#${pr.number}`,
+        action: "git_pr_sync",
+        summary: `向 ${branch} 同步 ${baseBranch}`,
+      },
+    );
+  }
+
+  /** A draft tree has no parent commits. Supply its fork point explicitly, without a WIP commit.
+   * @param {string} cwd @param {string} source @param {string} base @param {string} [common]
+   * @returns {Promise<MergePlan>}
+   */
+  async #mergeTree(cwd, source, base, common) {
     const merged = await this.#git(
       cwd,
       [
@@ -921,7 +967,8 @@ export class SharedWorkspaceGit {
         "--name-only",
         "--no-messages",
         "-z",
-        head,
+        ...(common ? [`--merge-base=${common}`] : []),
+        source,
         base,
       ],
       { allowFailure: true },
@@ -932,43 +979,47 @@ export class SharedWorkspaceGit {
       (!merged.ok && (merged.code !== 1 || !paths.length))
     )
       throw Error("WORKSPACE_GIT_COMMAND_FAILED");
-    const preview = fingerprintOf({ head, base, paths });
-    const resolutions = new Map(
-      (payload.resolutions ?? []).map(
-        (/** @type {{path:string,text:string}} */ item) => [
-          item.path,
-          item.text,
-        ],
-      ),
-    );
-    if (
-      payload.resolutions &&
-      (payload.preview !== preview ||
-        resolutions.size !== paths.length ||
-        !paths.every((p) => resolutions.has(p)))
-    )
-      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    return { tree: initial, paths, source };
+  }
 
-    let tree = initial;
-    if (paths.length) {
-      const conflicts = [];
-      let remaining = MAX_DIFF_CHARS;
-      for (const p of paths) {
+  /** Preview all layers before applying any of them. Only ambiguous paths need a layer in the reply.
+   * @param {{ws:Workspace,actor:any,cwd:string,info:any,payload:any,preview:string}} input
+   * @param {MergePlan[]} plans
+   */
+  async #resolveConflicts({ ws, actor, cwd, info, payload, preview }, plans) {
+    /** @type {Array<{path:string, mode:string, text:string, layer?:string, targets:MergePlan[]}>} */
+    const conflicts = [];
+    let remaining = MAX_DIFF_CHARS;
+    for (const plan of plans) {
+      for (const p of plan.paths) {
         normalizeRelPath(p);
         const entry = (
           await this.#git(cwd, [
             "--literal-pathspecs",
             "ls-tree",
             "-z",
-            tree,
+            plan.tree,
             "--",
             p,
           ])
         ).stdout;
         const file = /^(100644|100755) blob ([a-f0-9]{40})\t/.exec(entry);
         if (!file) throw Error("WORKSPACE_PATH_DENIED");
-        const text = (await this.#git(cwd, ["cat-file", "blob", file[2]]))
+        const raw = (await this.#git(cwd, ["cat-file", "blob", file[2]]))
           .stdout;
+        // Git labels the same conflicting text with a different tree ID for an unrelated new file.
+        const text = plan.layer
+          ? raw
+              .replaceAll(`<<<<<<< ${plan.source}\n`, "<<<<<<< 我的版本\n")
+              .replaceAll(`>>>>>>> ${info.baseSha}\n`, ">>>>>>> 主线\n")
+          : raw;
+        const same = conflicts.find(
+          (c) => c.path === p && c.mode === file[1] && c.text === text,
+        );
+        if (same) {
+          same.targets.push(plan);
+          continue;
+        }
         if (
           !decodeWorkspaceText(p, Buffer.from(text)).isText ||
           text.includes("\uFFFD") ||
@@ -982,24 +1033,56 @@ export class SharedWorkspaceGit {
             notice: "冲突内容超出可完整展示的范围，请管理员协助。",
           };
         remaining -= text.length;
-        conflicts.push({ path: p, mode: file[1], text });
+        conflicts.push({
+          path: p,
+          mode: file[1],
+          text,
+          layer: plan.layer,
+          targets: [plan],
+        });
       }
-      if (!payload.resolutions)
-        return {
-          ...info,
-          status: "conflict",
-          preview,
-          conflicts,
-          notice:
-            "工作区未改动。冲突标记上方是自己的内容，下方是主线。可自行取舍，重用 pr_sync 和 preview，传 resolutions 数组，每项包含 path 和解决后完整 text。",
-        };
-      // Resolve only the files reported by merge-tree. Never stage other collaborators' edits.
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qq-pr-"));
+    }
+    if (payload.resolutions || payload.preview) {
+      if (
+        payload.preview !== preview ||
+        payload.resolutions?.length !== conflicts.length
+      )
+        throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+    } else if (conflicts.length) {
+      return {
+        ...info,
+        status: "conflict",
+        preview,
+        conflicts: conflicts.map(({ path, mode, text, layer }) => ({
+          path,
+          mode,
+          text,
+          ...(layer && { layer }),
+        })),
+        notice:
+          `工作区未改动。冲突标记上方是自己的内容，下方是主线。可自行取舍，重用 ${info.action} 和 preview，传 resolutions 数组，每项包含 path 和解决后完整 text。` +
+          (info.action === "sync_base"
+            ? "同一路径有多个版本时分别带回 layer。branch 是已提交版本，staged 是暂存稿，draft 是工作稿。"
+            : ""),
+      };
+    }
+    for (const plan of plans) {
+      if (!plan.paths.length) continue;
+      // The preview may cover both the index and a newer draft of the same file.
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qq-merge-"));
       try {
         const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
-        await this.#git(cwd, ["read-tree", tree], { env });
-        for (const file of conflicts) {
-          const text = String(resolutions.get(file.path));
+        await this.#git(cwd, ["read-tree", plan.tree], { env });
+        for (const file of conflicts.filter((f) => f.targets.includes(plan))) {
+          const matches = payload.resolutions.filter(
+            (/** @type {{path:string,layer?:string}} */ item) =>
+              item.path === file.path &&
+              (item.layer === file.layer ||
+                (!item.layer &&
+                  conflicts.filter((f) => f.path === file.path).length === 1)),
+          );
+          if (matches.length !== 1) throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+          const text = String(matches[0].text);
           if (
             Buffer.byteLength(text) > ws.maxFileBytes ||
             text.includes("\0") ||
@@ -1023,12 +1106,20 @@ export class SharedWorkspaceGit {
             { env },
           );
         }
-        tree = (await this.#git(cwd, ["write-tree"], { env })).stdout.trim();
+        plan.tree = (
+          await this.#git(cwd, ["write-tree"], { env })
+        ).stdout.trim();
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
     }
-    const commit = (
+  }
+
+  /** @param {Workspace} ws @param {any} actor @param {string} cwd @param {string} tree @param {string} head
+   * @param {string} base @param {string} baseBranch @param {string} branch
+   */
+  async #mergeCommit(ws, actor, cwd, tree, head, base, baseBranch, branch) {
+    return (
       await this.#git(cwd, [
         "-c",
         `user.name=${actor.name}`,
@@ -1044,27 +1135,210 @@ export class SharedWorkspaceGit {
         `Sync ${baseBranch} into ${branch}`,
       ])
     ).stdout.trim();
-    if (
-      (await this.#currentBranch(cwd)) !== branch ||
-      (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim() !== head ||
-      (await this.#dirty(cwd))
-    )
-      throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
-    this.runtime.assertActive(actor.ctx);
-    await this.#fastForward(cwd, branch, commit);
-    return finish(
-      {
-        ...info,
-        status: "synced",
-        commit,
-        notice: "已在自己的本地分支同步，请检查后自行决定是否 push 更新原 PR。",
-      },
-      {
-        relPath: `PR#${pr.number}`,
-        action: "git_pr_sync",
-        summary: `向 ${branch} 同步 ${baseBranch}`,
-      },
+  }
+
+  /** @param {Workspace} ws @param {string} cwd @param {string} base @param {any} actor */
+  async #refreshForAuthor(ws, cwd, base, actor) {
+    try {
+      return await this.#refreshBase(ws, cwd, base, actor);
+    } catch (error) {
+      this.syncResults.set(ws, {
+        status: "failed",
+        checkedAt: this.workspaces.nowIso(),
+      });
+      throw error;
+    }
+  }
+
+  /** Keep drafts, including new files, out of both the real index and the branch history.
+   * @param {string} cwd @param {NodeJS.ProcessEnv} env
+   */
+  async #draftTrees(cwd, env) {
+    const staged = (await this.#git(cwd, ["write-tree"])).stdout.trim();
+    const changes = parsePorcelainZ(await this.#porcelain(cwd));
+    const files = changes
+      .filter((f) => f.workTreeStatus !== " ")
+      .map((f) => f.path);
+    await this.#git(cwd, ["read-tree", staged], { env });
+    if (files.length)
+      await this.#git(
+        cwd,
+        ["--literal-pathspecs", "add", "-A", "--", ...files],
+        { env },
+      );
+    const draft = (await this.#git(cwd, ["write-tree"], { env })).stdout.trim();
+    return { staged, draft };
+  }
+
+  /** @param {{ws:Workspace,actor:any,cwd:string,branch:string|null,baseBranch:string,payload:any,finish:Function}} input */
+  async #syncBase({ ws, actor, cwd, branch, baseBranch, payload, finish }) {
+    if (branch) assertAgentBranch(ws, actor.id, branch, baseBranch);
+    const { commit: base } = await this.#refreshForAuthor(
+      ws,
+      cwd,
+      baseBranch,
+      actor,
     );
+    const info = {
+      workspaceId: ws.id,
+      action: "sync_base",
+      branch,
+      baseBranch,
+      baseSha: base,
+    };
+    const head = (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    const common = (
+      await this.#git(cwd, ["merge-base", head, base])
+    ).stdout.trim();
+    if (common === base) return { ...info, status: "up_to_date", commit: head };
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qq-draft-"));
+    try {
+      const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
+      const committed = (
+        await this.#git(cwd, ["rev-parse", "HEAD^{tree}"])
+      ).stdout.trim();
+      const { staged, draft } = await this.#draftTrees(cwd, env);
+      // Only merge distinct versions. Usually there is just a fast-forward and one working draft.
+      /** @type {Map<string,MergePlan>} */
+      const plans = new Map();
+      for (const [layer, tree] of Object.entries({
+        branch: committed,
+        staged,
+        draft,
+      })) {
+        if (plans.has(tree)) continue;
+        const plan =
+          tree === committed && common === head
+            ? {
+                tree: (
+                  await this.#git(cwd, ["rev-parse", base + "^{tree}"])
+                ).stdout.trim(),
+                paths: [],
+              }
+            : await this.#mergeTree(
+                cwd,
+                tree === committed ? head : tree,
+                base,
+                tree === committed ? undefined : common,
+              );
+        plans.set(tree, { ...plan, layer });
+      }
+      const preview = fingerprintOf({
+        workspaceId: ws.id,
+        agentId: actor.id,
+        branch,
+        head,
+        base,
+        staged,
+        draft,
+      });
+      const pending = await this.#resolveConflicts(
+        { ws, actor, cwd, info, payload, preview },
+        [...plans.values()],
+      );
+      if (pending) return pending;
+
+      const [branchPlan, indexPlan, draftPlan] = [committed, staged, draft].map(
+        (tree) => /** @type {MergePlan} */ (plans.get(tree)),
+      );
+      const commit =
+        common === head
+          ? base
+          : await this.#mergeCommit(
+              ws,
+              actor,
+              cwd,
+              branchPlan.tree,
+              head,
+              base,
+              baseBranch,
+              branch ?? "HEAD",
+            );
+      const current = await this.#draftTrees(cwd, env);
+      if (
+        current.staged !== staged ||
+        current.draft !== draft ||
+        (await this.#currentBranch(cwd)) !== branch ||
+        (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim() !== head ||
+        !this.#syncEnabled(ws)
+      )
+        throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
+      this.runtime.assertActive(actor.ctx);
+      if (committed === staged && staged === draft) {
+        await this.#fastForward(cwd, branch, commit);
+      } else {
+        // read-tree -u can overwrite ignored files. Never replace a path outside our draft snapshot.
+        const added = await this.#git(cwd, [
+          "diff-tree",
+          "-r",
+          "-z",
+          "--no-renames",
+          "--name-only",
+          "--diff-filter=A",
+          draft,
+          draftPlan.tree,
+        ]);
+        if (
+          added.stdout
+            .split("\0")
+            .some(
+              (p) =>
+                p && fs.lstatSync(path.join(cwd, p), { throwIfNoEntry: false }),
+            )
+        )
+          return {
+            ...info,
+            status: "needs_admin",
+            notice:
+              "主线新增的路径已在本地被占用。保留了原稿，请先核对被忽略的文件。",
+          };
+        // A temporary index built from a tree has no stat data for staged-only files.
+        await this.#git(cwd, ["update-index", "--refresh"], { env });
+        // Roll back only the layers already advanced if Git refuses to move the index or ref.
+        const checkout = (
+          /** @type {string} */ from,
+          /** @type {string} */ to,
+        ) => this.#git(cwd, ["read-tree", "-m", "-u", from, to], { env });
+        const index = (/** @type {string} */ from, /** @type {string} */ to) =>
+          this.#git(cwd, ["read-tree", "-m", "-i", from, to]);
+        await checkout(draft, draftPlan.tree);
+        try {
+          await index(staged, indexPlan.tree);
+          try {
+            await this.#git(cwd, [
+              "update-ref",
+              "--no-deref",
+              branch ? "refs/heads/" + branch : "HEAD",
+              commit,
+              head,
+            ]);
+          } catch (error) {
+            await index(indexPlan.tree, staged);
+            throw error;
+          }
+        } catch (error) {
+          await checkout(draftPlan.tree, draft);
+          throw error;
+        }
+      }
+      return finish(
+        {
+          ...info,
+          status: "synced",
+          commit,
+          notice:
+            "已在你的工作树同步主线，未推送、未提 PR。用 status 核对草稿，何时提交和提 PR 由你决定。",
+        },
+        {
+          relPath: branch ?? "HEAD",
+          action: "git_sync_base",
+          summary: `向自己的工作树同步 ${baseBranch}`,
+        },
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   }
 
   /** @param {import("./policy.mjs").SharedWorkspaceConfig} ws @param {string} repository @param {number} number @param {string|null} agentId */
@@ -1589,6 +1863,11 @@ export class SharedWorkspaceGit {
             return { ...JSON.parse(existing.result_json), replayed: true };
           }
         }
+        if (
+          payload.action === "sync_base" &&
+          !(ws.git.roleWorktrees && ws.git.autoSyncBase && ws.git.allowCommit)
+        )
+          throw Error("WORKSPACE_GIT_CONTRIBUTE_DISABLED");
         const tree =
           ws.git.roleWorktrees &&
           !["pr_reply", "pr_review", "pr_follow"].includes(payload.action)
@@ -1641,6 +1920,16 @@ export class SharedWorkspaceGit {
           return finalResult;
         };
 
+        if (payload.action === "sync_base" && tree)
+          return this.#syncBase({
+            ws,
+            actor,
+            cwd,
+            branch: tree.branch,
+            baseBranch,
+            payload,
+            finish,
+          });
         if (payload.action === "branch") {
           if (!ws.git.allowCommit && !ws.git.allowPushAndPr)
             throw Error("WORKSPACE_GIT_CONTRIBUTE_DISABLED");
@@ -1667,17 +1956,8 @@ export class SharedWorkspaceGit {
           );
           let sync;
           let fastForwarded = false;
-          if (ws.git.autoSyncBase) {
-            try {
-              sync = await this.#refreshBase(ws, cwd, baseBranch, actor);
-            } catch (error) {
-              this.syncResults.set(ws, {
-                status: "failed",
-                checkedAt: this.workspaces.nowIso(),
-              });
-              throw error;
-            }
-          }
+          if (ws.git.autoSyncBase)
+            sync = await this.#refreshForAuthor(ws, cwd, baseBranch, actor);
           let keptDraft = false;
           if (sync || ws.git.roleWorktrees) {
             const dirty = await this.#dirty(cwd);

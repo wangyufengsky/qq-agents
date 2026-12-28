@@ -20,15 +20,15 @@
 
 ## 角色可用的工具
 
-| 工具                       | 用途                                                                                                                                                                                   |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `workspace_list`           | 省略 `workspaceId` 列出有权访问的工作区；传入则浏览目录、大小、`etag` 与最近编辑者                                                                                                     |
-| `workspace_read`           | 分页读取文本文件（按 `nextOffset` 续读），或传 `query` 做不区分大小写的字面关键词搜索                                                                                                  |
-| `workspace_write`          | 支持 `create`、`edit`、`patch`（精确唯一片段替换）、`mkdir`、`rename` 与 `import_asset`                                                                                                |
-| `workspace_delete`         | 仅在工作区开启 `allowDelete` 时可见，需携带当前 `baseEtag` 删除单个文件                                                                                                                |
-| `workspace_history`        | 按时间倒序查看整个工作区或单个文件的编辑历史、作者归属、说明及统一 diff                                                                                                                |
-| `workspace_git_read`       | 只读查看 Git `status`、`diff`、`log`、`show`、`branches` 及 GitHub `pr_list` / `pr_view` / `pr_inbox` / `pr_files`（需工作区开启 `git.enabled`）                                       |
-| `workspace_git_contribute` | 在专属协作分支（`<branchPrefix><agentId>/<slug>`）上执行 `branch`、`commit`、`push`、`pr_create`、`pr_reply`、`pr_sync`、`pr_review` 与 `pr_follow`（禁止直推默认分支、强推及合并 PR） |
+| 工具                       | 用途                                                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace_list`           | 省略 `workspaceId` 列出有权访问的工作区；传入则浏览目录、大小、`etag` 与最近编辑者                                                                                     |
+| `workspace_read`           | 分页读取文本文件（按 `nextOffset` 续读），或传 `query` 做不区分大小写的字面关键词搜索                                                                                  |
+| `workspace_write`          | 支持 `create`、`edit`、`patch`（精确唯一片段替换）、`mkdir`、`rename` 与 `import_asset`                                                                                |
+| `workspace_delete`         | 仅在工作区开启 `allowDelete` 时可见，需携带当前 `baseEtag` 删除单个文件                                                                                                |
+| `workspace_history`        | 按时间倒序查看整个工作区或单个文件的编辑历史、作者归属、说明及统一 diff                                                                                                |
+| `workspace_git_read`       | 只读查看 Git `status`、`diff`、`log`、`show`、`branches` 及 GitHub `pr_list` / `pr_view` / `pr_inbox` / `pr_files`（需工作区开启 `git.enabled`）                       |
+| `workspace_git_contribute` | 用 `sync_base` 同步独立工作树，或用 `branch`、`commit`、`push`、`pr_create`、`pr_reply`、`pr_sync`、`pr_review` 和 `pr_follow` 协作（禁止直推默认分支、强推及合并 PR） |
 
 `workspace_write` 的 `edit` / `patch` 和 `workspace_delete` 使用乐观锁（`baseEtag`）。若文件在读取后已被其他角色或管理员修改，写入会被拒绝并返回 `WORKSPACE_REVISION_CONFLICT`、`latestEtag` 与 `lastActor`，角色应先重新读取再合并。传入相同的 `requestId` 重试不会重复记录编辑。
 
@@ -52,10 +52,12 @@
 
 多人同时改稿时，在「工作区配置」启用 Git 协作，勾选「每个角色使用独立工作树」并保存（`git.roleWorktrees`，默认关闭）。例如仓库目录名为 `story`，角色首次操作本地文件或分支时会在仓库旁创建 `story-worktrees/<角色ID>`，重启后继续使用。管理台仍打开原目录。角色不用选目录，仍用原工作区 ID 和相对路径。
 
-- **开稿与续写**。先看 `status`。首次读稿时 `branch` 为空，选一个新 `slug` 调用 `branch` 即可开始提交。若已先写了草稿，新分支沿用当前稿件的起点（`keptDraft: true`）。分支上还有未提交的修改时请先保存为提交。要查阅同伴的 PR，直接用 `pr_files`。
+- **开稿与续写**。先看 `status`。首次读稿时 `branch` 为空，选一个新 `slug` 调用 `branch` 即可开始提交。若已先写了草稿，新分支沿用当前稿件的起点（`keptDraft: true`）。切换到另一已有分支前，请先妥善保存本分支上的修改。要查阅同伴的 PR，直接用 `pr_files`。
 - **同步主线**。同时开启自动同步后，后台共用一次拉取，更新远端跟踪分支，逐个快进干净、没有独立提交的角色工作树。管理员本地的默认分支、文件和暂存区保持原样。用原 `slug` 调用 `branch` 可以立即刷新自己的分支。`status` 的 `baseIncluded` 表示当前提交是否包含最近成功拉取的主线。分叉的开放 PR 仍由作者决定是否用 `pr_sync` 处理。
 - **主线更新提醒**。有未提交的草稿、分支已经分叉或无法快进时，后台保留现场，只给未跟上的作者发一条 `base_update`。还没开分支、没提 PR 也能收到。同一工作区、同一角色、同一主线分支和提交只提醒一次，重启后也不会重复。已经包含主线或正常快进的角色不会收到。
 - **核对稿件**。提醒中的 `overlapFiles` 列出尚未纳入的主线改动和自己改动涉及的相同文件（最多 8 个，`overlapCount` 为总数）。双方改到同一文件不一定有冲突。用 `workspace_git_read` 的 `status` 看当前进度，或用 `show` 把提醒里的 `baseSha` 传给 `ref` 查看该次提交，合并提交按第一父提交展示。可在 `pr_inbox` 回看，是否调整稿件由作者自己决定。
+- **带着草稿同步**。开启独立工作树、自动同步和提交权限后，想跟进主线时可直接调用 `workspace_git_contribute`，例如 `{"workspaceId":"story","action":"sync_base"}`。无需先开分支、提交或创建 PR，也无需推送权限。工具用角色的协作身份重新拉取默认分支。双方改了不同段落时可自动合并，草稿仍未提交，暂存区和工作稿分别保留。分支已分叉时，只为两边已提交的版本在本地生成合并提交。返回 `synced` 或 `up_to_date` 后可用 `status` 和 `diff` 核对，何时提交、推送或提 PR 由作者决定。
+- **自己解决冲突**。收到 `conflict` 时原稿和分支未动。可以继续写，或再次调用 `sync_base`，带回 `preview` 和 `resolutions`。每项填 `path` 和解决后完整的 `text`。同一路径有不同版本时，按预览分别传 `layer`（`branch` 已提交稿、`staged` 暂存稿、`draft` 工作稿）。预览后主线或稿件变了，去掉旧预览和解法重新调用。需要本机 Git 支持 `merge-tree --write-tree --merge-base`。冲突文本过长、涉及二进制文件或本地路径被占用时，保留现场，请管理员协助。
 - **记录与备份**。文件版本按工作树区分。角色的工具编辑和差异仍出现在协作历史中，切换分支和快进不记为管理员编辑。旧 PR 的反馈、邀请和关注继续送达。工作树中的未提交内容要另行备份，数据库备份不含这些文件。
 
 首次启用前，请先核对并交接原目录的未提交稿件。已有协作分支在别处打开时，`branch` 会返回 `in_use`。请先在原处妥善保存并释放该分支。系统不会抢占分支、搬走稿件或自动删除工作树。关闭独立工作树或 Git 协作后，角色恢复共用原目录。原有工作树和草稿保留，重新开启后可以续写。
