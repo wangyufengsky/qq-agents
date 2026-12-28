@@ -207,6 +207,22 @@ export function assertAgentBranch(ws, agentId, branch, baseBranch) {
   if (!SLUG_RE.test(slug)) throw Error("WORKSPACE_GIT_BRANCH_DENIED");
 }
 
+/** Git for Windows can spell the same directory using long and 8.3 paths.
+ * @param {string} location
+ * @param {{dev: bigint, ino: bigint}} expected
+ */
+function matchesDirectory(location, expected) {
+  try {
+    const dir = fs.statSync(location, { bigint: true });
+    return (
+      dir.isDirectory() && dir.dev === expected.dev && dir.ino === expected.ino
+    );
+  } catch {
+    // Other registered worktrees may no longer be on disk.
+    return false;
+  }
+}
+
 export class SharedWorkspaceGit {
   /** @param {import("./service.mjs").SharedWorkspaceService} workspaces */
   constructor(workspaces) {
@@ -309,22 +325,8 @@ export class SharedWorkspaceGit {
     );
     if (!top.ok || !top.stdout.trim()) throw Error("WORKSPACE_GIT_NOT_REPO");
     const [topPath, commonDir] = top.stdout.trim().split(/\r?\n/);
-    let topStat;
-    try {
-      const realTop = fs.realpathSync(topPath);
-      topStat = fs.lstatSync(realTop, { bigint: true });
-    } catch (error) {
-      throw Error("WORKSPACE_GIT_NOT_REPO", { cause: error });
-    }
-    // Compare device/inode instead of raw path strings because Windows 8.3 short
-    // paths and drive-letter casing can differ between Node realpath and Git output.
-    if (
-      !topStat.isDirectory() ||
-      topStat.dev !== rootSnap.dev ||
-      topStat.ino !== rootSnap.ino
-    ) {
+    if (!matchesDirectory(topPath, rootSnap))
       throw Error("WORKSPACE_GIT_NOT_REPO");
-    }
     return { ...rootSnap, commonDir };
   }
 
@@ -366,7 +368,7 @@ export class SharedWorkspaceGit {
       const location = record.split("\0", 1)[0];
       return (
         location.startsWith("worktree ") &&
-        !path.relative(location.slice(9), tree.realPath)
+        matchesDirectory(location.slice(9), tree)
       );
     });
     if (!entry) throw Error("WORKSPACE_GIT_NOT_REPO");

@@ -1762,6 +1762,37 @@ test("turning Git off restores ordinary file operations and preserves the separa
   assert.equal(gitSync(repoDir, ["status", "--porcelain"]), "");
 });
 
+test("role discovery recognizes a Git worktree registered through a directory alias", async (t) => {
+  const { runtime, repoDir } = makeGitFixture(t, { roleWorktrees: true });
+  const parent = repoDir + "-worktrees";
+  const target = path.join(parent, "agent-0");
+  gitSync(repoDir, [
+    "worktree",
+    "add",
+    "-q",
+    "-b",
+    "collab/agent-0/notes",
+    target,
+    "main",
+  ]);
+  // Reproduce two spellings of the same directory, e.g. a Windows 8.3 path.
+  const alias = repoDir + "-alias";
+  fs.symlinkSync(parent, alias, "junction");
+  const admin = gitSync(target, ["rev-parse", "--absolute-git-dir"]);
+  fs.writeFileSync(
+    path.join(admin, "gitdir"),
+    path.join(alias, "agent-0", ".git").split(path.sep).join("/") + "\n",
+  );
+  const result = await dispatchTool(
+    runtime,
+    runtime.makeContext("agent-0", "@subject"),
+    "workspace_git_read",
+    { workspaceId: "story-git", kind: "status" },
+  );
+  assert.equal(result.branch, "collab/agent-0/notes");
+  assert.equal(result.clean, true);
+});
+
 test("a pre-existing directory or another checkout cannot be taken over as a role worktree", async (t) => {
   const { runtime, repoDir } = makeGitFixture(t, { roleWorktrees: true });
   const target = path.join(repoDir + "-worktrees", "agent-0");
