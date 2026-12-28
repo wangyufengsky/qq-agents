@@ -48,6 +48,7 @@ export const workspaceGitSchema = z
       .regex(/^[A-Za-z0-9._-]{1,64}$/)
       .default("origin"),
     auth: z.enum(["token", "gh"]).default("token"),
+    useRoleApps: z.boolean().optional(),
     tokenEnv: z
       .string()
       .regex(/^QQ_GITHUB_[A-Z0-9_]{1,90}$/)

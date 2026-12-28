@@ -448,6 +448,8 @@ export class SharedWorkspaceService {
         ? path.dirname(this.runtime.memory.file)
         : undefined,
       this.runtime.files?.root,
+      this.runtime.installationRoot &&
+        path.join(this.runtime.installationRoot, "github-apps"),
       this.runtime.projectWork?.root,
     ];
     for (const dir of protectedDirs) {
@@ -753,6 +755,7 @@ export class SharedWorkspaceService {
             ...(ws.git.baseBranch ? { baseBranch: ws.git.baseBranch } : {}),
             remote: ws.git.remote,
             auth: ws.git.auth,
+            ...(ws.git.useRoleApps && { useRoleApps: true }),
             ...(actor.type === "administrator"
               ? { tokenEnv: ws.git.tokenEnv }
               : {}),

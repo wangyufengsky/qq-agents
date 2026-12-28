@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPairSync, verify } from "node:crypto";
+import { bindRoleApp } from "../src/workspace/github-app.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -559,6 +561,174 @@ test("end-to-end branch, commit, push to bare remote, private GitHub PR read/cre
   assert.ok(actions.has("git_commit"));
   assert.ok(actions.has("git_push"));
   assert.ok(actions.has("git_pr_create"));
+});
+
+test("role Apps sign each role's own GitHub requests, commit as the bot and cannot fall back to the administrator", async (t) => {
+  const { runtime, repoDir } = makeGitFixture(
+    t,
+    { useRoleApps: true },
+    {},
+    { splitInstallation: true },
+  );
+  const id = "story-git",
+    repo = "sample/chapters";
+  const a = runtime.makeContext("agent-0", "@subject"),
+    b = runtime.makeContext("agent-1", "@subject");
+  const read = (ctx, kind) =>
+    dispatchTool(runtime, ctx, "workspace_git_read", { workspaceId: id, kind });
+  const act = (ctx, action, more) =>
+    dispatchTool(runtime, ctx, "workspace_git_contribute", {
+      workspaceId: id,
+      action,
+      ...more,
+    });
+  gitSync(repoDir, [
+    "remote",
+    "set-url",
+    "origin",
+    "https://github.com/" + repo + ".git",
+  ]);
+  const keys = new Map(),
+    calls = [],
+    sent = [];
+  for (const n of [41, 42])
+    keys.set(n, generateKeyPairSync("rsa", { modulusLength: 2048 }));
+  const api = async (url, init) => {
+    const { pathname } = new URL(url);
+    const auth = init.headers.Authorization.slice(7);
+    if (
+      pathname.endsWith("/installation") ||
+      pathname.endsWith("/access_tokens")
+    ) {
+      const [h, p, s] = auth.split(".");
+      const { iss, iat, exp } = JSON.parse(Buffer.from(p, "base64url"));
+      assert.ok(
+        verify(
+          "RSA-SHA256",
+          Buffer.from(h + "." + p),
+          keys.get(iss).publicKey,
+          Buffer.from(s, "base64url"),
+        ),
+      );
+      assert.equal(exp - iat, 600);
+      if (pathname.endsWith("/installation")) {
+        assert.equal(pathname, "/repos/" + repo + "/installation");
+        return Response.json({
+          id: iss + 50,
+          app_id: iss,
+          app_slug: "story-" + iss,
+        });
+      }
+      assert.equal(
+        pathname,
+        "/app/installations/" + (iss + 50) + "/access_tokens",
+      );
+      assert.deepEqual(JSON.parse(init.body), {
+        repositories: ["chapters"],
+        permissions: { contents: "write", pull_requests: "write" },
+      });
+      calls.push(iss);
+      return Response.json({
+        token: "temp-" + iss,
+        expires_at: new Date(Date.now() + 3550000).toISOString(),
+      });
+    }
+    const app = Number(auth.slice(5));
+    if (pathname.startsWith("/users/")) {
+      assert.equal(
+        decodeURIComponent(pathname),
+        "/users/story-" + app + "[bot]",
+      );
+      return Response.json({
+        login: "story-" + app + "[bot]",
+        type: "Bot",
+        id: 100 + app,
+      });
+    }
+    sent.push([init.method, pathname, auth]);
+    if (init.method === "GET" && pathname.endsWith("/pulls"))
+      return Response.json([]);
+    if (pathname.endsWith("/comments"))
+      return Response.json({
+        id: 39,
+        html_url: "https://github.com/" + repo + "/pull/5#issuecomment-39",
+      });
+    return Response.json({
+      number: 5,
+      state: "open",
+      title: "Chapter",
+      head: { ref: "collab/agent-0/draft", repo: { full_name: repo } },
+      base: { ref: "main" },
+      html_url: "https://github.com/" + repo + "/pull/5",
+    });
+  };
+  runtime.workspaceGithubFetch = api;
+  const bind = async (n) =>
+    bindRoleApp(
+      runtime.installationRoot,
+      "agent-" + (n - 41),
+      repo,
+      {
+        appId: n,
+        privateKey: keys
+          .get(n)
+          .privateKey.export({ type: "pkcs8", format: "pem" }),
+      },
+      api,
+    );
+  await bind(41);
+  assert.equal((await read(a, "status")).githubLogin, "story-41[bot]");
+  assert.equal((await read(b, "status")).githubLogin, null);
+  await assert.rejects(read(b, "pr_list"), /WORKSPACE_GIT_AUTH_UNAVAILABLE/);
+  assert.throws(
+    () =>
+      runtime.workspaces.validateRoot(
+        path.join(runtime.installationRoot, "github-apps"),
+      ),
+    /WORKSPACE_PATH_DENIED/,
+  );
+  await act(b, "branch", { slug: "pending" });
+  const pendingFile = path.join(repoDir, "unbound.md");
+  fs.writeFileSync(pendingFile, "uncommitted");
+  await assert.rejects(
+    act(b, "commit", { message: "Needs a binding" }),
+    /WORKSPACE_GIT_AUTH_UNAVAILABLE/,
+  );
+  assert.equal(gitSync(repoDir, ["diff", "--cached", "--name-only"]), "");
+  fs.unlinkSync(pendingFile);
+  await bind(42);
+  await act(a, "branch", { slug: "draft" });
+  fs.writeFileSync(path.join(repoDir, "draft.md"), "Chapter");
+  await act(a, "commit", { message: "Add chapter" });
+  const email = "141+story-41[bot]@users.noreply.github.com";
+  assert.equal(
+    gitSync(repoDir, ["log", "-1", "--format=%ae %ce"]),
+    email + " " + email,
+  );
+  assert.equal((await read(b, "log")).items[0].author.type, "agent");
+  await read(b, "pr_list");
+  await act(a, "pr_create", { title: "Chapter" });
+  await act(a, "pr_reply", { pullNumber: 5, body: "Thanks" });
+  assert.deepEqual(calls, [41, 42, 42, 41]);
+  assert.deepEqual(sent, [
+    ["GET", "/repos/" + repo + "/pulls", "temp-42"],
+    ["POST", "/repos/" + repo + "/pulls", "temp-41"],
+    ["GET", "/repos/" + repo + "/pulls/5", "temp-41"],
+    ["POST", "/repos/" + repo + "/issues/5/comments", "temp-41"],
+  ]);
+  const catalog = scopedCatalog(runtime, a, {
+    names: ["workspace_git_read", "workspace_git_contribute"],
+  }).tools;
+  assert.match(catalog[0].description, /githubLogin/);
+  assert.match(catalog[1].description, /GitHub App/);
+  assert.doesNotMatch(
+    JSON.stringify([
+      catalog,
+      await read(b, "status"),
+      runtime.config.sharedWorkspaces,
+    ]),
+    /PRIVATE KEY|temp-4[12]/,
+  );
 });
 
 test("admin HTTP API supports /api/workspaces/git and /api/workspaces/git/credential", async (t) => {
