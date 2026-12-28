@@ -207,6 +207,22 @@ export function assertAgentBranch(ws, agentId, branch, baseBranch) {
   if (!SLUG_RE.test(slug)) throw Error("WORKSPACE_GIT_BRANCH_DENIED");
 }
 
+/** Git for Windows can spell the same directory using long and 8.3 paths.
+ * @param {string} location
+ * @param {{dev: bigint, ino: bigint}} expected
+ */
+function matchesDirectory(location, expected) {
+  try {
+    const dir = fs.statSync(location, { bigint: true });
+    return (
+      dir.isDirectory() && dir.dev === expected.dev && dir.ino === expected.ino
+    );
+  } catch {
+    // Other registered worktrees may no longer be on disk.
+    return false;
+  }
+}
+
 export class SharedWorkspaceGit {
   /** @param {import("./service.mjs").SharedWorkspaceService} workspaces */
   constructor(workspaces) {
@@ -298,27 +314,91 @@ export class SharedWorkspaceGit {
     }
     const top = await this.#git(
       rootSnap.realPath,
-      ["rev-parse", "--show-toplevel"],
+      [
+        "rev-parse",
+        "--show-toplevel",
+        ...(ws.git.roleWorktrees
+          ? ["--path-format=absolute", "--git-common-dir"]
+          : []),
+      ],
       { allowFailure: true },
     );
     if (!top.ok || !top.stdout.trim()) throw Error("WORKSPACE_GIT_NOT_REPO");
-    let topStat;
-    try {
-      const realTop = fs.realpathSync(top.stdout.trim());
-      topStat = fs.lstatSync(realTop, { bigint: true });
-    } catch (error) {
-      throw Error("WORKSPACE_GIT_NOT_REPO", { cause: error });
-    }
-    // Compare device/inode instead of raw path strings because Windows 8.3 short
-    // paths and drive-letter casing can differ between Node realpath and Git output.
-    if (
-      !topStat.isDirectory() ||
-      topStat.dev !== rootSnap.dev ||
-      topStat.ino !== rootSnap.ino
-    ) {
+    const [topPath, commonDir] = top.stdout.trim().split(/\r?\n/);
+    if (!matchesDirectory(topPath, rootSnap))
       throw Error("WORKSPACE_GIT_NOT_REPO");
+    return { ...rootSnap, commonDir };
+  }
+
+  /** Resolve a role's checkout inside the workspace lock. A detached starting
+   * point keeps main available to its owner and avoids inventing a draft name.
+   * @param {Workspace} ws
+   * @param {string} agentId
+   */
+  async roleRoot(ws, agentId) {
+    const primary = await this.#assertRepoRoot(ws);
+    const parent = primary.realPath + "-worktrees";
+    const target = path.join(parent, agentId);
+    if (!fs.existsSync(parent)) {
+      this.workspaces.assertAllowedRoot(parent);
+      fs.mkdirSync(parent, { mode: 0o700 });
     }
-    return rootSnap;
+    this.workspaces.validateRoot(parent);
+    if (!fs.lstatSync(target, { throwIfNoEntry: false })) {
+      const base = await this.#resolveBaseBranch(primary.realPath, ws);
+      await this.#git(primary.realPath, [
+        "worktree",
+        "add",
+        "--detach",
+        target,
+        await this.#checkoutBase(primary.realPath, ws, base),
+      ]);
+    }
+    // Never take over a directory just because it has the expected name.
+    const tree = await this.#assertRepoRoot({ ...ws, root: target });
+    if (tree.commonDir !== primary.commonDir)
+      throw Error("WORKSPACE_GIT_NOT_REPO");
+    const { stdout } = await this.#git(primary.realPath, [
+      "worktree",
+      "list",
+      "--porcelain",
+      "-z",
+    ]);
+    const entry = stdout.split("\0\0").find((record) => {
+      const location = record.split("\0", 1)[0];
+      return (
+        location.startsWith("worktree ") &&
+        matchesDirectory(location.slice(9), tree)
+      );
+    });
+    if (!entry) throw Error("WORKSPACE_GIT_NOT_REPO");
+    const prefix = "branch refs/heads/";
+    const branch =
+      entry
+        .split("\0")
+        .find((item) => item.startsWith(prefix))
+        ?.slice(prefix.length) ?? null;
+    if (branch) assertAgentBranch(ws, agentId, branch, ws.git.baseBranch || "");
+    const occupied = stdout
+      .split("\0")
+      .filter((item) => item.startsWith(prefix))
+      .map((item) => item.slice(prefix.length));
+    return { ...tree, branch, occupied };
+  }
+
+  /** @param {string} cwd @param {Workspace} ws @param {string} base */
+  async #checkoutBase(cwd, ws, base) {
+    const tracking = `refs/remotes/${ws.git.remote}/${base}`;
+    if (
+      ws.git.autoSyncBase &&
+      (
+        await this.#git(cwd, ["show-ref", "--verify", "--quiet", tracking], {
+          allowFailure: true,
+        })
+      ).ok
+    )
+      return tracking;
+    return `refs/heads/${base}`;
   }
 
   /**
@@ -538,7 +618,7 @@ export class SharedWorkspaceGit {
     );
   }
 
-  /** @param {string} cwd @param {string} branch @param {string} commit */
+  /** @param {string} cwd @param {string|null} branch @param {string} commit */
   async #fastForward(cwd, branch, commit) {
     if ((await this.#currentBranch(cwd)) !== branch)
       throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
@@ -551,6 +631,43 @@ export class SharedWorkspaceGit {
       "--no-overwrite-ignore",
       commit,
     ]);
+  }
+
+  /** @param {string} cwd @param {string|null} branch @param {string} commit */
+  async #advanceDraft(cwd, branch, commit) {
+    const head = (await this.#git(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+    if (
+      head === commit ||
+      !(
+        await this.#git(cwd, ["merge-base", "--is-ancestor", head, commit], {
+          allowFailure: true,
+        })
+      ).ok ||
+      (await this.#dirty(cwd))
+    )
+      return false;
+    await this.#fastForward(cwd, branch, commit);
+    return true;
+  }
+
+  /** The tracking ref is shared. Only advance existing role checkouts, never the owner's local branch.
+   * @param {Workspace} ws @param {string} cwd @param {string} commit
+   */
+  async #advanceRoleTrees(ws, cwd, commit) {
+    let status = "fetched";
+    for (const { id } of this.runtime.config.agents) {
+      if (ws.roles.length && !ws.roles.includes(id)) continue;
+      if (!fs.existsSync(path.join(cwd + "-worktrees", id))) continue;
+      if (!this.#syncEnabled(ws)) break;
+      try {
+        const tree = await this.roleRoot(ws, id);
+        await this.#advanceDraft(tree.realPath, tree.branch, commit);
+      } catch {
+        // One unavailable checkout must not hold back the other authors.
+        status = "partial";
+      }
+    }
+    return status;
   }
 
   /** The background task uses workspace authentication. A branch request always uses its own role.
@@ -592,7 +709,11 @@ export class SharedWorkspaceGit {
     ).stdout.trim();
     if (actor) this.runtime.assertActive(actor.ctx);
     if (!this.#syncEnabled(ws)) throw Error("WORKSPACE_GIT_SYNC_REQUIRED");
-    const status = await this.#advanceBase(cwd, base, localRef, commit);
+    const status = ws.git.roleWorktrees
+      ? actor
+        ? "fetched"
+        : await this.#advanceRoleTrees(ws, cwd, commit)
+      : await this.#advanceBase(cwd, base, localRef, commit);
     const result = { status, commit, checkedAt: this.workspaces.nowIso() };
     this.syncResults.set(ws, result);
     return result;
@@ -986,10 +1107,32 @@ export class SharedWorkspaceGit {
    */
   async read(actor, workspaceId, input) {
     const ws = this.workspaces.resolveWorkspace(actor, workspaceId);
-    const rootSnap = await this.#assertRepoRoot(ws);
-    const cwd = rootSnap.realPath;
+    if (
+      actor.type === "agent" &&
+      ws.git.roleWorktrees &&
+      !input.kind.startsWith("pr_")
+    )
+      return this.workspaces.acquire(
+        ws.id,
+        async () =>
+          this.#read(actor, ws, input, await this.roleRoot(ws, actor.id)),
+        { signal: actor.ctx?.controller?.signal },
+      );
+    return this.#read(actor, ws, input, await this.#assertRepoRoot(ws));
+  }
+
+  /** @param {import("./service.mjs").WorkspaceCaller} actor
+   * @param {Workspace} ws
+   * @param {Parameters<SharedWorkspaceGit["read"]>[2]} input
+   * @param {{realPath:string,branch?:string|null}} root
+   */
+  async #read(actor, ws, input, root) {
+    const managed = root.branch !== undefined;
+    const cwd = root.realPath;
     const baseBranch = await this.#resolveBaseBranch(cwd, ws);
-    const currentBranch = await this.#currentBranch(cwd);
+    const currentBranch = managed
+      ? root.branch
+      : await this.#currentBranch(cwd);
     const remote = await this.#remoteInfo(cwd, ws);
 
     if (input.kind === "status") {
@@ -1004,6 +1147,7 @@ export class SharedWorkspaceGit {
       let ahead = null;
       /** @type {number | null} */
       let behind = null;
+      const baseSync = this.syncResults.get(ws);
       let hasUpstream = false;
       if (currentBranch) {
         let ab = await this.#git(
@@ -1044,13 +1188,25 @@ export class SharedWorkspaceGit {
         workspaceId: ws.id,
         ...(githubLogin !== undefined && { githubLogin }),
         kind: "status",
+        ...(managed && { roleWorktree: true }),
+        ...(managed &&
+          ws.git.autoSyncBase &&
+          baseSync?.commit && {
+            baseIncluded: (
+              await this.#git(
+                cwd,
+                ["merge-base", "--is-ancestor", baseSync.commit, "HEAD"],
+                { allowFailure: true },
+              )
+            ).ok,
+          }),
         branch: currentBranch,
         baseBranch,
         remote: ws.git.remote,
         remoteRepo: remote.github?.fullName ?? null,
         hasRemote: Boolean(remote.url),
         ...(ws.git.autoSyncBase && {
-          baseSync: this.syncResults.get(ws) ?? { status: "pending" },
+          baseSync: baseSync ?? { status: "pending" },
         }),
         hasUpstream,
         clean: changes.length === 0,
@@ -1067,7 +1223,12 @@ export class SharedWorkspaceGit {
       /** @type {string[]} */
       const args = ["diff", "--no-color"];
       if (input.staged) args.push("--cached");
-      else if (input.againstBase) args.push(`${baseBranch}...HEAD`);
+      else if (input.againstBase) {
+        const ref = managed
+          ? await this.#checkoutBase(cwd, ws, baseBranch)
+          : baseBranch;
+        args.push(`${ref}...HEAD`);
+      }
       const result = await this.#safeDiff(cwd, args);
       return {
         workspaceId: ws.id,
@@ -1360,8 +1521,12 @@ export class SharedWorkspaceGit {
             return { ...JSON.parse(existing.result_json), replayed: true };
           }
         }
-        const rootSnap = await this.#assertRepoRoot(ws);
-        const cwd = rootSnap.realPath;
+        const tree =
+          ws.git.roleWorktrees &&
+          !["pr_reply", "pr_review", "pr_follow"].includes(payload.action)
+            ? await this.roleRoot(ws, actor.id)
+            : null;
+        const cwd = (tree ?? (await this.#assertRepoRoot(ws))).realPath;
         const baseBranch = await this.#resolveBaseBranch(cwd, ws);
         const nowIso = this.workspaces.nowIso();
         const actorRef = { type: actor.type, id: actor.id, name: actor.name };
@@ -1415,6 +1580,18 @@ export class SharedWorkspaceGit {
           if (!SLUG_RE.test(slug)) throw Error("WORKSPACE_GIT_BRANCH_DENIED");
           const targetBranch = `${ws.git.branchPrefix}${actor.id}/${slug}`;
           assertAgentBranch(ws, actor.id, targetBranch, baseBranch);
+          if (
+            tree &&
+            tree.branch !== targetBranch &&
+            tree.occupied.includes(targetBranch)
+          )
+            return {
+              workspaceId: ws.id,
+              action: "branch",
+              status: "in_use",
+              notice:
+                "此分支已在别处打开。新稿可换一个 slug，续改原稿请等分支释放。",
+            };
           const exists = await this.#git(
             cwd,
             ["show-ref", "--verify", "--quiet", `refs/heads/${targetBranch}`],
@@ -1432,46 +1609,40 @@ export class SharedWorkspaceGit {
               });
               throw error;
             }
-            if (await this.#dirty(cwd))
+          }
+          let keptDraft = false;
+          if (sync || ws.git.roleWorktrees) {
+            const dirty = await this.#dirty(cwd);
+            // An author may have written first in a fresh detached checkout.
+            keptDraft = dirty && !exists.ok && tree?.branch === null;
+            if (dirty && !keptDraft)
               return {
                 workspaceId: ws.id,
                 action: "branch",
                 status: "dirty",
-                baseSync: sync,
+                ...(sync && { baseSync: sync }),
                 notice:
-                  "未切换分支。请先核对 status，保留他人的改动，待工作区干净后重试。",
+                  tree?.branch === null
+                    ? "请用新的 slug 给当前草稿开分支，再提交修改。"
+                    : tree
+                      ? "保留了你的草稿。请先用 status 核对并提交当前修改，再换分支。"
+                      : "未切换分支。请先核对 status，保留他人的改动，待工作区干净后重试。",
               };
             this.runtime.assertActive(actor.ctx);
+            const checkout = ["checkout", "--no-overwrite-ignore"];
             if (exists.ok) {
-              await this.#git(cwd, [
-                "checkout",
-                "--no-overwrite-ignore",
-                targetBranch,
-              ]);
-              const head = (
-                await this.#git(cwd, ["rev-parse", "HEAD"])
-              ).stdout.trim();
-              if (
-                head !== sync.commit &&
-                (
-                  await this.#git(
-                    cwd,
-                    ["merge-base", "--is-ancestor", head, sync.commit],
-                    { allowFailure: true },
-                  )
-                ).ok
-              ) {
-                await this.#fastForward(cwd, targetBranch, sync.commit);
-                fastForwarded = true;
-              }
+              await this.#git(cwd, [...checkout, targetBranch]);
+              if (sync)
+                fastForwarded = await this.#advanceDraft(
+                  cwd,
+                  targetBranch,
+                  sync.commit,
+                );
             } else {
-              await this.#git(cwd, [
-                "checkout",
-                "--no-overwrite-ignore",
-                "-b",
-                targetBranch,
-                sync.commit,
-              ]);
+              const start = keptDraft
+                ? "HEAD"
+                : (sync?.commit ?? "refs/heads/" + baseBranch);
+              await this.#git(cwd, [...checkout, "-b", targetBranch, start]);
             }
           } else if (exists.ok) {
             await this.#git(cwd, ["checkout", targetBranch]);
@@ -1494,6 +1665,7 @@ export class SharedWorkspaceGit {
               baseBranch,
               existed: exists.ok,
               ...(sync && { baseSync: sync, fastForwarded }),
+              ...(keptDraft && { keptDraft }),
             },
             {
               relPath: ".git-branch",

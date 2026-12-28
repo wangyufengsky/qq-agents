@@ -50,6 +50,7 @@ export const workspaceGitSchema = z
       .default("origin"),
     auth: z.enum(["token", "gh"]).default("token"),
     useRoleApps: z.boolean().optional(),
+    roleWorktrees: z.boolean().optional(),
     autoSyncBase: z.boolean().optional(),
     tokenEnv: z
       .string()
