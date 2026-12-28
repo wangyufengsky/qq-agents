@@ -4,6 +4,7 @@ import { decodeWorkspaceText, normalizeRelPath, pageText } from "./service.mjs";
 
 /** @typedef {import("./policy.mjs").SharedWorkspaceConfig} Workspace */
 /** @typedef {{id:string,name:string,aliases?:string[]}} Role */
+/** @typedef {{body:string,path:string,line:number}} InlineComment */
 
 /** An invitation needs a subject inbox route, even if the recipient is currently asleep.
  * @param {Workspace} ws @param {Role[]} agents @param {string|null} sender
@@ -16,7 +17,7 @@ export function reviewers(ws, agents, sender) {
 }
 
 /** Keep the local @name visible without pinging an unrelated GitHub user with the same id.
- * @param {Role[]} roles @param {{body?:string,reviewers?:string[],comments?:{body:string,path:string,line:number}[]}} input
+ * @param {Role[]} roles @param {{body?:string,reviewers?:string[],comments?:InlineComment[]}} input
  */
 export function invitations(roles, input) {
   /** @type {Map<string,Role|null>} */
@@ -29,8 +30,11 @@ export function invitations(roles, input) {
     }
   /** @type {Set<string>} */
   const invited = new Set();
-  /** @param {string} text */
-  const render = (text) =>
+  // A co-reviewer needs the specific line that prompted their invitation.
+  /** @type {Map<string,InlineComment>} */
+  const lines = new Map();
+  /** @param {string} text @param {InlineComment} [comment] */
+  const render = (text, comment) =>
     text.replace(/(?<![a-z0-9_.+-])[@＠]([\p{L}\p{N}_-]+)/giu, (raw, name) => {
       const key = name.toLowerCase();
       // Chinese prose often has no space between a name and the next word.
@@ -46,10 +50,14 @@ export function invitations(roles, input) {
       const role = names.get(match);
       if (!role) return raw;
       invited.add(role.id);
+      if (comment && !lines.has(role.id)) lines.set(role.id, comment);
       return `\`@${role.name}\`${name.slice(match.length)}`;
     });
   let body = render(input.body ?? "");
-  const comments = input.comments?.map((c) => ({ ...c, body: render(c.body) }));
+  const comments = input.comments?.map((c) => ({
+    ...c,
+    body: render(c.body, c),
+  }));
   const append = [];
   for (const raw of input.reviewers ?? []) {
     const name = raw
@@ -63,7 +71,7 @@ export function invitations(roles, input) {
   }
   if (append.length)
     body = [body, "邀请审阅 " + append.join(" ")].filter(Boolean).join("\n\n");
-  return { body, comments, invited: [...invited] };
+  return { body, comments, invited: [...invited], lines };
 }
 
 /** @param {any} file */

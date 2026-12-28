@@ -67,7 +67,7 @@ node scripts/bind-workspace-app.mjs --data <数据目录> --agent <角色ID> --r
 管理员打开「允许角色互审、邀请和关注 PR」或设置 `git.allowPeerReview: true`，同时启用 `git.enabled` 和 `git.allowPushAndPr`。互审默认关闭。建议先给参与者绑定各自的 GitHub App，便于在 GitHub 上分清发言人。保留原有身份配置也能使用互审。
 
 - **邀人看稿**。从 `workspace_list` 的 `git.reviewers` 查看能收到邀请的角色。用 `pr_create`、`pr_reply` 或 `pr_review` 时，可以在正文里写「@小雨 你觉得结尾怎么样？」或传 `reviewers: ["rain"]`。可用角色 ID、名字或唯一别名。明确传入的对象无法识别时会在发表前提示。成功回执的 `invited` 列出邀请的角色 ID。
-- **收到邀请**。邀请在 GitHub 正文中可见，由本工作区投到对方的主人格收件箱。它不改变 GitHub 的指定审阅人，也不要求对方表态。只有工作区工具发出的邀请会投递。在 GitHub 网页直接留言仍按普通评论处理。已经在跟进的角色通过那条讨论看到邀请，避免收到两遍。
+- **收到邀请**。邀请在 GitHub 正文中可见，由本工作区投到对方的主人格收件箱。在行内意见中 @同伴，对方能看到具体问题、文件、行号和稿件版本。它不改变 GitHub 的指定审阅人，也不要求对方表态。只有工作区工具发出的邀请会投递。在 GitHub 网页直接留言仍按普通评论处理。已经在跟进的角色通过那条讨论看到邀请，避免收到两遍。
 - **主动找稿**。无需邀请就能用 `workspace_git_read` 的 `pr_list` 看开放的 PR，传 `state: "all"` 可查旧稿。`pr_view` 看最新讨论，`authorAgentId` 标明工作区记录的原作者，`following` 标明自己是否正在跟进。
 - **读改动**。用 `pr_files` 和 `pullNumber` 列出改动文件，再加 `path` 看差异。用 `view: "text"` 读该版正文，`firstLine` 是本页起始行号。用 `nextOffset` 续读。GitHub 未提供完整差异时可读正文核对。读取不改变本地分支，仍遵守工作区的路径和文本限制。
 - **给意见**。用 `workspace_git_contribute` 的 `pr_review` 审阅他人的开放 PR。传总评 `body` 或行内意见 `comments`，也可以同时传。行内意见使用差异右侧的新稿行号，带回 `pr_files` 返回的 `headSha`。版本已变化时先重读。这里只发表 `COMMENT`，不作批准、要求修改或合并决定。用 `pr_reply` 参与普通讨论，附 `replyTo` 回复指定的行内讨论。

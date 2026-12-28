@@ -185,9 +185,10 @@ export class PullFeedback {
   }
 
   /** Already-following recipients see the @mention in their regular feedback.
-   * @param {Workspace} ws @param {string} by @param {any} receipt @param {any} pr @param {string} body
+   * @param {Workspace} ws @param {string} by @param {any} receipt @param {any} pr
+   * @param {ReturnType<typeof import("./peer-review.mjs").invitations>} invitation
    */
-  invitations(ws, by, receipt, pr, body) {
+  invitations(ws, by, receipt, pr, invitation) {
     if (!receipt.invited?.length) return [];
     const { owner, watchers } = this.participants(
       ws,
@@ -200,22 +201,31 @@ export class PullFeedback {
           id !== owner?.agentId &&
           !watchers.some((w) => w.agentId === id && w.following),
       )
-      .map((/** @type {string} */ recipientId) => ({
-        scope: scope(ws),
-        message: {
-          type: "invitation",
-          workspaceId: ws.id,
-          repository: receipt.repository,
-          pullNumber: receipt.number,
-          title: pr.title,
-          head: pr.head?.ref,
-          recipientId,
-          by,
-          observedAt: this.workspaces.nowIso(),
-          body: body.slice(0, 600),
-          truncated: body.length > 600,
-        },
-      }));
+      .map((/** @type {string} */ recipientId) => {
+        const comment = invitation.lines.get(recipientId);
+        const body = comment?.body ?? invitation.body;
+        return {
+          scope: scope(ws),
+          message: {
+            type: "invitation",
+            workspaceId: ws.id,
+            repository: receipt.repository,
+            pullNumber: receipt.number,
+            title: pr.title,
+            head: pr.head?.ref,
+            recipientId,
+            by,
+            observedAt: this.workspaces.nowIso(),
+            ...(comment && {
+              path: comment.path,
+              line: comment.line,
+              headSha: pr.head.sha,
+            }),
+            body: body.slice(0, 600),
+            truncated: body.length > 600,
+          },
+        };
+      });
   }
 
   /** @param {Workspace} ws @param {Submission} sub @param {any} result */

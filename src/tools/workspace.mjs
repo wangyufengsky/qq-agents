@@ -166,7 +166,7 @@ export const workspaceDefinitions = {
     ]),
   ],
   workspace_git_contribute: [
-    "在开启了 Git 的共享工作区协作提交（支持私有仓库）：branch 创建或切换到自己的协作分支（<branchPrefix><agentId>/<slug>）；commit 在协作分支提交安全路径的变更（禁用仓库 hooks，自动以自己的身份署名，开启独立 GitHub App 后提交、推送和评论均使用你的 App，无需传账号或令牌）；push 非强制推送自己的协作分支；pr_create 向默认分支创建 PR。自己的 PR 有反馈时，自行决定是否改稿、回复或放下。开启 git.allowPeerReview 后，可主动看别人的 PR，也可接受或忽略邀请。创建 PR、回复或审阅可在正文 @角色名 或传 reviewers 角色 ID 列表，invited 返回工作区内邀请对象。pr_review 对他人的开放 PR 传 pullNumber 及总评 body 或行内 comments（path、右侧新稿行号 line、body，须带 pr_files 给的 headSha），只发表意见。参与他人讨论默认关注后续，传 follow=false 可不跟进，pr_follow 传 pullNumber、follow 可随时关注或取消。pr_reply 传 pullNumber 和 body 向 GitHub 发表署名评论，回复行内讨论再传原帖的 replyTo。pr_sync 在自己 PR 分支干净时同步默认分支，有冲突先返回预览，按提示提供 resolutions 后在本地提交。修改原 PR 只需切回原分支、修订、提交并 push，无需重建。可传 requestId 幂等重试，结果不明先查 pr_view，勿重复发言。禁止直推主分支、强推、操作他人分支、审批或合并 PR。",
+    "在开启了 Git 的共享工作区协作提交（支持私有仓库）：branch 创建或切换到自己的协作分支（<branchPrefix><agentId>/<slug>）；commit 在协作分支提交安全路径的变更（禁用仓库 hooks，自动以自己的身份署名，开启独立 GitHub App 后提交、推送和评论均使用你的 App，无需传账号或令牌）；push 非强制推送自己的协作分支；pr_create 向默认分支创建 PR。自己的 PR 有反馈时，自行决定是否改稿、回复或放下。开启 git.allowPeerReview 后，可主动看别人的 PR，也可接受或忽略邀请。创建 PR、回复或审阅可在正文 @角色名 或传 reviewers 角色 ID 列表，invited 返回工作区内邀请对象。行内 @同伴 会带上该处问题和行号。pr_review 对他人的开放 PR 传 pullNumber 及总评 body 或行内 comments（path、右侧新稿行号 line、body，须带 pr_files 给的 headSha），只发表意见。参与他人讨论默认关注后续，传 follow=false 可不跟进，pr_follow 传 pullNumber、follow 可随时关注或取消。pr_reply 传 pullNumber 和 body 向 GitHub 发表署名评论，回复行内讨论再传原帖的 replyTo。pr_sync 在自己 PR 分支干净时同步默认分支，有冲突先返回预览，按提示提供 resolutions 后在本地提交。修改原 PR 只需切回原分支、修订、提交并 push，无需重建。可传 requestId 幂等重试，结果不明先查 pr_view，勿重复发言。禁止直推主分支、强推、操作他人分支、审批或合并 PR。",
     z.discriminatedUnion("action", [
       z.strictObject({
         action: z.literal("branch"),

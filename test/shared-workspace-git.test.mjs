@@ -45,9 +45,10 @@ function makeGitFixture(t, gitOverrides = {}, wsOverrides = {}, options = {}) {
   gitSync(repoDir, ["remote", "add", "origin", bareDir]);
   gitSync(repoDir, ["push", "-u", "origin", "main"]);
 
-  const cfg = config(2);
-  cfg.agents[0].subject = { ...cfg.agents[0].subject, enabled: true };
-  cfg.agents[1].subject = { ...cfg.agents[1].subject, enabled: true };
+  const { roleCount = 2, ...fixtureOptions } = options;
+  const cfg = config(roleCount);
+  for (const agent of cfg.agents)
+    agent.subject = { ...agent.subject, enabled: true };
   cfg.sharedWorkspaces = [
     {
       id: "story-git",
@@ -73,7 +74,7 @@ function makeGitFixture(t, gitOverrides = {}, wsOverrides = {}, options = {}) {
       ...wsOverrides,
     },
   ];
-  const f = fixture(t, { cfg, ...options });
+  const f = fixture(t, { cfg, ...fixtureOptions });
   return { ...f, repoDir, bareDir };
 }
 
@@ -784,14 +785,14 @@ test("admin HTTP API supports /api/workspaces/git and /api/workspaces/git/creden
 
 async function reviewFixture(
   t,
-  { run, legacy = false, peerReview = false, publish = {} } = {},
+  { run, legacy = false, peerReview = false, publish = {}, roleCount = 2 } = {},
 ) {
   let now = Date.parse("2026-06-01T04:00:00Z");
   const setup = makeGitFixture(
     t,
     { allowPeerReview: peerReview },
     {},
-    { run, clock: () => new Date(now) },
+    { run, roleCount, clock: () => new Date(now) },
   );
   const { runtime, repoDir } = setup;
   const ws = runtime.config.sharedWorkspaces[0];
@@ -1163,6 +1164,35 @@ test("a peer reads the PR version and posts COMMENT on the reviewed revision, th
     (await read({ kind: "pr_view", pullNumber: 7 }, peer)).following,
     true,
   );
+});
+
+test("a co-reviewer receives the question and location of the line that invited them", async (t) => {
+  const { runtime, act, peer, pr, poll } = await reviewFixture(t, {
+    peerReview: true,
+    roleCount: 3,
+  });
+  await act(
+    {
+      action: "pr_review",
+      pullNumber: pr.number,
+      headSha: pr.head.sha,
+      body: "留一点余味。",
+      comments: [
+        { path: "稿件.md", line: 1, body: "这个开头很好。" },
+        { path: "稿件.md", line: 2, body: "@角色2 这里的灯是谁点的？" },
+      ],
+      reviewers: ["agent-2"],
+    },
+    peer,
+  );
+  await poll();
+  const inbox = runtime.workspaces.feedback.pending("agent-2");
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].type, "invitation");
+  assert.match(inbox[0].body, /这里的灯是谁点的/);
+  assert.equal(inbox[0].path, "稿件.md");
+  assert.equal(inbox[0].line, 2);
+  assert.equal(inbox[0].headSha, pr.head.sha);
 });
 
 test("a reviewer can invite by alias, follow without posting and opt out even after replying again", async (t) => {

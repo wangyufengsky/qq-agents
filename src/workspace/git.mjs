@@ -1230,7 +1230,7 @@ export class SharedWorkspaceGit {
               actor.name,
               result,
               editMeta.pr,
-              invitation.body || invitation.comments?.[0]?.body || "",
+              invitation,
             ),
             diffText: editMeta.diffText ?? null,
             conversation: actor.conversation,
