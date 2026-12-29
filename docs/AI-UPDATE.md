@@ -6,11 +6,19 @@
 
 本文说明由助手执行的手动更新流程。支持的官方安装也可使用 `npm run managed` 和管理台「版本更新」完成备份升级与分阶段恢复，见 [版本更新](UPDATES.md)；没有 `npm run update` 命令。首次安装请看 [AI 安装手册](AI-INSTALL.md)。
 
+## 升级前选择路径
+
+| 用户的目标                                  | 助手执行的流程                                                                                                            |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 保留现有网关，只升级框架                    | 继续本文。保留原有 OneBot 11、Milky 或无 QQ 配置，不安装另一套登录客户端。                                                |
+| 从 NapCat 或 OneBot 11 迁移到 LLBot + Milky | 改从 [AI 一键迁移](AI-MIGRATE.md)开始，按其中的顺序引用本文的备份和更新步骤。逐个接管，核对身份和事件通道。不要重复升级。 |
+| 已有 Milky，增配空间、收藏或输入提示        | 先核对版本和已有权限，按[可选 Satori](MILKY.md#可选的-satori-补充能力)逐只启用，无需切换网关。                            |
+
 ## 给助手的规则
 
 1. **更新不是重新安装。** 不运行 `setup init` 或 `setup init --force`，不拿示例覆盖配置，不重建角色、不重置记忆、不轮换令牌。
 2. **不读取、打印或复述密钥值。** `secrets.json`、`admin-token`、环境变量文件和登录目录可作为私有备份整体保留，但不得输出内容、上传或提交到 Git。需要新密钥时，由用户本人运行 `setup secret` 输入。
-3. **先确认范围，再停机。** 核对安装目录、实际代码目录、实际数据目录、部署方式、目标版本及停机窗口。框架更新和 NapCat 更新分别确认范围，QQ、Node、Docker、Codex 或 DSH 的升级另行确认。管理员权限须另行说明并征得同意。
+3. **先确认范围，再停机。** 核对安装目录、实际代码目录、实际数据目录、部署方式、目标版本及停机窗口。框架更新、网关迁移及 LLBot 或 NapCat 自身升级分别确认范围，QQ、Node、Docker、Codex 或 DSH 的升级另行确认。管理员权限须另行说明并征得同意。
 4. **先完成可恢复备份，再让新版打开数据库。** 首次启动可能升级数据库；升级后再备份不能代替升级前备份。
 5. **保留角色、会话及连接的原有偏好。** 维护时只操作全局暂停，不修改个别角色或会话的暂停标志。不运行 `setup live --confirm`，它会解除所有角色暂停。
 6. **恢复发言必须等用户确认。** 同意更新不等于同意向真实 QQ 会话发言。验收启动不使用 `--resume`，并确保原启动器或服务管理器也不会自动解除暂停。
@@ -19,7 +27,7 @@
 
 ## 同时更新 NapCat 来源
 
-如果用户同时要求更新 NapCat，使用 [项目维护的 fork Release](https://github.com/wangyufengsky/NapCatQQ/releases/tag/archive-v4.18.38)，当前固定 `4.18.38`。先在独立目录下载并按 [安装手册的第 3 步](AI-INSTALL.md) 核对安装包 SHA-256，再安排切换。已有原生网关先备份原程序、加载器、配置和登录目录。停止本次涉及的网关后，将原加载器指向新目录中的 `napcat.mjs`，沿用原配置和登录路径。启动后用 OneBot `get_version_info` 核对版本，并检查账号和连接。需要回退时，将原加载器指回旧目录后按原方式启动。
+如果用户同时要求更新 NapCat，使用 [项目维护的 fork Release](https://github.com/wangyufengsky/NapCatQQ/releases/tag/archive-v4.18.38)，当前固定 `4.18.38`。先在独立目录下载并按[兼容安装](AI-INSTALL.md#兼容安装)核对安装包 SHA-256，再安排切换。已有原生网关先备份原程序、加载器、配置和登录目录。停止本次涉及的网关后，将原加载器指向新目录中的 `napcat.mjs`，沿用原配置和登录路径。启动后用 OneBot `get_version_info` 核对版本，并检查账号和连接。需要回退时，将原加载器指回旧目录后按原方式启动。
 
 Docker 部署使用目标提交的 `Dockerfile.napcat`。先保留原镜像和 Compose 文件，停机后备份 NapCat 的两个实际挂载目录。将原项目 `napcat` 服务的 `build` 和 `image` 按新版 Compose 示例更新，使构建上下文指向目标发布目录。保留原来的卷、端口和环境文件，执行 `docker compose build napcat`，再执行 `docker compose up -d --no-deps napcat`。网关可连接后继续框架验收。
 
@@ -60,10 +68,10 @@ node --version
 git fetch origin
 ```
 
-将用户确认的分支、标签或版本解析为**完整提交 SHA**；若选择 `origin/main`，记录它此时的完整 SHA：
+默认从[官方最新正式版](https://github.com/wangyufengsky/qq-agents/releases/latest)核实标签。将示例 `v0.9.0` 替换为用户确认的目标，解析为**完整提交 SHA**。若用户明确指定主线，改用 `origin/main^{commit}`。确认当前提交是目标的祖先，遇到分叉或降级先保留现场。
 
 ```sh
-git rev-parse --verify 'origin/main^{commit}'
+git rev-parse --verify 'refs/tags/v0.9.0^{commit}'
 ```
 
 阅读该提交中的 `CHANGELOG.md` 和 `docs/MIGRATION.md`，核对数据库变化、配置变化及本地定制兼容性。把目标 SHA 与变化摘要交给用户确认。之后始终用这个 SHA，而不是再次解析可能移动的分支。
@@ -84,6 +92,8 @@ git -C "<新的绝对发布目录>" rev-parse HEAD
 按 [安装手册第 6 步](AI-INSTALL.md#第-6-步让用户选择角色能力停下来) 的能力清单介绍可选用途、依赖、费用、隐私和操作范围，但**不执行首次安装的 init/live 流程**。逐角色比较原配置和目标版本的有效配置，列出：原工具列表、显式开启/关闭、未设置字段、目标默认值，以及新增或不再支持的能力。配置比较只报告必要的非敏感字段，不输出整份配置或密钥。
 
 当前目标版本新角色默认使用完整工具目录，多项能力默认开启；旧配置中的显式 `false` 和已有 `tools` 列表保留，**未设置字段可能采用新版默认值**。例如旧角色只保存 8 个工具时，更新不会自动变成完整工具列表；反过来，省略策略字段也不等于用户已同意新增能力。必须在新版第一次运行前识别可能扩大的权限，不能只比较配置文件有没有被修改。
+
+从 0.8.1 或更早版本更新时，旧连接继续使用原网关。更新本身不会迁移 QQ 账号。新版本通过锁文件安装 `silk-wasm`。若选择 Satori，单独核对各角色的空间读写、公开发布上限、收藏和输入提示，未选择则保持关闭。
 
 升级到 QQ 可选版本时，核对哪些角色启用了空闲思考。旧 `subject.offlineReview: false` 不再阻止 QQ 掉线期间的模型调用。`--resume` 也不再等待 QQ。请向用户说明可能增加的用量，确认后再部署，保留原绑定、工具和预算。
 
@@ -116,7 +126,7 @@ Docker，服务运行时：
 docker compose exec -T qq-agents node src/cli/doctor.mjs --data /data --json
 ```
 
-记录已有故障。doctor 不发送 QQ 消息，但会访问已配置的 OneBot 和模型服务。`ok: true` 只代表没有 fail，不保证服务运行、模型回合成功或角色能发言；检查 warn 和 skip。
+记录已有故障。doctor 不发送 QQ 消息，但会访问已配置的 Milky、OneBot 和模型服务。`ok: true` 只代表没有 fail，不保证服务运行、模型回合成功或角色能发言；检查 warn 和 skip。
 
 告知用户目标版本、预计中断、备份位置与恢复办法，按已有授权安排切换。支持维护接口的版本先调用管理员 `POST /api/maintenance`（空 JSON 对象），关闭新回合入口，再轮询 `GET /api/status` 的 `maintenance.pending` 等待归零；这段时间保持原回合工具与投递正常收尾。然后正常停止 **QQ Agents**，不改变角色和会话各自的暂停偏好。旧版本没有该接口时，先核对所有角色无活跃回合，再全局暂停，并复核没有跨过该窗口的新回合被取消；不能把旧版直接暂停当作已实现等待。保留已有会话引用与归档原因作为前后基线，不停止共享 NapCat、QQ 或 DSH。
 
@@ -142,7 +152,7 @@ node scripts/robots.mjs stop --data "<实际数据目录绝对路径>"
 - 旧代码完整提交、源码本地修改或完整发布快照。
 - 整个实际数据目录或 Docker 数据卷，包括配置、数据库、媒体、语音、文件、凭据和角色专用登录。
 - 原启动命令、服务管理器设置、Compose 配置、环境变量文件及构建参数。
-- 数据目录以外的模型 home、原生 QQ / NapCat 登录及配置路径：记录并保持不变，不删除。仍运行的外部 QQ/NapCat 目录不能靠普通文件复制宣称一致备份；需要备份时使用该组件支持的快照/导出，或另经用户同意安排其停机，不顺带停止共享服务。
+- 数据目录以外的模型 home、LLBot 实例及插件数据、原生 QQ / NapCat 登录及配置路径：记录并保持不变，不删除。仍运行的外部网关目录不能靠普通文件复制宣称一致备份；需要备份时使用该组件支持的快照/导出，或另经用户同意安排其停机，不顺带停止共享服务。
 - Docker 原运行镜像确切 ID，并为旧镜像保留独立回退标签；验收完成前不清理旧镜像。
 
 所有写入数据的进程必须已停止。不要只复制活跃 SQLite 主文件。
@@ -217,7 +227,7 @@ macOS 使用项目启动器时，先备份并按现有部署方式将实际 `cod
 node scripts/robots.mjs start --data "<实际数据目录绝对路径>"
 ```
 
-`robots.mjs start` 还会启动并等待已配置的 macOS 原生 QQ/NapCat，不是纯框架进程启动器；先确认这是原部署预期行为，保持原 `native-profiles.json`，不升级或重建 QQ/NapCat。`robots.mjs` 不是所有系统通用的启动器。其他服务管理器保留原参数，仅切换必要代码路径并关闭本次自动恢复。
+Milky 由独立的 LLBot 实例管理，先沿用原启动方式确认它们已就绪。`robots.mjs start` 会启动并等待仍登记且适用的 macOS 原生 QQ/NapCat，不是纯框架进程启动器；先确认这是原部署预期行为，保持原 `native-profiles.json`，不升级或重建 QQ/NapCat。`robots.mjs` 不是所有系统通用的启动器。其他服务管理器保留原参数，仅切换必要代码路径并关闭本次自动恢复。
 
 Docker，在原 Compose 项目中：
 
@@ -226,7 +236,7 @@ docker compose up -d --no-deps qq-agents
 docker compose exec -T qq-agents node src/cli/doctor.mjs --data /data --json
 ```
 
-只更新框架服务，不顺带更新 NapCat。不执行 `docker compose down -v`。
+只更新框架服务，不顺带更新 LLBot 或 NapCat。不执行 `docker compose down -v`。
 
 核对：
 
@@ -242,6 +252,8 @@ docker compose exec -T qq-agents node src/cli/doctor.mjs --data /data --json
 ## 第 7 步：确认恢复发言（停下来）
 
 列出将恢复的连接、角色和会话范围，以及仍保持暂停的角色，请用户明确确认。更新前原本全局暂停且没有要求上线时，保持暂停即可，不必为了完成更新强行发言。
+
+已接入的 Milky 连接检查 `milky:<连接ID>`、账号是否匹配、事件通道与 `manualConnectRequired`。正在迁移或处于待接管状态时先按[迁移手册](AI-MIGRATE.md)逐号确认，不使用 `unpause` 请求全部连接。配置了 Satori 再分别确认身份。只有 HTTP 核验成功时不能报告收发已验证。
 
 原本 live 且用户确认恢复的部署，只解除全局暂停。外置配置或端口覆盖部署使用实际管理台，不套用下列 CLI；标准配置路径且端口一致时：
 
@@ -309,12 +321,4 @@ Docker 回退应明确选择已保留旧镜像，并将恢复数据挂载正确�
 
 ## 依据与适用范围
 
-本手册依据仓库提交 `3bf32e975a6b6711637d3d612620b562d9ebfb47` 核实。只提供操作说明，不表示已经执行更新、备份或真实回复验收。后续代码变化时应重新核对 CLI 行为。
-
-- [AI 安装手册](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/docs/AI-INSTALL.md)：结构、配置与上线边界。
-- [CLI 配置工具](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/src/cli/setup.mjs)：init、secret、live、unpause 行为。
-- [doctor](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/src/cli/doctor.mjs)：检查范围、fail/warn/skip。
-- [数据库备份实现](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/src/memory/backup.mjs)：只读源、一致备份及完整性检查。
-- [迁移说明](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/docs/MIGRATION.md)：schema 升级与旧代码回退要求。
-- [本机运维](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/docs/LOCAL-OPERATIONS.md)：robots、codeRoot、版本清单。
-- [Docker 说明](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/docs/DOCKER.md)与[Compose 示例](https://github.com/wangyufengsky/qq-agents/blob/3bf32e975a6b6711637d3d612620b562d9ebfb47/docker-compose.example.yml)：数据卷、构建参数、启动与停机。
+请阅读目标版本中的[安装手册](AI-INSTALL.md)、[配置工具](../src/cli/setup.mjs)、[诊断工具](../src/cli/doctor.mjs)、[数据库备份实现](../src/memory/backup.mjs)、[迁移说明](MIGRATION.md)、[本机运维](LOCAL-OPERATIONS.md)及 [Docker 说明](DOCKER.md)。本文提供操作步骤，实际结果以该部署的进程、备份和验收记录为准。

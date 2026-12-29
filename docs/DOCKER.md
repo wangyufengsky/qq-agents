@@ -1,8 +1,17 @@
 # 在 Linux / Docker 上部署
 
-**不接 QQ 时**，复制 `docker-compose.example.yml` 为 `docker-compose.yml`，只准备 `.env.qq-agents` 中需要的模型环境变量，执行 `docker compose up -d --build qq-agents`。默认只启动框架。按[无 QQ 快速开始](../README.md#不接-qq-也能生活)配置角色。切换运行模式时，按下文把容器 `command` 改为 `["--live"]` 并重建框架容器。需要网关时，显式启用 `qq` 配置或单独启动 `napcat` 服务。已有 Compose 文件不会被自动改写。
+**不接 QQ 时**，复制 `docker-compose.example.yml` 为 `docker-compose.yml`，只准备 `.env.qq-agents` 中需要的模型环境变量，执行 `docker compose up -d --build qq-agents`。默认只启动框架。按[无 QQ 快速开始](../README.md#不接-qq-也能生活)配置角色。切换运行模式时，按下文把容器 `command` 改为 `["--live"]` 并重建框架容器。仅在明确使用旧 NapCat 时启用 `qq` 配置或单独启动 `napcat` 服务。已有 Compose 文件不会被自动改写。
 
-**用 LLBot 时**，只启动 `qq-agents` 服务，LLBot 由外部单独管理。按 [Milky 接入指南](MILKY.md)填写容器能访问的 HTTP 根地址。隔离容器内网中可用 `http://llbot:3010` 并显式设置 `allowPrivateNetwork: true`，令牌会明文经过该网络。容器的回环地址指向容器自身。只传入该实例的 Milky 令牌，不要给桥接挂载 LLBot 的登录目录或传入登录凭据。以下 NapCat 专属章节可以跳过。
+## 新接 QQ 使用 LLBot + Milky
+
+只启动 `qq-agents` 服务，LLBot 由外部单独管理。按 [Milky 接入指南](MILKY.md)填写容器能访问的 HTTP 根地址。隔离容器内网中可用 `http://llbot:3010` 并显式设置 `allowPrivateNetwork: true`，令牌会明文经过该网络。容器的回环地址指向容器自身。只传入该实例的 Milky 令牌，不要给桥接挂载 LLBot 的登录目录或传入登录凭据。下文 NapCat 专属步骤可以跳过。
+
+1. 新用户可直接按 [AI 安装手册](AI-INSTALL.md#第-3-步准备-qq-网关)构建框架和初始化。示例 Compose 不提供 `llbot` 服务。先在 LLBot 自己的部署里为 Milky 配置可从专用网络访问的监听地址，只让两个可信服务加入该网络。核实名称解析和网络归属后再传入独立令牌。
+2. 例如现有的专用外部网络名为 `qq-private`，且 LLBot 在其中的别名为 `llbot`，可在原 Compose 的 `qq-agents` 服务中增加 `networks: [qq-private]`，并在顶层 `networks` 下声明 `qq-private: { external: true }`。保留原数据卷、必要网络和管理台回环端口映射。若没有这样的网络或别名，按实际部署调整，不直接照抄。
+3. 使用 `docker compose run --rm --no-deps -T --entrypoint node qq-agents src/cli/doctor.mjs --data /data --json` 检查 `milky:*`。通过后按手册完成暂停下的事件观察和上线确认。跨容器不能直接使用只监听本机的 Satori。
+4. 已有部署先按[升级并迁移](AI-MIGRATE.md#docker-注意事项)保留原卷和登录，按账号切换。不要让两套网关同时登录同一 QQ。
+
+## 兼容已有 NapCat 部署
 
 下面从零开始，用 Docker Compose 在一台 Linux 服务器上跑起 NapCat 和 QQ Agents，扫码登录 QQ，配置 OneBot 连接，直到角色在 live 模式下发言。macOS 上同样可以用这套方式，但 macOS 用户通常按 [入门指南](GETTING-STARTED.md) 直接在本机运行即可。
 

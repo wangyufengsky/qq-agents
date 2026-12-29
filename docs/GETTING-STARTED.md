@@ -45,13 +45,17 @@ OpenAI 兼容后端不支持上下文压缩和原生生图；需要这些能力�
 **本机软件**
 
 - Node.js 24 或更高版本；需要语音或 GIF 时再装 FFmpeg/FFprobe。
-- 一个已登录目标 QQ 号的 NapCat（或其他 OneBot 11 实现）。本项目不分发 NapCat，也不替你登录 QQ。
+- 一个已登录目标 QQ 号的 LLBot 实例及 Milky 插件，或已有 OneBot 11 网关。首次接入可让助手按 [AI 安装手册](AI-INSTALL.md)准备。已有部署迁移使用[单账号流程](AI-MIGRATE.md)。
 - 至少一个 AI 后端：
   - **DSH**：DeepSeek Harness 桌面应用已启动并登录。建议用 `npm run dsh:bundle` 生成本项目专用的 preset/MCP bundle 并按 DSH 的流程启用，见 [配置与数据目录](CONFIGURATION.md#dsh-bundle)。
   - **Codex**：已安装 Codex CLI。本项目为每个角色使用独立的 Codex 登录目录 `<数据目录>/codex/<agentId>/home`，需要以该目录为 `CODEX_HOME` 按 Codex 官方流程单独登录一次（例如 `CODEX_HOME=<该目录> codex login`）。不要指向日常使用的 Codex home。
-  - **OpenAI 兼容 API**：只需要服务地址和 API 密钥（本机的 Ollama 等不需要密钥），不用安装其他应用。把密钥放进环境变量（方法同下文的 OneBot 令牌），在「连接」页添加类型为“OpenAI 兼容 API”的 AI 后端，填写地址、密钥变量名和模型，见 [OpenAI 兼容后端](CONFIGURATION.md#openai-兼容后端)。
+  - **OpenAI 兼容 API**：只需要服务地址和 API 密钥（本机的 Ollama 等不需要密钥），不用安装其他应用。把密钥放进环境变量（也可用 `setup secret` 的隐藏提示），在「连接」页添加类型为“OpenAI 兼容 API”的 AI 后端，填写地址、密钥变量名和模型，见 [OpenAI 兼容后端](CONFIGURATION.md#openai-兼容后端)。
 
-**NapCat / OneBot 设置**
+**LLBot · Milky 设置**
+
+每个账号单独启用 Milky HTTP 和事件通道。按[接入指南](MILKY.md#新建连接)设置接口令牌，再在桥接的同一个数据目录运行 `npm run setup -- secret QQ_AGENTS_MILKY_A`，隐藏输入相同的值。标记 HTTP 根地址和变量名后，直接进入[隔离配置](#1-隔离模式填写配置)。登录 Auth Token 留在 LLBot。
+
+**已有 NapCat / OneBot 的兼容设置**
 
 在 NapCat 的 OneBot 11 网络配置中开启：
 
@@ -90,7 +94,7 @@ cat .runtime/admin-token
 
 打开 `http://127.0.0.1:3210`，粘贴令牌登录。新数据目录自带两个暂停的示例角色和两个 AI 后端，默认没有 QQ 连接。以下只给其中一个角色接入 QQ。
 
-1. **QQ 账号连接**（「连接」页）：添加 QQ 账号连接，填写真实 QQ 号（`accountId`）、HTTP 和 WS 地址、令牌环境变量名（`tokenEnv`），部署方式选 `external`（NapCat 由你自己启动和维护）。暂时保持停用。
+1. **QQ 账号连接**（「连接」页）：添加原本要绑定的 QQ 号。LLBot · Milky 填 HTTP 根地址与接口令牌变量名，保持外部管理和停用。仅 OneBot 11 需要同时填写 HTTP 和正向 WebSocket 地址。
 2. **AI 后端**（「连接」页）：保留需要的 DSH 或 Codex 后端，按需填写模型（可以先点「读取目录」从后端的模型目录里选），思考强度从下拉里选；模型留空表示使用后端默认值，Codex 和 OpenAI 兼容 API 的思考强度也可以留空，DSH 指定了模型时需要选一档。
 3. **角色**（「角色」页 → 设置 → 配置角色）：
    - 名称和唤醒别名，人格在下面折叠的「人格与外形」里；
@@ -119,7 +123,7 @@ npm run verify
 
 2. 在管理台把运行模式改为 `live` 并保存。每次启动都会自动处于全局暂停，此时角色仍不会发言。
 3. 在「连接」页对该后端执行“检测连接”，确认显示就绪（Codex 检查专用登录和模型目录，DSH 检查提供方和模型，OpenAI 兼容 API 检查密钥和模型列表）。
-4. 在「连接」页启用该连接并保存，然后点击连接。连接前会核对 NapCat 实际登录的 QQ 号；不一致时以 `QQ_ACCOUNT_MISMATCH` 拒绝。
+4. Milky 先用「仅观察」检查账号和事件通道。启用对应连接、保存，再点击连接。实际登录的 QQ 号和绑定不一致时会报 `QQ_ACCOUNT_MISMATCH`，先核对实例。
 5. 显示“已连接”后，在测试群里发几条消息。全局暂停期间连接仍会记录收到的消息，可以在「经历与日记」等页面确认消息已经进入该角色的记录。
 
 到这里，角色卡片上应该只剩“全局暂停”和“角色暂停”两个原因。

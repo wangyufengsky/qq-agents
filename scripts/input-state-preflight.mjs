@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import {
   checkWorldStartup,
@@ -31,6 +32,7 @@ const { positionals, values } = parseArgs({
     data: { type: "string" },
     manifest: { type: "string" },
     "target-config": { type: "string" },
+    milky: { type: "string" },
     confirm: { type: "string" },
   },
 });
@@ -40,10 +42,13 @@ if (
   !["preview", "apply"].includes(action) ||
   !values.data ||
   !values.manifest ||
+  values.milky === "" ||
+  values["target-config"] === "" ||
+  (values.milky && values["target-config"]) ||
   (action === "apply" ? !values.confirm : values.confirm)
 )
   throw Error(
-    "Usage: input-state-preflight.mjs preview --data DATA --manifest NEW_JSON | apply --data STOPPED_DATA --manifest JSON --confirm APPROVAL_JSON [--target-config TARGET_JSON]",
+    "Usage: input-state-preflight.mjs preview|apply --data DATA --manifest JSON [--milky ROUTE_JSON | --target-config TARGET_JSON] [--confirm APPROVAL_JSON (offline apply only)]",
   );
 
 const root = fs.realpathSync(values.data);
@@ -63,6 +68,46 @@ function loadConfig(file) {
   }
   return config;
 }
+// Only the target endpoint is supplied. Identities, recovery settings and
+// permissions come from the selected world, never from an installation form.
+function milkyTarget(config, file) {
+  try {
+    const { connectionId, ...endpoint } = z
+      .strictObject({
+        connectionId: z.string(),
+        httpUrl: z.string(),
+        tokenEnv: z.string(),
+        allowPrivateNetwork: z.boolean().optional(),
+      })
+      .parse(readJSON(file));
+    const target = structuredClone(config);
+    const connection = target.connections.find((c) => c.id === connectionId);
+    if (
+      !connection ||
+      connection.gateway === "milky" ||
+      target.connections.some((c) => c.tokenEnv === endpoint.tokenEnv)
+    )
+      throw Error("QQ_GATEWAY_CHANGE_INVALID");
+    for (const key of [
+      "wsUrl",
+      "webUrl",
+      "process",
+      "container",
+      "allowPrivateNetwork",
+    ])
+      delete connection[key];
+    Object.assign(connection, endpoint, {
+      gateway: "milky",
+      deployment: "external",
+      messageIdNamespace: "milky",
+    });
+    return validatePersistedConfig(target);
+  } catch {
+    // Do not echo private file contents or schema input in diagnostics.
+    throw Error("INPUT_BASELINE_CONFIG_INVALID");
+  }
+}
+
 function configuredScopes(config) {
   return new Map(
     config.agents
@@ -305,9 +350,11 @@ try {
     throw Error("INPUT_BASELINE_DATABASE_REQUIRED");
   const config = loadConfig(selected.config);
   const scopes = configuredScopes(config);
-  const target = values["target-config"]
-    ? loadConfig(values["target-config"])
-    : null;
+  const target = values.milky
+    ? milkyTarget(config, values.milky)
+    : values["target-config"]
+      ? loadConfig(values["target-config"])
+      : null;
   db = new DatabaseSync(database, { readOnly: action === "preview" });
   const schema = db.prepare("PRAGMA user_version").get().user_version;
   if (![INPUT_SCHEMA_VERSION, 9, 10, DREAM_SCHEMA_VERSION].includes(schema))

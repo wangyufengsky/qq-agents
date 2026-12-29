@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
   atomicJSON,
+  satoriSchema,
   validateConfig,
   validatePersistedConfig,
 } from "../core/config.mjs";
@@ -70,13 +71,20 @@ export const answersSchema = z
       .object({
         accountId: qq,
         httpUrl: z.string().min(1),
-        gateway: z.enum(["napcat", "onebot", "milky"]).default("napcat"),
+        gateway: z.enum(["napcat", "onebot", "milky"]).optional(),
+        satori: satoriSchema.optional(),
         wsUrl: z.string().min(1).optional(),
         tokenEnv: envName.optional(),
         // Docker service names such as http://napcat:3000 need this.
         allowPrivateNetwork: z.boolean().default(false),
       })
       .strict()
+      // Old answers always needed a WebSocket. Keep them on OneBot and
+      // change the default only for new HTTP-only installations.
+      .transform((q) => ({
+        ...q,
+        gateway: q.gateway ?? (q.wsUrl ? "napcat" : "milky"),
+      }))
       .optional(),
     backend: backendAnswers,
     agent: z
@@ -170,6 +178,7 @@ export function buildConfig(answers) {
             httpUrl: a.qq.httpUrl,
             gateway: a.qq.gateway,
             ...(a.qq.wsUrl && { wsUrl: a.qq.wsUrl }),
+            ...(a.qq.satori && { satori: a.qq.satori }),
             tokenEnv:
               a.qq.tokenEnv ??
               (a.qq.gateway === "milky"
@@ -316,9 +325,10 @@ export function init({
     fs.renameSync(temp, file);
     wrote.push(file);
   }
-  const keyEnv = config.backends[0].apiKeyEnv;
-  const missing =
-    keyEnv && !env[keyEnv] && !readLocalSecrets(root)[keyEnv] ? [keyEnv] : [];
+  const missing = [
+    config.backends[0].apiKeyEnv,
+    connection?.satori?.tokenEnv,
+  ].filter((name) => name && !env[name] && !readLocalSecrets(root)[name]);
   return {
     ok: true,
     wrote,

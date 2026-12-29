@@ -46,6 +46,10 @@ import {
 const id = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
 const qq = z.string().regex(/^\d{1,20}$/);
 const envName = z.string().regex(/^[A-Z][A-Z0-9_]{0,100}$/);
+export const satoriSchema = z.strictObject({
+  port: z.number().int().min(1024).max(65535),
+  tokenEnv: envName,
+});
 const loopback = z.string().refine((s) => {
   try {
     const u = new URL(s);
@@ -407,13 +411,7 @@ export const configSchema = z
             // configs parse unchanged.
             allowPrivateNetwork: z.boolean().optional(),
             tokenEnv: envName.optional(),
-            satori: z
-              .object({
-                port: z.number().int().min(1024).max(65535),
-                tokenEnv: envName,
-              })
-              .strict()
-              .optional(),
+            satori: satoriSchema.optional(),
             enabled: z.boolean().default(false),
             recovery: z
               .object({

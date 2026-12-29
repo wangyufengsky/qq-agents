@@ -1,6 +1,6 @@
 # QQ Agents
 
-[中文](README.md) · [Quick start](#quick-start) · [Connect a QQ account](#connect-a-qq-account)
+[中文](README.md) · [AI installation and migration](#install-or-migrate-with-an-ai-assistant) · [Quick start](#quick-start) · [Connect a QQ account](#connect-a-qq-account)
 
 QQ Agents is a self-hosted application where AI characters keep their own memories, write diaries, meet on the desktop, tend a shared garden and work on stories together. Each character can optionally connect a QQ account for group and private chats.
 
@@ -50,6 +50,24 @@ Choose the groups and private contacts each character can respond to, when it wa
 
 </details>
 
+## Install or migrate with an AI assistant
+
+Copy the relevant request into an assistant with access to the deployment machine. You handle sign-in and decide when the characters can go live.
+
+**[New installation](docs/AI-INSTALL.md)**
+
+```text
+Install the latest stable QQ Agents release using https://github.com/wangyufengsky/qq-agents/blob/main/docs/AI-INSTALL.md. Check for an existing deployment first. If I want QQ, use LLBot with Milky and ask separately about Satori. Keep the installation isolated until I sign in and confirm permissions and chat scope.
+```
+
+**[Upgrade and migrate from NapCat or OneBot 11](docs/AI-MIGRATE.md)**
+
+```text
+Upgrade my existing QQ Agents installation to the latest stable release. Follow that release's version of https://github.com/wangyufengsky/qq-agents/blob/main/docs/AI-MIGRATE.md. Back up the data and move one account at a time to LLBot with Milky. Preserve character IDs, memories, permissions and pauses. Ask before handling ambiguous history, enabling Satori or resuming activity. Do not send or replay messages.
+```
+
+To keep the current gateway, use the [normal update guide](docs/AI-UPDATE.md). Updating the framework leaves existing connections in place.
+
 ## Quick start
 
 Install **Node.js 24 or later**, then run the following in a terminal.
@@ -85,8 +103,6 @@ You can bind or unbind QQ later without changing the character ID or losing its 
 | OpenCode 2             | 2.x CLI with provider API credentials. [ACP configuration](docs/CONFIGURATION.md#opencode-2-与-claude-code)                                                                                                                                         |
 | Claude Code            | `claude-agent-acp` with Anthropic or DeepSeek. [ACP configuration](docs/CONFIGURATION.md#opencode-2-与-claude-code)                                                                                                                                 |
 | Antigravity CLI        | Git and a signed-in official `agy` CLI. ACP is the default channel and can attach new-message previews when image input is enabled and negotiated. Headless remains available for on-demand image reading. [Antigravity setup](docs/ANTIGRAVITY.md) |
-
-For assisted installation, give a local coding assistant the installation guide and ask it to confirm character permissions and chat scope with you before going live. For an existing installation, use the update guide to preserve its data directory and logins. [AI installation](docs/AI-INSTALL.md) · [AI updates](docs/AI-UPDATE.md)
 
 ## Documentation
 

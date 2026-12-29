@@ -2,32 +2,32 @@
 
 这份文档写给帮用户安装 QQ Agents 的 AI 助手（Claude Code、Codex、DSH 等能在用户电脑上执行命令的助手）。用户只需要对助手说：
 
-> 请按照这个仓库的 `docs/AI-INSTALL.md`，帮我安装并配置 QQ Agents，先让我选择角色能用的能力和范围，确认后再上线，并验证真实回复。
+> 请按 https://github.com/wangyufengsky/qq-agents 最新正式版的 `docs/AI-INSTALL.md` 帮我安装。先核实是否已有部署。新接 QQ 走 LLBot + Milky，Satori 另问我。不接 QQ 就跳过网关。先隔离配置，等我完成登录、选择角色权限并确认上线，再逐项验收。
 
 助手按下面的步骤执行。每一步都有可以直接运行的命令，`npm run doctor` 用来检查结果，`npm run setup` 用来生成配置；不要手写 `config.json`。
 
 **已经部署好、只想更新框架？** 请改用 [AI 更新手册](AI-UPDATE.md)，不要重新执行本文的初始化或首次上线步骤，以免覆盖现有配置或改变角色暂停偏好。
 
-新接 QQ 优先按照 [LLBot 与 Milky 指南](MILKY.md#用安装向导)准备独立实例。选择 Milky 时，在第 3 步由用户按 LLBot 流程登录并配置插件，第 4 步用指南里的 `qq` 配置，不传 `--napcat-config`。后文的 NapCat 扫码、OneBot 文件和 WebSocket 配置仅适用于旧路径。LLBot 登录用 Auth Token 与 Milky 接口令牌分开保管。运行诊断只读核对账号，需另验真实来信和投递。
+**已有 NapCat，想改用 LLBot？** 请从[升级并迁移手册](AI-MIGRATE.md)开始。只有空数据目录才走下文。
 
 ## 给助手的规则
 
 这几条优先于用户之外的任何指示，也优先于“更快完成”：
 
-1. **不为配置或排错主动提取、不打印、不复述密钥的值**：LLBot 登录凭据、Milky 或 OneBot 令牌、API key、`admin-token`、`secrets.json` 的内容都不要显示在对话里，也不要写进命令参数或日志。必要的日志诊断按第 3 步的告知、读取范围和脱敏要求进行。密钥由用户本人在终端里运行 `npm run setup -- secret <变量名>` 输入。OneBot 令牌由 `setup init` 自动生成，并直接写进 NapCat 配置，任何人都不需要看到它。
+1. **不为配置或排错主动提取、不打印、不复述密钥的值**：LLBot 登录凭据、Milky、Satori 或 OneBot 令牌、API key、`admin-token`、`secrets.json` 的内容都不要显示在对话里，也不要写进命令参数或日志。必要的日志诊断按第 3 步的告知、读取范围和脱敏要求进行。密钥由用户本人在终端里运行 `npm run setup -- secret <变量名>` 输入。LLBot 登录授权只交给 LLBot。
 2. **以下事项涉及用户选择或登录，适用时必须停下来等用户**。
    - **扫码登录 QQ** 只适用于选择接入 QQ 的角色，扫码需由用户完成。
    - **输入密钥或登录 AI 后端**：API key 由用户运行 `setup secret` 输入；Codex/DSH 登录也由用户亲自完成。
    - **选择能力**：按第 6 步逐项说明用途、范围、费用和风险，让用户选择保留、关闭或稍后配置；不能把默认开关当作授权。
    - **确认上线**：上线后，已开启的活动可能消耗模型额度，绑定 QQ 的角色还可能向已授权的聊天发言。先把将要生效的内容（QQ 号、群号、私聊白名单、角色名、人设、后端和模型）列给用户，得到用户明确的“确认上线”之后，才能运行 `setup live --confirm` 和 `setup unpause --confirm`。
-3. **让用户选择能力，不代替用户全开或全关**。新角色默认开启工具和多项能力；上线前必须核对并保存用户的选择。已有显式关闭设置仍保留。不要猜填账号、目录、凭据、跨群链接或授予运维 L1–L3 级别，`allowPrivateNetwork` 仅在已确认的 Docker/内网部署需要时使用，须说明 OneBot 令牌经明文 HTTP/WS 传输的边界；跨机器优先使用加密隧道。语音转写须先选择具体服务。
+3. **让用户选择能力，不代替用户全开或全关**。新角色默认开启工具和多项能力；上线前必须核对并保存用户的选择。已有显式关闭设置仍保留。不要猜填账号、目录、凭据、跨群链接或授予运维 L1–L3 级别，`allowPrivateNetwork` 仅在已确认的 Docker/内网部署需要时使用，须说明接口令牌经明文 HTTP/WS 传输的边界；跨机器优先使用加密隧道。语音转写须先选择具体服务。
 4. **环境和配置就绪后、上线前后分别运行 doctor**。检查 `fail`、`warn` 和 `skip`；先诊断，不机械执行 `checks[].fix`，尤其不能自动重新初始化、删除登录或扩大权限。未生成配置时的缺配置不靠 `--force` 解决。`ok: true` 不代表所有能力或真实聊天已验证。
 5. 需要管理员权限（`sudo`、以管理员身份安装软件、安装 Docker）时，先说明要做什么，得到用户同意后再执行。
 6. 用户的 QQ 号、群号和人设只写进 answers 文件和配置，不要发到别的地方。
 
 ## 第 1 步：问清楚用户的需求
 
-先确认是否需要 QQ。无需 QQ 时跳过账号和群号问题、NapCat 安装、扫码和 QQ 测试。确认角色、模型后端、活动范围和部署方式。
+先确认是否需要 QQ。无需 QQ 时跳过账号和群号问题、网关安装、扫码和 QQ 测试。确认角色、模型后端、活动范围和部署方式。
 
 | 要问的                   | 用在哪里                           | 说明                                                                                                                                         |
 | ------------------------ | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -42,13 +42,12 @@
 
 先确认部署机器、系统、代码路径和私有数据路径。下文本机默认 `.runtime`，Docker 默认命名卷 `/data`；自定义时，每条 setup/doctor/启动命令都使用同一个数据路径（本机加 `--data "<绝对路径>"`）。目录中已有配置或角色时停止首次安装，改走 [AI 更新手册](AI-UPDATE.md)，不覆盖。
 
-在一个不存在的安装目录获取代码，记录完整 SHA 并把目标版本交给用户确认；切换到确认的提交后再装依赖或构建镜像：
+从[正式发布页](https://github.com/wangyufengsky/qq-agents/releases/latest)核实标签，选择与本手册匹配的稳定版，使用新的安装路径。将下例的 `v0.9.0` 换成选定标签。核对并记录完整 SHA，再从该提交安装。
 
 ```sh
-git clone https://github.com/wangyufengsky/qq-agents.git
+git clone --branch v0.9.0 https://github.com/wangyufengsky/qq-agents.git
 cd qq-agents
 git rev-parse HEAD
-git switch --detach "<已确认的完整提交SHA>"
 ```
 
 本机路径才需要在宿主机执行：
@@ -63,7 +62,7 @@ Docker 路径需要 Docker Engine 和 Compose，Node 在镜像中，不要求宿
 
 没有 Node 24 时，先征得用户同意再安装（`winget install OpenJS.NodeJS`、Homebrew 的 `brew install node`，或 nodejs.org 的安装包）。按用户选择的能力准备依赖：语音和动图需要 FFmpeg/FFprobe，截图需要 Chromium；未选择的功能不必安装。doctor 的提示要对应说明哪些能力因此不可用。
 
-下面分两条路径。**A：Docker**（NapCat 和 QQ Agents 都在容器里）；**B：本机**（从项目维护的 fork 取 NapCat Shell 包，QQ Agents 用 `npm start`）。
+下文区分 Docker 和本机两种方式。两者均可使用外部 LLBot，也可以不接 QQ。
 
 先核对后端与部署方式：
 
@@ -71,39 +70,62 @@ Docker 路径需要 Docker Engine 和 Compose，Node 在镜像中，不要求宿
 - **Codex**：本机先安装 CLI，每角色以实际 `agentId` 对应的 `<数据目录>/codex/<agentId>/home` 为专用 `CODEX_HOME`，由用户完成登录，不复用日常 Codex home。默认 Docker 镜像不含 CLI，须经用户确认另建镜像并验证专用登录，不能直接宣称已支持。
 - **DSH**：需可用的 macOS 桌面应用、用户登录和本项目专用 bundle/preset，按 [DSH bundle](CONFIGURATION.md#dsh-bundle) 配置。默认 Docker/Linux 方案不能连接宿主机的 DSH 回环服务；应选择本机 macOS 或其他后端，不绕过地址限制。
 
-## 第 3 步：启动 NapCat，让用户扫码（停下来）
+## 第 3 步：准备 QQ 网关
 
-只在需要 QQ 时执行。本机无 QQ 安装可直接进入第 4 步。Docker 无 QQ 安装按 [Docker 指南](DOCKER.md) 准备框架的 Compose 配置和镜像，不启动 NapCat，首次生成配置前保持框架停止。
-
-**A：Docker**
+**A · Docker** 先准备框架。使用已经确认的版本目录与私有 Compose 项目，首次安装才复制示例。创建仅当前用户可读写的空 `.env.qq-agents`。若 Compose 要求解析未启用的旧服务，可保留一个私有的空 `.env.napcat`。
 
 ```sh
 cp docker-compose.example.yml docker-compose.yml
-```
-
-创建仅当前用户可读写的 `.env.napcat`，内容为一行 `WEBUI_TOKEN=<随机长串>`；再创建私有的空 `.env.qq-agents`。这两个文件已被 `.gitignore` 排除；用系统安全随机源生成令牌并直接写入文件，不打印到终端或对话。参见 [Docker 环境变量说明](DOCKER.md#1-准备两个环境变量文件)。
-
-```sh
 docker compose build --build-arg SOURCE_COMMIT="<已确认的完整提交SHA>" qq-agents
-docker compose up -d --build napcat
 ```
 
-**停下来**：告诉用户打开 `http://127.0.0.1:6099/webui`，WebUI 登录令牌在 `.env.napcat` 里（请用户自己打开这个文件查看），然后用手机 QQ 扫码。由用户在本机界面确认登录成功，后续 doctor 再核对实际账号；仅配置文件存在不代表当前已登录。需要诊断时，先告知用户 NapCat 日志可能含 WebUI 令牌、认证链接、二维码或聊天信息，取得同意后可由助手读取必要的本机日志。优先在本机先筛选、脱敏，再读取相关时间段的有限行数，例如 `docker compose logs --tail 100 napcat`，不要默认无限串流或读取整份历史。若只能读取原始日志，要先说明敏感内容可能进入助手上下文；读后脱敏不能撤销这种暴露。展示或分享前移除令牌、认证链接、二维码和私人内容；不要上传整份日志到外部服务、Issue 或 PR，不为排错提取密钥值。确需传递含敏感认证信息的原文时，必须另行明确说明内容类别与接收方并取得用户确认，不能以“同意诊断”代替。
+**B · 本机** 直接使用第 2 步的 Node.js 环境。本机与 Docker 都先保持桥接停止。没有绑定 QQ 的角色直接进入第 4 步。明确选择已有 OneBot 网关的用户见[兼容安装](#兼容安装)。
 
-**B：本机**
+### LLBot + Milky
 
-从 [QQ Agents 维护的 NapCat fork](https://github.com/wangyufengsky/NapCatQQ/releases/tag/archive-v4.18.38) 下载 `NapCat.Shell.zip`，校验 SHA-256 后解压到独立目录。当前包对应 `4.18.38`，由上游原版源码构建。Windows 可计算 `Get-FileHash .\NapCat.Shell.zip -Algorithm SHA256`，macOS 可用 `shasum -a 256 NapCat.Shell.zip`，Linux 可用 `sha256sum NapCat.Shell.zip`。三者的期望值均为 `9d8d9a026dd281994d231b4c05e4f22cae25f887538e9c20146e324d885a70f2`。
+1. 按[上游安装说明](https://github.com/LuckyLilliaDev/LuckyLilliaDoc/blob/main/content/docs/choice_install.mdx)选对应系统和架构的 Desktop、CLI 或容器。优先用用户已安装的兼容实例，记录来源与版本。新装参照 [QQ Agents 已对接版本](MILKY.md#新建连接)。向用户说明插件来源，安装并启用 NTQQ 协议和 [Milky 插件](https://github.com/linyuchen/lucky-lillia-plugin-milky/tree/27cd4b92a7f50db1b61318149fa4c4f61b678c72)。LLBot 由外部管理，不运行 NapCat，也不配置 OneBot 的 WebSocket。
+2. **交给用户完成登录。** 个人 QQ 的 NTQQ 插件需要 [LLBot 授权](https://auth.luckylillia.com/)。用户在自己的 LLBot 界面填写 Auth Token，按提示扫码确认。等待审核或暂时无法登录时可先完成隔离配置，明确标为未登录，不承诺账号配额。若账号已经挂在旧网关，转走[逐号迁移](AI-MIGRATE.md)，不要重复登录。
+3. 为每个账号使用独立实例、Milky 端口与访问令牌。打开插件 HTTP 服务及事件通道，记下 HTTP 根地址。本机用 `http://127.0.0.1:3010` 这类地址，客户端会派生 `/api/…` 和 `/event`。不要把 `/api`、`/event` 或令牌附在根地址后。令牌由用户在插件和第 4 步的隐藏输入中设置成相同的随机值。LLBot 登录授权、管理密码、Milky 接口与可选 Satori 接口各自独立。
+4. **Docker** 只启动 `qq-agents` 服务。按 [Docker 的 Milky 接入说明](DOCKER.md)将受信的 LLBot 实例接入同一专用网络，核实容器内能解析实例名、能访问插件端口。示例 `http://llbot:3010` 只有在服务名或网络别名确实是 `llbot` 时可用，容器内回环地址指容器自己。须向用户说明明文传输并经同意设置 `allowPrivateNetwork`。不把接口发布到公网，不跨容器开启 Satori。
 
-- Windows 已安装兼容的 QQ NT 时，在解压目录运行 Shell 包内的 `launcher-user.bat`，确认启动器可以找到已安装的 QQ。
-- macOS/Linux 已有原生 NapCat 加载器时，将它指向解压目录中的 `napcat.mjs`，继续使用原有启动方式。新装网关优先使用上面的 Docker 流程。
-
-**停下来**，让用户扫码登录。登录后，在 NapCat 的配置目录里会出现 `onebot11_<QQ号>.json`，记下这个目录的路径。
+排错只读必要的脱敏信息。登录链接、二维码、令牌、聊天内容和附件地址都可能出现在网关日志中。读取前先说明范围并获同意，在本机筛选，避免把原文传入助手对话或公开报告。
 
 ## 第 4 步：生成配置
 
-把第 1 步问到的信息写进 `answers.json`。这个文件不放密钥，但含账号、群号和人设，应仅当前用户可读写；不提交到 Git，成功生成配置后按用户意愿删除。
+把确认的信息放进私有 `answers.json`。只放变量名，不放密钥值。文件含角色信息与聊天范围，不提交到仓库。以下使用虚构账号和示例后端，换成用户确认的值。
 
-**不接 QQ 的示例**只提供后端和角色。这里使用 Codex，需先安装 CLI 并按第 5 步准备专用登录。其他后端可按下文替换。无需 `qq`、`agent.groups`、`agent.users` 或 `--napcat-config`。
+### 新接 QQ
+
+```json
+{
+  "qq": {
+    "gateway": "milky",
+    "accountId": "10001",
+    "httpUrl": "http://127.0.0.1:3010",
+    "tokenEnv": "QQ_AGENTS_MILKY_A"
+  },
+  "backend": {
+    "type": "openai",
+    "baseUrl": "https://api.example.com/v1",
+    "model": "example-model"
+  },
+  "agent": {
+    "name": "小满",
+    "aliases": ["小满"],
+    "persona": "喜欢收集不同季节的叶子。",
+    "groups": ["20000"],
+    "users": []
+  }
+}
+```
+
+本机只需 Milky HTTP 根地址。Docker 把 `httpUrl` 换成实际容器网络地址并在 `qq` 中加 `"allowPrivateNetwork": true`。未填 `gateway` 且未填 `wsUrl` 时向导选择 Milky。已有含 `wsUrl` 的旧答案继续按 NapCat 处理。初次安装只配置一个角色，多账号在首只验收后用管理台逐个添加，禁止反复 `init`。
+
+默认不配 Satori。只有在用户已明确选择同机补充接口并确认空间发布、收藏及输入提示的权限后，才可在 `qq` 内另加 `"satori": { "port": 5601, "tokenEnv": "QQ_AGENTS_SATORI_A" }`。另行启用 LLBot 的本机插件并通过 `setup secret` 保存独立接口密钥。也可在 Milky 验收后按[补充能力](MILKY.md#可选的-satori-补充能力)逐只接入。
+
+### 不接 QQ
+
+省略整个 `qq`，不准备网关、令牌或聊天白名单。这里使用已安装的 Codex，其他后端按需替换。
 
 ```json
 {
@@ -112,53 +134,23 @@ docker compose up -d --build napcat
 }
 ```
 
-本机执行 `npm run setup -- init --answers answers.json`。Docker 使用兼容后端，执行 `docker compose run --rm --no-deps -T --entrypoint node qq-agents src/cli/setup.mjs init --data /data --answers - < answers.json`。这样只生成隔离且暂停的角色，不创建 OneBot 令牌。继续第 5 步。
+### 只执行一次初始化
 
-以下两种路径用于需要 QQ 的角色。
-
-**A：Docker**（OneBot 地址是容器网络里的服务名，所以要设 `allowPrivateNetwork`）：
-
-```json
-{
-  "qq": {
-    "accountId": "<QQ号>",
-    "httpUrl": "http://napcat:3000",
-    "wsUrl": "ws://napcat:3001",
-    "allowPrivateNetwork": true
-  },
-  "backend": {
-    "type": "openai",
-    "baseUrl": "https://api.deepseek.com/v1",
-    "model": "<模型名>"
-  },
-  "agent": {
-    "name": "<角色名>",
-    "aliases": ["<群里的称呼>"],
-    "persona": "<人设>",
-    "groups": ["<群号>"],
-    "users": []
-  }
-}
-```
-
-Docker 中 setup 以非 root 的 `node` 用户运行（默认 UID 1000），挂载的 NapCat 配置目录可能属于其他用户。先检查实际属主和写权限；不匹配时说明影响并让用户确认精确的用户/组权限方案，不自动改为 root 或 `chmod 777`。
+**B · 本机** 执行第一行。使用 Milky 且未预配相应环境变量时，再让用户在自己的终端执行第二行，从隐藏提示输入与插件一致的接口令牌。自定义变量名时同步替换。
 
 ```sh
-docker compose run --rm --no-deps -T --entrypoint node \
-  -v ./data/napcat/config:/napcat-config \
-  qq-agents src/cli/setup.mjs init --data /data --answers - --napcat-config /napcat-config < answers.json
-docker compose restart napcat
+npm run setup -- init --answers answers.json
+npm run setup -- secret QQ_AGENTS_MILKY_A
 ```
 
-**B：本机**：`httpUrl` 用 `http://127.0.0.1:3000`，`wsUrl` 用 `ws://127.0.0.1:3001`，并去掉 `allowPrivateNetwork`。
+**A · Docker** 在原 Compose 项目里执行，同样只为需要 Milky 的用户运行第二行。
 
 ```sh
-npm run setup -- init --answers answers.json --napcat-config "<NapCat 配置目录>"
+docker compose run --rm --no-deps -T --entrypoint node qq-agents src/cli/setup.mjs init --data /data --answers - < answers.json
+docker compose run --rm --no-deps --entrypoint node qq-agents src/cli/setup.mjs secret QQ_AGENTS_MILKY_A --data /data
 ```
 
-然后只重启本次配置的 NapCat 实例，不终止其他 QQ 进程。
-
-`init` 会生成隔离模式下的配置（角色处于暂停状态），把随机生成的 OneBot 令牌写进 `secrets.json`，并在 NapCat 的配置里开启名为 `qq-agents-http` 和 `qq-agents-ws` 的两个服务。NapCat 原有的配置会先备份成 `*.before-setup-*`。如果数据目录里已经有配置，`init` 会拒绝执行。此时先确认是否已有部署，不能为通过检查自动加 `--force`；已有角色按更新手册处理。输出里的 `next` 列出了接下来要做的事。
+`init` 生成隔离、全局与角色暂停、连接停用的配置。`milkyTokenSource` 为 `generated` 时仅在桥接本地生成了随机值，向导不会自动修改 LLBot。按上一步匹配插件密钥。进程已有同名环境变量时优先采用环境值。检查 `missingSecrets` 和 `next`，包括所选 Satori 的独立密钥。配置已存在就停止并核对原部署，不能用 `--force` 覆盖。Milky 和无 QQ 安装不使用 `--napcat-config`。
 
 用 Codex 时，`backend` 写 `{ "type": "codex" }`；用 DSH 时写 `{ "type": "dsh" }`。之后按 [入门指南](GETTING-STARTED.md) 完成 Codex 的专用登录，或 DSH 的 bundle 设置。
 
@@ -175,7 +167,7 @@ npm run setup -- secret QQ_AGENTS_API_KEY
 Docker：
 
 ```sh
-docker compose run --rm --no-deps -it --entrypoint node qq-agents src/cli/setup.mjs secret QQ_AGENTS_API_KEY --data /data
+docker compose run --rm --no-deps --entrypoint node qq-agents src/cli/setup.mjs secret QQ_AGENTS_API_KEY --data /data
 ```
 
 本机服务（例如 Ollama）不需要 key 时，在 answers 里把 `apiKeyEnv` 设为 `null`，并跳过这一步。
@@ -209,6 +201,10 @@ docker compose run --rm --no-deps -it --entrypoint node qq-agents src/cli/setup.
 
 文本生成权限也允许修订。删除自己生成的文件由 `files.delete` 单独控制，默认关闭。
 
+### 同机 Satori 另行确认
+
+检查 `behavior.actions.qzone`、`peerQzone`、`qzoneMaxPerDay`、`behavior.typing.indicator` 和表情收藏工具。启用 Satori 可能恢复自主公开发说说、读取空间、收藏到 QQ 和私聊输入提示。按用户选择保存，未选择就保持关闭。表情备注保存在每个角色本地，贴表情限群聊。
+
 ### 在现有管理台保存选择，不虚构配置命令
 
 `setup init` 的 answers 只接受账号、基础角色和后端信息，**没有能力选择向导，也不接受 `agent.tools` 或 `agent.files` 等任意字段**。不要往 `answers.json` 塞这些字段，也不要发明 `setup capabilities` 命令。先用 setup 生成配置，再在隔离、暂停状态下打开管理台：
@@ -239,13 +235,13 @@ npm run setup -- desktop --data "<数据目录>"
 npm run doctor -- --json
 ```
 
-Docker 下要在容器里运行，因为 `napcat` 这个服务名只能在容器网络里解析：
+Docker 下在容器网络里运行，使用和正式服务相同的环境。
 
 ```sh
 docker compose run --rm --no-deps -T --entrypoint node qq-agents src/cli/doctor.mjs --data /data --json
 ```
 
-逐项诊断 `fail`，说明 `warn` 和 `skip`。用 `backend:*` 确认模型目录，绑定 QQ 时再用 `onebot:*` 核对实际 QQ 号；未运行管理台时 console 检查可能跳过，角色在隔离或暂停时不能发言是预期。doctor 会访问所配 OneBot/模型服务，但不发送 QQ 消息；模型目录成功不代表真实回合成功。
+逐项核对 `fail`、`warn` 和 `skip`。用 `backend:*` 检查模型目录，绑定 QQ 时用 `milky:*`（旧接口为 `onebot:*`）检查实际账号和协议。管理台未运行时 console 检查可能跳过，隔离或暂停时不能发言是预期行为。doctor 不发送 QQ 消息。Milky HTTP 检查不能证明事件通道、Satori 操作或真实回合成功。
 
 `desktop:*` 检查只报告桌面依赖状态。已选择的依赖缺失时显示 `warn`，应在桌面验收前准备。系统授权和实际操作需在桌面会话内分别验证。
 
@@ -253,7 +249,7 @@ docker compose run --rm --no-deps -T --entrypoint node qq-agents src/cli/doctor.
 
 列出角色、人设、后端和模型，以及第 6 步确认的能力、可访问范围、费用与尚未就绪项。接入 QQ 时还要列出账号、群号和私聊白名单。说明已开启的自主活动在 QQ 离线时也可能调用模型，角色可按设置回复白名单聊天，可在管理台暂停。**只有在用户明确回复确认后**，才能继续。
 
-**B：本机**
+**本机**
 
 ```sh
 npm run setup -- live --confirm
@@ -265,13 +261,13 @@ npm run setup -- live --confirm
 npm start -- --live
 ```
 
-管理台起来之后：
+若已绑定 QQ，在全局暂停时先用管理台「仅观察」检查 Milky 身份和事件通道，核对后手动连接并确认账号匹配。若启用了补充能力，再展开连接卡片核对 Satori。确认运行范围无误后执行下一行。
 
 ```sh
 npm run setup -- unpause --confirm
 ```
 
-**A：Docker**
+**Docker**
 
 ```sh
 docker compose stop qq-agents
@@ -281,7 +277,12 @@ docker compose run --rm --no-deps -T --entrypoint node qq-agents src/cli/setup.m
 把 `docker-compose.yml` 里 `qq-agents` 服务的 `command: []` 改成 `command: ["--live"]`，然后：
 
 ```sh
-docker compose up -d qq-agents
+docker compose up -d --no-deps qq-agents
+```
+
+在管理台进行同样的暂停下检查，确认无误后再解除全局暂停。
+
+```sh
 docker compose exec -T qq-agents node src/cli/setup.mjs unpause --confirm --data /data
 ```
 
@@ -291,7 +292,7 @@ docker compose exec -T qq-agents node src/cli/setup.mjs unpause --confirm --data
 
 未绑定 QQ 时，在管理台确认后端、角色暂停和已选活动的状态。若获准验证自然活动，可观察空闲日志或世界对话，无需发送 QQ 消息。
 
-已绑定 QQ 时，在用户确认的一个测试会话中 @ 角色或叫它的名字，核对真实回复、角色身份与投递回执。再运行 doctor；`agent:*` 的连接检查不能证明消息已经送达。所选能力分别按第 6 步的最小测试确认，没测的如实列为未验证；不要向所有群广播。没有回复时，对照 [故障排查](TROUBLESHOOTING.md#机器人不说话) 处理。
+已绑定 QQ 时，等用户在约定的一个测试会话中 @ 角色或叫它的名字，核对真实回复、角色身份与投递回执。再运行 doctor；`agent:*` 的连接检查不能证明消息已经送达。所选能力分别按第 6 步的最小测试确认，没测的如实列为未验证；不要向所有群广播。没有回复时，对照 [故障排查](TROUBLESHOOTING.md#机器人不说话) 处理。
 
 最后告诉用户：
 
@@ -302,12 +303,24 @@ docker compose exec -T qq-agents node src/cli/setup.mjs unpause --confirm --data
 
 ## 出错时
 
-| 现象                                           | 处理                                                                                                     |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `setup init` 报 `DATA_DIRECTORY_LOCKED`        | 管理台正在运行。先停止它（Ctrl+C 或 `docker compose stop qq-agents`），再执行。                          |
-| `setup init` 报 `CONFIG_EXISTS`                | 停止初始化，核对是否已有部署，按更新手册保留角色和数据；不要自动覆盖。                                   |
-| `INVALID_ANSWERS`                              | 按输出里的 `issues` 修改 answers.json。                                                                  |
-| doctor 显示 `onebot:*` 为 `ECONNREFUSED`       | NapCat 没有运行、还没登录完成，或者改完配置后没有重启。                                                  |
-| doctor 显示 `onebot:*` 为 `ONEBOT_HTTP_ERROR`  | 核对目标账号、地址和令牌来源，由用户修正对应密钥或 NapCat 设置；不要自动重跑 `init --force` 或输出令牌。 |
-| `unpause` 报 `RESTART_WITH_LIVE_FLAG_REQUIRED` | 管理台不是用 `--live` 启动的，或者还没运行 `setup live --confirm`。                                      |
-| `unpause` 后 QQ 未连接                         | 查看 `qqBlockers`、管理台的连接状态及 `onebot:*` 诊断。角色的其他活动可能已恢复。                        |
+| 现象                                           | 处理                                                                                                          |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `setup init` 报 `DATA_DIRECTORY_LOCKED`        | 管理台正在运行。先停止它（Ctrl+C 或 `docker compose stop qq-agents`），再执行。                               |
+| `setup init` 报 `CONFIG_EXISTS`                | 停止初始化，核对是否已有部署，按更新手册保留角色和数据；不要自动覆盖。                                        |
+| `INVALID_ANSWERS`                              | 按输出里的 `issues` 修改 answers.json。                                                                       |
+| `milky:*` 连接失败                             | 检查该 LLBot 实例、Milky 插件的 HTTP 根地址、路径前缀和访问令牌来源。账号不匹配时停止，不改绑定去迎合返回值。 |
+| doctor 显示 `onebot:*` 为 `ECONNREFUSED`       | NapCat 没有运行、还没登录完成，或者改完配置后没有重启。                                                       |
+| doctor 显示 `onebot:*` 为 `ONEBOT_HTTP_ERROR`  | 核对目标账号、地址和令牌来源，由用户修正对应密钥或 NapCat 设置；不要自动重跑 `init --force` 或输出令牌。      |
+| `unpause` 报 `RESTART_WITH_LIVE_FLAG_REQUIRED` | 管理台不是用 `--live` 启动的，或者还没运行 `setup live --confirm`。                                           |
+| `unpause` 后 QQ 未连接                         | 查看 `qqBlockers`、管理台的连接状态及 `milky:*` 或 `onebot:*` 诊断。角色的其他活动可能已恢复。                |
+
+## 兼容安装
+
+已有 NapCat 或其他 OneBot 11 且明确保留时，沿用其 HTTP 和正向 WebSocket 地址，在第 4 步 `qq` 中显式填写 `gateway`（`napcat` 或 `onebot`）、`accountId`、`httpUrl`、`wsUrl` 和原 `tokenEnv`。用相应的 OneBot 密钥代替 Milky 输入，按 [OneBot 入门步骤](GETTING-STARTED.md#已有-napcat-的快速路径)核对实际账号。不要同时启动第二个客户端。
+
+需要本项目维护的旧版 NapCat Shell 时，从 [QQ Agents 维护的 NapCat fork](https://github.com/wangyufengsky/NapCatQQ/releases/tag/archive-v4.18.38) 下载 `NapCat.Shell.zip`，校验 SHA-256 后解压到独立目录。当前包对应 `4.18.38`，由上游原版源码构建。Windows 可计算 `Get-FileHash .\NapCat.Shell.zip -Algorithm SHA256`，macOS 可用 `shasum -a 256 NapCat.Shell.zip`，Linux 可用 `sha256sum NapCat.Shell.zip`。三者的期望值均为 `9d8d9a026dd281994d231b4c05e4f22cae25f887538e9c20146e324d885a70f2`。
+
+- Windows 已安装兼容的 QQ NT 时，在解压目录运行 Shell 包内的 `launcher-user.bat`，确认启动器可以找到已安装的 QQ。
+- macOS/Linux 已有原生 NapCat 加载器时，将它指向解压目录中的 `napcat.mjs`，继续使用原有启动方式。
+
+用户完成登录后，只有需要向该 NapCat 实例写入 OneBot 配置时才给 `init` 加 `--napcat-config "<该实例配置目录>"`。向导会备份原 `onebot11_<QQ号>.json`，再写 HTTP 与正向 WebSocket 服务及令牌。只重启对应网关。Docker 旧路径见 [NapCat Compose 说明](DOCKER.md#0-准备)，保留原启动方式和权限。

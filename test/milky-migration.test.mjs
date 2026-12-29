@@ -70,17 +70,26 @@ function legacy(memory) {
   assert.equal(refreshInput(memory, scope).history_required, 0);
   return e;
 }
-function setup(t) {
-  const { before, next } = configs();
+function setup(t, compact = false) {
+  const { before, next } = configs(compact ? 2 : 1);
+  if (compact)
+    Object.assign(before.connections[0], {
+      deployment: "native",
+      process: { command: "fixture", args: [], env: {} },
+      webUrl: "http://127.0.0.1:6099",
+      tokenEnv: "QQ_FIXTURE_ONEBOT",
+      allowPrivateNetwork: true,
+    });
   const root = temp(t),
     manifest = path.join(root, "preview.json"),
     approval = path.join(root, "approval.json"),
     target = path.join(root, "milky.json");
   const save = (file, obj) => fs.writeFileSync(file, JSON.stringify(obj));
   save(path.join(root, "config.json"), before);
-  save(target, next);
+  const { id: connectionId, httpUrl, tokenEnv } = next.connections[0];
+  save(target, compact ? { connectionId, httpUrl, tokenEnv } : next);
   const file = path.join(root, "memory.sqlite");
-  const cli = (action, out = manifest) =>
+  const cli = (action, out = manifest, fullTarget) =>
     spawnSync(
       process.execPath,
       [
@@ -92,8 +101,8 @@ function setup(t) {
         root,
         "--manifest",
         out,
-        "--target-config",
-        target,
+        compact && !fullTarget ? "--milky" : "--target-config",
+        fullTarget ?? target,
         ...(action === "apply" ? ["--confirm", approval] : []),
       ],
       { encoding: "utf8", timeout: 20000 },
@@ -114,6 +123,68 @@ function setup(t) {
   };
   return { root, file, manifest, approval, target, cli, preview, before, next };
 }
+test("a minimal Milky target previews one route and applies only reviewed baselines", (t) => {
+  const { file, preview, cli, before, next, root, target, manifest } = setup(
+    t,
+    true,
+  );
+  const store = new MemoryStore(file);
+  legacy(store.bind(agent));
+  const route = JSON.parse(fs.readFileSync(target, "utf8"));
+  const plan = preview();
+  const fullTarget = path.join(root, "full.json");
+  const fullPlan = path.join(root, "full-plan.json");
+  fs.writeFileSync(fullTarget, JSON.stringify(next));
+  const reference = cli("preview", fullPlan, fullTarget);
+  assert.equal(reference.status, 0, reference.stderr);
+  assert.deepEqual(plan, JSON.parse(fs.readFileSync(fullPlan, "utf8")));
+  assert.equal(JSON.stringify(plan).includes(route.tokenEnv), false);
+  assert.equal(JSON.stringify(plan).includes(route.httpUrl), false);
+  assert.equal(
+    plan.scopes.find((row) => row.conversation === chat).needsConfirmation,
+    true,
+  );
+  store.close();
+  const save = (value) => fs.writeFileSync(target, JSON.stringify(value));
+  for (const change of [
+    { connectionId: "missing" },
+    { tokenEnv: "QQ_FIXTURE_ONEBOT" },
+    { accountId: "10005" },
+    { enabled: false },
+    { httpUrl: "http://llbot:3010" },
+    { token: "do-not-print-this" },
+  ]) {
+    save({ ...route, ...change });
+    const rejected = cli("preview", path.join(root, "another.json"));
+    assert.notEqual(rejected.status, 0);
+    assert.doesNotMatch(rejected.stderr + rejected.stdout, /do-not-print-this/);
+    assert.ok(!fs.existsSync(path.join(root, "another.json")));
+  }
+  save({ ...route, httpUrl: "http://127.0.0.1:9/changed" });
+  assert.match(cli("apply").stderr, /INPUT_BASELINE_STALE/);
+  save(route);
+  const result = cli("apply");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).configurationChanged, false);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(root, "config.json"), "utf8")),
+    before,
+  );
+  assert.equal(
+    JSON.parse(fs.readFileSync(manifest, "utf8")).digest,
+    plan.digest,
+  );
+  const reopened = new MemoryStore(file);
+  try {
+    assert.equal(
+      refreshInput(reopened.bind(agent), scopeKey("milky")).history_required,
+      0,
+    );
+  } finally {
+    reopened.close();
+  }
+});
+
 test("offline preflight binds an empty second scope without moving the old one; restart and repeated rollback are independent", async (t) => {
   const { file, preview, cli, before, next } = setup(t);
   let store = new MemoryStore(file);

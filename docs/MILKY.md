@@ -2,6 +2,8 @@
 
 新接 QQ 时推荐选择 **LLBot · Milky**。只用本地角色、Gaia 或桌面小窝，可以保留空连接列表。升级代码不会把已有 OneBot 连接改成 Milky。不同角色可以在同一桥接中使用不同协议，同一 QQ 账号只能绑定一条连接。
 
+让 AI 助手代办可直接复制[首次安装](AI-INSTALL.md)或[升级并逐号迁移](AI-MIGRATE.md)的开头提示。只更新程序见[更新手册](AI-UPDATE.md)。
+
 ## 新建连接
 
 LLBot 负责登录和管理实例，QQ Agents 通过 Milky 收发。这里按 [LLBot 9.2.2](https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.2.2)、[Milky 插件 1.1.1 的实现](https://github.com/linyuchen/lucky-lillia-plugin-milky/tree/27cd4b92a7f50db1b61318149fa4c4f61b678c72)和 [Milky 1.3 通信规范](https://milky.ntqqrev.org/guide/communication)对接。管理台显示插件报告的实现版本。能否登录、可同时登录几个账号和实际收发效果，需按所用授权与安装环境验证。
@@ -43,7 +45,9 @@ LLBot 负责登录和管理实例，QQ Agents 通过 Milky 收发。这里按 [L
 }
 ```
 
-向导省略 `tokenEnv` 时使用 `QQ_AGENTS_MILKY_TOKEN`。环境和本地密钥文件都没有该变量时，向导会生成随机值。若已在 LLBot 设置访问令牌，可用上面的隐藏提示覆盖本地值。进程环境优先。向导不修改 LLBot，也不会登录账号。生成的配置处于隔离模式，全局、角色均暂停，连接停用。
+省略 `gateway` 且不含 `wsUrl` 的新装答案默认使用 Milky。原来带 `wsUrl` 的旧答案继续走 NapCat，显式网关优先。省略整个 `qq` 可只创建本地角色。若用户已明确选择同机 Satori，可在 `qq` 内另加下节的 `satori` 对象，用 `setup secret` 配置对应独立密钥。向导不会为补充接口生成或启用插件。
+
+Milky 省略 `tokenEnv` 时使用 `QQ_AGENTS_MILKY_TOKEN`。环境和本地密钥文件都没有该变量时，向导会生成随机值。若已在 LLBot 设置访问令牌，可用上面的隐藏提示覆盖本地值。进程环境优先。向导不修改 LLBot，也不会登录账号。生成的配置处于隔离模式，全局、角色均暂停，连接停用。
 
 ## 连接状态与能力
 
@@ -97,6 +101,8 @@ LLBot 负责登录和管理实例，QQ Agents 通过 Milky 收发。这里按 [L
 **只在安排好的维护窗口切换，一次一个账号。** 保留原角色、连接 ID、QQ 号、后端、启用状态和权限。一次保存只更改目标连接的网关配置。写基线需要停止整个桥接，其他账号也会受这个维护窗口影响。单连接切换只等待该账号的 QQ 工作，独立的本地活动和其他账号可继续运行。
 
 ### 预览和准备输入起点
+
+普通迁移优先用[单连接文件](AI-MIGRATE.md#1-生成只读清单)。下方 `preview` 和 `apply` 都可以把 `--target-config "$TARGET"` 换为 `--milky "$ROUTE"`。文件只接受 `connectionId`、`httpUrl`、新的 `tokenEnv` 和可选的 `allowPrivateNetwork`。输入起点、缺口复核和停机要求完全相同。使用完整目标配置时按下面步骤执行。
 
 1. 先在一致副本上演练。按[迁移与备份说明](MIGRATION.md)保留私有配置、部署元数据和当前已开放世界那一代的主库与 Gaia 库。核对暂停偏好、角色绑定、会话、Self、日记、草稿和发送账本。不要在运行中的数据库上只复制 SQLite 主文件。
 2. 从当前完整配置制作目标配置，保留连接 ID 和账号，只改这一项的协议、地址、部署、令牌变量和编号空间。移除旧网关的 `wsUrl`、`webUrl`、`process`、`container`。Milky 默认使用 `milky`，必须与旧网关的 `messageIdNamespace` 不同。重连时保持编号空间不变。
