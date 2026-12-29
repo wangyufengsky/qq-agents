@@ -78,8 +78,8 @@ LLBot 负责登录和管理实例，QQ Agents 通过 Milky 收发。这里按 [L
 node scripts/input-state-preflight.mjs preview --data "$DATA" --target-config "$TARGET" --manifest "$PLAN"
 ```
 
-4. 查看 `scopes` 中的源和目标范围、历史缺口、未处理输入、待唤醒、草稿、在途和未知投递。检查所有标为 `requiresFriendCheck` 的私聊对象。清单含聊天标识，不能外传。目标已有历史、原范围未核准或存在缺口时，不能按空白范围处理。按原有[输入复核流程](MIGRATION.md)核清对应历史。未确认投递保留原状，不试发或补发。
-5. 仅当需要新起点时，为每个 `needsConfirmation` 且 `canPrepareEmpty` 的范围写一项。将 `manifestDigest` 替换为清单的 `digest`，`scope` 原样复制，不扩大选择范围。所有需核准项都要有复核依据。以下是格式示例。
+4. 查看 `scopes` 中的源和目标范围、历史缺口、未处理输入、待唤醒、草稿、在途和未知投递。检查所有标为 `requiresFriendCheck` 的私聊对象。清单含聊天标识，不能外传。目标已有历史、原范围未核准或缺口版本无法核实时，停止切换，按[输入复核流程](MIGRATION.md)核清对应历史。未确认投递保留原状，不试发或补发。
+5. 为每个 `needsConfirmation` 的范围写一项。`canPrepareEmpty` 为真时使用下例。若旧范围保留了升级时只展示摘要的输入，离线清单会在核实归属、原始版本和空目标后列出 `sourceGaps`。逐项核对序号、处理状态和证据摘要，决定保留时在该项增加 `preserveSourceGaps`，原样填写完整的 `sourceGaps` 数组并写明原因。旧范围的缺口和处理状态均保留，新范围仍从 `0` 开始。若两种条件均不满足，停止切换。将 `manifestDigest` 替换为清单的 `digest`，`scope` 原样复制，不扩大选择范围。所有需核准项都要有复核依据。以下是格式示例。
 
 ```json
 {

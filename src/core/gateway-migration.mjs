@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import {
   baselineRequired,
   confirmInputBaseline,
+  inputBelongsToScope,
+  semanticInputVersion,
 } from "../memory/input-state.mjs";
 import { allowed, allowedGroups } from "./policy.mjs";
 
@@ -126,7 +128,50 @@ function pending(db, agentId, connection, conversation) {
   };
 }
 
-export function gatewayPreview(db, before, after, generation) {
+// A legacy gap records summary-only presentation at upgrade time, even if
+// later processing succeeded. Review the actual version without clearing it.
+function inspectSourceGaps(db, source) {
+  const rows = db
+    .prepare(
+      `SELECT e.*, v.version AS input_version, v.processed, v.no_reply_turn, v.reviewed_deliveries
+    FROM input_versions v
+    JOIN events e ON e.id=v.id AND e.seq=v.seq
+    JOIN input_legacy_refs l ON l.id=e.id AND l.version=v.version
+    WHERE v.scope=? AND v.current=1 AND v.legacy_gap=1 AND v.original=1
+    ORDER BY v.seq`,
+    )
+    .all(JSON.stringify(source.scope));
+  if (
+    !rows.length ||
+    rows.length !== source.versions.gaps ||
+    rows.some(
+      (r) =>
+        !inputBelongsToScope(r, source.scope, db) ||
+        semanticInputVersion(r) !== r.input_version,
+    )
+  )
+    return;
+  return rows.map((r) => ({
+    seq: r.seq,
+    processed: !!r.processed,
+    evidence: digest([
+      source.scope,
+      r.id,
+      r.input_version,
+      r.processed,
+      r.no_reply_turn,
+      r.reviewed_deliveries,
+    ]),
+  }));
+}
+
+export function gatewayPreview(
+  db,
+  before,
+  after,
+  generation,
+  { reviewGaps = false } = {},
+) {
   const change = gatewayChange(before, after);
   if (!change) throw Error("QQ_GATEWAY_CHANGE_INVALID");
   const { from, to, agents } = change;
@@ -157,11 +202,14 @@ export function gatewayPreview(db, before, after, generation) {
         to.gateway === "milky" &&
         !source.needsConfirmation &&
         source.originalBinding &&
-        !source.versions.gaps &&
         !target.facts.total &&
         !target.versions.total &&
         !target.closedThrough &&
         !target.processedThrough;
+      const sourceGaps =
+        reviewGaps && eligible && source.versions.gaps
+          ? inspectSourceGaps(db, source)
+          : undefined;
       scopes.push({
         agentId: agent.id,
         conversation,
@@ -171,7 +219,8 @@ export function gatewayPreview(db, before, after, generation) {
         target,
         ...pendingWork,
         needsConfirmation: required,
-        canPrepareEmpty: eligible,
+        canPrepareEmpty: eligible && !source.versions.gaps,
+        ...(sourceGaps && { sourceGaps }),
         requiresFriendCheck:
           enabled &&
           to.gateway === "milky" &&
@@ -213,7 +262,8 @@ export function prepareGatewayChange(db, plan, manifest, approval) {
       isDeepStrictEqual(item.scope, row.scope),
     );
     if (
-      !row.canPrepareEmpty ||
+      (!row.canPrepareEmpty && !row.sourceGaps) ||
+      !isDeepStrictEqual(choice?.preserveSourceGaps, row.sourceGaps) ||
       choice?.closedThrough !== 0 ||
       typeof choice.reason !== "string" ||
       !choice.reason.trim()
@@ -230,6 +280,13 @@ export function prepareGatewayChange(db, plan, manifest, approval) {
       closedThrough: 0,
       manifestDigest: plan.digest,
     });
+    // Index construction can consume pending changes. A different source
+    // version after that refresh needs a fresh review, never a partial commit.
+    if (
+      row.sourceGaps &&
+      !isDeepStrictEqual(row.sourceGaps, inspectSourceGaps(db, row.source))
+    )
+      throw Error("INPUT_BASELINE_STALE");
   }
   return {
     applied: required.length,

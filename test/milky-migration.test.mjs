@@ -222,6 +222,98 @@ test("offline preflight binds an empty second scope without moving the old one; 
     1,
   );
 });
+function gapFixture(t) {
+  const f = setup(t);
+  const store = new MemoryStore(f.file);
+  const memory = store.bind(agent);
+  const rows = [append(memory, "onebot", 1), append(memory, "onebot", 2)];
+  for (const row of rows)
+    store.db
+      .prepare("INSERT INTO message_progress VALUES (?,?,?,1)")
+      .run(agent, chat, row.seq);
+  memory.setState(chat, { readThroughSeq: rows[1].seq, paused: false });
+  migrateInputBaselines(store.db);
+  refreshInput(memory, scopeKey("onebot"));
+  writeProcessed(
+    store.db,
+    scopeKey("onebot"),
+    findInput(store.db, scopeKey("onebot"), rows[0].id),
+  );
+  store.close();
+  const plan = f.preview();
+  const row = plan.scopes.find((x) => x.conversation === chat);
+  assert.equal(row.source.versions.gaps, 2);
+  assert.equal(row.canPrepareEmpty, false);
+  const approve = (gaps) => {
+    const approval = JSON.parse(fs.readFileSync(f.approval, "utf8"));
+    approval.choices.find((c) => c.scope[3] === chat).preserveSourceGaps = gaps;
+    fs.writeFileSync(f.approval, JSON.stringify(approval));
+  };
+  return { ...f, row, rows, approve };
+}
+
+test("reviewed source gaps stay on the original route with their exact processing state", (t) => {
+  const { file, cli, row, rows, approve } = gapFixture(t);
+  const gaps = row.sourceGaps;
+  assert.deepEqual(
+    gaps?.map((g) => [g.seq, g.processed]),
+    [
+      [rows[0].seq, true],
+      [rows[1].seq, false],
+    ],
+  );
+  assert.ok(gaps.every((g) => /^[a-f0-9]{64}$/.test(g.evidence)));
+  assert.ok(!JSON.stringify(gaps).includes("fixture"));
+  for (const bad of [
+    undefined,
+    true,
+    [],
+    gaps.slice(0, 1),
+    [gaps[0], gaps[0]],
+  ]) {
+    approve(bad);
+    assert.match(cli("apply").stderr, /INPUT_BASELINE_CHOICE_INVALID/);
+  }
+  approve(gaps);
+  const result = cli("apply");
+  assert.equal(result.status, 0, result.stderr);
+  const store = new MemoryStore(file);
+  t.after(() => store.close());
+  const memory = store.bind(agent);
+  const target = refreshInput(memory, scopeKey("milky"));
+  assert.equal(target.history_required, 0);
+  assert.equal(target.closed_through, 0);
+  assert.equal(target.processed_through, 0);
+  for (const [i, r] of rows.entries()) {
+    const source = findInput(store.db, scopeKey("onebot"), r.id);
+    assert.equal(source.legacy_gap, 1);
+    assert.equal(source.processed, i === 0 ? 1 : 0);
+    assert.equal(source.legacy_closed, 0);
+    assert.equal(findInput(store.db, scopeKey("milky"), r.id), undefined);
+  }
+});
+
+test("a changed gap invalidates the review even with an unchanged count", (t) => {
+  const { file, cli, row, approve, preview, manifest } = gapFixture(t);
+  approve(row.sourceGaps);
+  let store = new MemoryStore(file);
+  store.db
+    .prepare("UPDATE input_versions SET processed=1-processed WHERE scope=?")
+    .run(scopeKey("onebot"));
+  store.close();
+  assert.match(cli("apply").stderr, /INPUT_BASELINE_STALE/);
+  store = new MemoryStore(file);
+  store.db
+    .prepare("UPDATE events SET body='changed' WHERE seq=?")
+    .run(row.sourceGaps[0].seq);
+  store.close();
+  fs.renameSync(manifest, manifest + ".previous");
+  const changed = preview().scopes.find((x) => x.conversation === chat);
+  assert.equal(changed.sourceGaps, undefined);
+  approve(row.sourceGaps);
+  assert.match(cli("apply").stderr, /INPUT_BASELINE_CHOICE_INVALID/);
+});
+
 test("a stale manifest or an existing target never authorizes an empty baseline", (t) => {
   const { file, preview, cli, before, next } = setup(t);
   let store = new MemoryStore(file);
