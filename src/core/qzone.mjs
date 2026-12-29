@@ -50,7 +50,19 @@ export async function readQzone(runtime, ctx, args) {
   try {
     return {
       accountId: connection.accountId,
-      posts: await transport.qzoneRecent({ limit: args.limit ?? 5 }),
+      posts: await transport.qzoneRecent({
+        limit: args.limit ?? 5,
+        signal: ctx.controller.signal,
+        validate: () => {
+          const current = active(runtime, ctx);
+          if (
+            current.connectionId !== connection.id ||
+            runtime.transports.get(connection.id) !== transport ||
+            runtime.connection(connection.id).accountId !== connection.accountId
+          )
+            throw Error("CONFIG_CONFLICT");
+        },
+      }),
     };
   } catch (error) {
     const reason = /** @type {any} */ (error)?.reason;
@@ -118,7 +130,7 @@ export async function sendQzone(runtime, ctx, args, validateApproval) {
         if (pending) throw Error("QZONE_POST_UNCONFIRMED");
       },
       send: (/** @type {any} */ transport) =>
-        transport.qzonePost({ content: args.content }),
+        transport.qzonePost({ content: args.content }, ctx.controller.signal),
     });
   } catch (error) {
     const reason = /** @type {any} */ (error)?.cause?.reason;

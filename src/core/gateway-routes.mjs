@@ -37,6 +37,7 @@ export class GatewayRoutes {
       )
       .get(c.id, c.accountId, c.messageIdNamespace);
     return {
+      ...(c.satori && t?.satori && { satori: { ...t.satori.status } }),
       manualConnectRequired: this.manual(c.id),
       routeState: route?.phase ?? null,
       lastEventAt: t?.lastEventAt ?? null,

@@ -36,6 +36,7 @@
     "src/transport/segment-body.mjs",
     "src/transport/milky-events.mjs",
     "src/transport/milky-content.mjs",
+    "src/transport/llbot-satori.mjs",
     "src/core/board.mjs",
     "src/core/peer-qzone-protection.mjs",
     "src/core/disclosure-reads.mjs",

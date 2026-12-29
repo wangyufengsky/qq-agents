@@ -47,11 +47,14 @@ try {
   const form = page.locator("#edit-form");
   const field = (name) => form.locator('[name="' + name + '"]');
   assert.equal(await field("gateway").inputValue(), "milky");
+  assert.equal(await field("satoriEnabled").isChecked(), false);
+  assert.equal(await field("satoriTokenEnv").isDisabled(), true);
   assert.equal(await field("wsUrl").isVisible(), false);
   assert.equal(await field("wsUrl").isDisabled(), true);
   assert.equal(await field("deployment").isVisible(), false);
   assert.equal(await field("enabled").isChecked(), false);
   await field("gateway").selectOption("napcat");
+  assert.equal(await field("satoriEnabled").isVisible(), false);
   assert.equal(await field("wsUrl").isVisible(), true);
   assert.equal(await field("deployment").isEnabled(), true);
   await page.locator("#close-editor").click();
@@ -91,7 +94,31 @@ try {
   assert.equal(probes, 2);
   assert.equal(runtime.config.globalPaused, true);
   assert.equal(runtime.gatewayRoutes.manual("qq-1"), false);
+  const primary = runtime.transports.get("qq-1");
   await page.setViewportSize({ width: 375, height: 800 });
+  await edit.click();
+  await field("satoriEnabled").check();
+  await field("satoriPort").fill("5601");
+  await field("satoriTokenEnv").fill("QQ_TEST_SUPPLEMENT_A");
+  assert.ok(await form.evaluate((e) => e.scrollWidth <= e.clientWidth + 2));
+  await submit.click();
+  await form.waitFor({ state: "hidden" });
+  assert.deepEqual(runtime.connection("qq-1").satori, {
+    port: 5601,
+    tokenEnv: "QQ_TEST_SUPPLEMENT_A",
+  });
+  await edit.click();
+  assert.equal(await field("satoriPort").inputValue(), "5601");
+  assert.equal(
+    await field("satoriTokenEnv").inputValue(),
+    "QQ_TEST_SUPPLEMENT_A",
+  );
+  await field("satoriEnabled").uncheck();
+  await submit.click();
+  await form.waitFor({ state: "hidden" });
+  assert.equal(runtime.connection("qq-1").satori, undefined);
+  assert.equal(runtime.transports.get("qq-1"), primary);
+  assert.equal(probes, 2);
   await add.click();
   assert.equal(await field("tokenEnv").inputValue(), "QQ_AGENTS_MILKY_B");
   assert.equal(await field("httpUrl").inputValue(), "http://127.0.0.1:3011");

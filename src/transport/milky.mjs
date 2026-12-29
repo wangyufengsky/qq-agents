@@ -1,3 +1,4 @@
+import { createSatori } from "./llbot-satori.mjs";
 import { QQChannel } from "./qq-channel.mjs";
 import { readGroupGateway } from "./group-read.mjs";
 import {
@@ -29,6 +30,29 @@ export class Milky extends QQChannel {
   #echoes = new Map();
   #waiting = new Map();
 
+  constructor(config, options) {
+    super(config, options);
+    this.on("status", () => this.configureSatori(this.config.satori));
+  }
+  configureSatori(options) {
+    this.config = { ...this.config, satori: options };
+    this.satori?.close();
+    this.satori =
+      this.connected && this.gatewayInfo?.accountMatches && options
+        ? createSatori(this.config.accountId, options, this.fetch)
+        : undefined;
+    // Method presence is part of the capability check for timers and approved drafts.
+    this.qzoneRecent = this.satori?.qzoneRecent;
+    this.peerQzoneRecent = this.satori?.peerQzoneRecent;
+    this.qzonePost = this.satori?.qzonePost;
+    this.collectSticker = this.satori?.collectSticker;
+    this.setTyping = this.satori?.setTyping;
+  }
+  close() {
+    super.close();
+    this.stickerEntries = undefined;
+    if (this.satori) this.configureSatori(this.config.satori);
+  }
   baseUrl() {
     return this.config.httpUrl.replace(/\/+$/, "");
   }

@@ -110,6 +110,12 @@ function gatewayFields(c, ctx) {
     // Milky exposes both endpoints under a single prefix. Never accept a second
     // host for the socket or reuse the anonymous OneBot defaults.
     if (!c.tokenEnv) invalid("tokenEnv", "Milky token variable required");
+    if (c.satori) {
+      if (c.satori.tokenEnv === c.tokenEnv)
+        invalid("satori", "Use a separate Satori token variable");
+      if (!loopbackHosts.includes(URL.parse(c.httpUrl)?.hostname ?? ""))
+        invalid("satori", "Satori requires a local LLBot instance");
+    }
     if (c.wsUrl !== undefined || c.webUrl !== undefined)
       invalid("wsUrl", "Use only the Milky HTTP base URL");
     if (c.process || c.container || c.deployment !== "external")
@@ -126,6 +132,7 @@ function gatewayFields(c, ctx) {
     )
       invalid("accountId", "Invalid Milky account");
   } else {
+    if (c.satori) invalid("satori", "Satori requires Milky");
     if (!c.wsUrl) invalid("wsUrl", "OneBot WebSocket URL required");
   }
   for (const key of ["httpUrl", "wsUrl", "webUrl"]) {
@@ -400,6 +407,13 @@ export const configSchema = z
             // configs parse unchanged.
             allowPrivateNetwork: z.boolean().optional(),
             tokenEnv: envName.optional(),
+            satori: z
+              .object({
+                port: z.number().int().min(1024).max(65535),
+                tokenEnv: envName,
+              })
+              .strict()
+              .optional(),
             enabled: z.boolean().default(false),
             recovery: z
               .object({
@@ -917,6 +931,21 @@ export function validateConfig(input) {
     new Set(c.connections.map((r) => r.accountId)).size !== c.connections.length
   )
     throw Error("DUPLICATE_QQ_ACCOUNT");
+  for (const { id, satori } of c.connections) {
+    if (
+      satori &&
+      (satori.port === c.port ||
+        c.connections.some(
+          (other) =>
+            other.tokenEnv === satori.tokenEnv ||
+            loopbackPort(other.httpUrl) === String(satori.port) ||
+            (other.id !== id &&
+              (other.satori?.port === satori.port ||
+                other.satori?.tokenEnv === satori.tokenEnv)),
+        ))
+    )
+      throw Error("SATORI_CONFIG_CONFLICT");
+  }
   if (typeof c.gaia.npcModel === "object") {
     const { backendId } = c.gaia.npcModel;
     const backend = c.backends.find(({ id }) => id === backendId);

@@ -156,6 +156,7 @@ export function assertCredentials(runtime, ctx, request) {
     throw Error("SENSITIVE_OUTPUT_BLOCKED");
   const envs = runtime.config.connections.flatMap((c) => [
     c.tokenEnv,
+    c.satori?.tokenEnv,
     ...Object.values(c.process?.env || {}),
   ]);
   for (const b of runtime.config.backends) {

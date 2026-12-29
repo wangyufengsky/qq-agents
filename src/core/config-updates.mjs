@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { gatewayChange } from "./gateway-migration.mjs";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { refreshRhythm } from "./rhythm.mjs";
@@ -179,6 +180,13 @@ export async function commitConfig(runtime, next, revision) {
       runtime.homeSocial.pruneBodies();
     // Commit before revoking permissions; a failed disk write leaves old work usable.
     const saved = runtime.configStore.save(next, revision);
+    // Change only the auxiliary client, and only after the durable save.
+    for (const c of saved.connections) {
+      if (c.gateway !== "milky" || connectionIds.has(c.id)) continue;
+      const old = before.connections.find((row) => row.id === c.id);
+      if (!isDeepStrictEqual(old?.satori, c.satori))
+        runtime.transports.get(c.id)?.configureSatori?.(c.satori);
+    }
     runtime.projectWork.recheck();
     try {
       runtime.gaia.settleDepartures(
