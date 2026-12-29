@@ -180,6 +180,17 @@ test("Satori is an optional local Milky credential, separate from chat and other
     httpUrl: "http://192.168.1.5:3100",
   });
   assert.throws(() => validateConfig(remote));
+  const mixed = enabled(2);
+  Object.assign(mixed.connections[1], {
+    gateway: "onebot",
+    messageIdNamespace: "onebot",
+    allowPrivateNetwork: true,
+    httpUrl: "http://gateway:5601",
+    wsUrl: "ws://gateway:5601",
+  });
+  assert.doesNotThrow(() => validateConfig(mixed));
+  mixed.connections[1].httpUrl = "http://localhost:5601";
+  assert.throws(() => validateConfig(mixed), /SATORI_CONFIG_CONFLICT/);
   for (const other of [
     { ...satori, port: 5602 },
     { ...satori, tokenEnv: "QQ_TEST_SUPPLEMENT_B" },

@@ -938,7 +938,7 @@ export function validateConfig(input) {
         c.connections.some(
           (other) =>
             other.tokenEnv === satori.tokenEnv ||
-            Number(new URL(other.httpUrl).port) === satori.port ||
+            loopbackPort(other.httpUrl) === String(satori.port) ||
             (other.id !== id &&
               (other.satori?.port === satori.port ||
                 other.satori?.tokenEnv === satori.tokenEnv)),
