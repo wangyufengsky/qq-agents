@@ -111,7 +111,8 @@ import { withExport, streamExport } from "./memory/export.mjs";
 import { fileURLToPath } from "node:url";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { qqAccountId, configSchema } from "./core/config.mjs";
+import { gatewayPreview } from "./core/gateway-migration.mjs";
+import { qqAccountId, configSchema, validateConfig } from "./core/config.mjs";
 import { mcpResult, TOOL_NAMES } from "./tools/index.mjs";
 import { readiness } from "./core/readiness.mjs";
 import {
@@ -2672,6 +2673,26 @@ export function createServer({
       }
       if (req.method === "POST" && url.pathname === "/api/connection") {
         const data = await readBody();
+        if (data.action === "preview") {
+          if (data.revision !== runtime.configStore.revision)
+            throw Error("CONFIG_CONFLICT");
+          return send(
+            gatewayPreview(
+              runtime.memory.db,
+              runtime.config,
+              validateConfig(data.config),
+            ),
+          );
+        }
+        if (data.action === "observe") {
+          if (!allowLive || runtime.config.mode !== "live")
+            throw Error("ISOLATED_MODE");
+          return send(
+            await runtime.trackWork(
+              runtime.gatewayRoutes.observe(runtime.connection(data.id)),
+            ),
+          );
+        }
         if (!["connect", "disconnect"].includes(data.action))
           throw Error("INVALID_ACTION");
         if (data.action === "connect") {

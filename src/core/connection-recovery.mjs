@@ -5,6 +5,8 @@ import { OutageNotice } from "./outage-notice.mjs";
 
 const LOST = new Set([
   "CONNECTION_LOST",
+  "MILKY_WS_ERROR",
+  "MILKY_HEARTBEAT_TIMEOUT",
   "ONEBOT_WS_ERROR",
   "ONEBOT_HEARTBEAT_TIMEOUT",
   // QQ logged out behind a live gateway. Retrying only checks get_status, so it
@@ -14,6 +16,10 @@ const LOST = new Set([
 // Identity and configuration failures will not heal by retrying.
 const FATAL = new Set([
   "QQ_ACCOUNT_MISMATCH",
+  "QQ_TAKEOVER_REQUIRED",
+  "MILKY_TOKEN_ENV_MISSING",
+  "MILKY_AUTH_FAILED",
+  "MILKY_VERSION_UNSUPPORTED",
   "ONEBOT_TOKEN_ENV_MISSING",
   "CONNECTION_DISABLED",
   "UNKNOWN_CONNECTION",
@@ -33,6 +39,14 @@ export class ConnectionRecovery {
     if (r.config.mode !== "live") throw Error("ISOLATED_MODE");
     if (!r.connection(id).enabled) throw Error("CONNECTION_DISABLED");
     if (r.connecting.has(id) || r.transports.get(id)?.connected) return;
+    if (r.gatewayRoutes?.manual(id)) {
+      this.states.set(id, {
+        state: "stopped",
+        attempts: 0,
+        error: "QQ_TAKEOVER_REQUIRED",
+      });
+      return;
+    }
     const state = { state: "reconnecting", attempts: 0, initial: true };
     this.states.set(id, state);
     r.trackJob(this.attempt(id, state), "connection:" + id);
@@ -95,7 +109,28 @@ export class ConnectionRecovery {
   }
   lost(id, code) {
     const s = this.states.get(id);
-    if (!s || s.state !== "connected" || !LOST.has(code)) return;
+    if (!s || s.state !== "connected") return;
+    // Milky get_login_info can still return a cached uin after logout.
+    // Require an operator to confirm login before arming this route again.
+    const offline =
+      code === "QQ_OFFLINE" && this.runtime.connection(id).gateway === "milky";
+    if (
+      offline ||
+      (FATAL.has(code) && this.runtime.connection(id).gateway === "milky")
+    ) {
+      Object.assign(s, {
+        state: "stopped",
+        error: code,
+        lostAt: this.runtime.now(),
+        nextRetryAt: null,
+        notified: new Set(),
+        told: new Set(),
+        sending: new Set(),
+      });
+      if (offline) this.notify(id, "offline", code, s);
+      return;
+    }
+    if (!LOST.has(code)) return;
     Object.assign(s, {
       state: "retrying",
       attempts: 0,
@@ -140,7 +175,7 @@ export class ConnectionRecovery {
   async attempt(id, s) {
     const r = this.runtime;
     try {
-      await r.connectConnection(id);
+      await r.connectConnection(id, { automatic: true });
     } catch (error) {
       if (this.states.get(id) !== s) return;
       if (error?.message === "CONNECTION_ALREADY_STARTED")
@@ -154,7 +189,11 @@ export class ConnectionRecovery {
       if (s.initial) {
         s.error = s.attemptError;
         if (!r.closed) r.connectionFaults.set(id, s.error);
-        if (!policy?.autoReconnect || FATAL.has(s.error)) {
+        if (
+          !policy?.autoReconnect ||
+          FATAL.has(s.error) ||
+          r.gatewayRoutes?.manual(id)
+        ) {
           Object.assign(s, { state: "stopped", nextRetryAt: null });
           return;
         }

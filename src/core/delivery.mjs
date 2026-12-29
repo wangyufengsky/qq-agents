@@ -3,6 +3,7 @@ import {
   recordCognitionContext,
 } from "../dream/influence.mjs";
 import { createHash } from "node:crypto";
+import { deliveryOutcome } from "../transport/delivery-outcome.mjs";
 import { deliveryContentKey } from "../transport/delivery-content.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import { assertNoSocialDisclosure } from "./social-protection.mjs";
@@ -326,15 +327,20 @@ export class DeliveryService {
       operation.timingIndex,
       "queueEntered",
     );
-    const result = previous
-      ? previous.catch(() => {}).then(() => this.deliverNow(ctx, operation))
-      : this.deliverNow(ctx, operation);
-    this.queues.set(a.connectionId, result);
-    try {
-      return await result;
-    } finally {
-      if (this.queues.get(a.connectionId) === result)
+    // Keep the conversation and drain promises until verification finishes.
+    // Other chats may use the connection once the gateway owns the message.
+    const slot = Promise.withResolvers();
+    this.queues.set(a.connectionId, slot.promise);
+    const release = () => {
+      if (this.queues.get(a.connectionId) === slot.promise)
         this.queues.delete(a.connectionId);
+      slot.resolve();
+    };
+    try {
+      if (previous) await previous;
+      return await this.deliverNow(ctx, operation, release);
+    } finally {
+      release();
     }
   }
   checkDelivery(
@@ -496,7 +502,7 @@ export class DeliveryService {
     if (!transport?.connected) throw Error("QQ_NOT_CONNECTED");
     return { state, now, batchUsed, transport };
   }
-  async deliverNow(ctx, operation) {
+  async deliverNow(ctx, operation, release) {
     const runtime = this.runtime;
     const capture =
       operation.timingIndex === undefined ? undefined : runtime.messageTiming;
@@ -509,7 +515,26 @@ export class DeliveryService {
           phase,
         ));
     mark?.("queueLeft");
-    const checked = this.checkDelivery(ctx, operation);
+    let checked = this.checkDelivery(ctx, operation);
+    // LLBot otherwise silently falls back to a temporary session. Check at the
+    // front of the queue and repeat all authority checks after the network wait.
+    if (
+      !checked.receipt &&
+      ctx.conversation.startsWith("private:") &&
+      (!checked.contactFreeAction || operation.actionBudget?.kind === "recall")
+    ) {
+      const candidate = runtime.transports.get(checked.a.connectionId);
+      if (candidate?.assertFriend) {
+        this.checkSendPolicy(ctx, operation, checked);
+        await candidate.assertFriend(ctx.conversation, ctx.controller?.signal);
+        checked = this.checkDelivery(ctx, operation);
+        if (
+          runtime.transports.get(checked.a?.connectionId) !== candidate &&
+          !checked.receipt
+        )
+          throw Error("QQ_NOT_CONNECTED");
+      }
+    }
     const { a, mem, proactive, requestId, contactFreeAction, receipt } =
       checked;
     if (receipt) return receipt;
@@ -526,7 +551,11 @@ export class DeliveryService {
       operation,
       checked,
     );
-    const actionKind = action ? actionBudget?.kind || intent?.kind : null;
+    const actionKind = action
+      ? actionBudget?.kind ||
+        intent?.kind ||
+        (intent?.type === "file" ? "file" : null)
+      : null;
     const connectionId = a.connectionId;
     const connection = runtime.connection(connectionId);
     const messageNamespace = connection.messageIdNamespace || "onebot";
@@ -647,12 +676,40 @@ export class DeliveryService {
       });
       throw e;
     }
-    let acknowledged = false;
+    let acknowledged = false,
+      provisional,
+      mismatch;
     try {
       mark?.("submitted");
       const receipt = await send(transport, operation.prepared);
       if (action ? receipt?.confirmed !== true : receipt?.messageId == null)
         throw Error("DELIVERY_UNCONFIRMED");
+      if (receipt.proof) {
+        // Preserve the known sequence across termination, before issuing any
+        // readback. This event cannot be mistaken for a confirmed message.
+        provisional = receipt;
+        mem.store.transaction(() => {
+          mem.completeDelivery(requestId, "pending", receipt.messageId);
+          mem.append({
+            ...event,
+            body: "",
+            kind: "message.gateway-receipt",
+            status: "pending",
+            dedupe: "send:" + requestId + ":receipt",
+            payload: { requestId, messageNamespace, receipt },
+          });
+        });
+        release();
+        const verdict = await transport.verifyReceipt(
+          ctx.conversation,
+          receipt,
+        );
+        if (!verdict.verified) {
+          mismatch = verdict;
+          throw Error("DELIVERY_UNCONFIRMED");
+        }
+      }
+      if (receipt.gatewayTime) event.payload.gatewayTime = receipt.gatewayTime;
       acknowledged = true;
       const reportAuditFailure = (error) =>
         runtime.diagnostics.report(
@@ -674,6 +731,7 @@ export class DeliveryService {
       const confirmation = {
         action,
         messageNamespace,
+        ...(receipt.gatewayTime && { gatewayTime: receipt.gatewayTime }),
         ...(receipt.fileId ? { gatewayFileId: receipt.fileId } : {}),
       };
       const draftLinked = mem.confirmDelivery(
@@ -738,6 +796,9 @@ export class DeliveryService {
             ...event,
             dedupe: "send:" + requestId + ":sent",
             messageId,
+            ...(receipt.gatewayTime && {
+              occurredAt: new Date(receipt.gatewayTime * 1000).toISOString(),
+            }),
             payload: {
               ...event.payload,
               messageNamespace,
@@ -773,21 +834,20 @@ export class DeliveryService {
       };
     } catch (e) {
       // A gateway timeout is not a refusal: QQ may still deliver the message.
-      const status =
-        e.message === "ONEBOT_REJECTED" && e.reason !== "GATEWAY_TIMEOUT"
-          ? "failed"
-          : "unknown";
-      const reason = (status === "failed"
-        ? ["PACKET_BACKEND_DISABLED", "PACKET_BACKEND_UNAVAILABLE"]
-        : ["GATEWAY_TIMEOUT"]
-      ).includes(e.reason)
-        ? e.reason
-        : undefined;
+      const status = provisional ? "unknown" : deliveryOutcome(e);
+      const reason =
+        mismatch?.reason ??
+        ((status === "failed"
+          ? ["PACKET_BACKEND_DISABLED", "PACKET_BACKEND_UNAVAILABLE"]
+          : ["GATEWAY_TIMEOUT"]
+        ).includes(e.reason)
+          ? e.reason
+          : undefined);
       // A later audit failure must never downgrade an already-confirmed receipt.
       if (acknowledged)
         throw Error("DELIVERY_CONFIRMED_AUDIT_FAILED", { cause: e });
       mem.store.transaction(() => {
-        mem.completeDelivery(requestId, status);
+        mem.completeDelivery(requestId, status, provisional?.messageId);
         if (!contactFreeAction) runtime.subject.delivered(ctx, status);
       });
       capture?.finishDelivery(
@@ -800,7 +860,15 @@ export class DeliveryService {
         dedupe: "send:" + requestId + ":" + status,
         kind: "message.send-result",
         status,
-        payload: { ...event.payload, ...(reason ? { reason } : {}) },
+        payload: {
+          ...event.payload,
+          ...(reason ? { reason } : {}),
+          ...(provisional && {
+            gatewayMessageId: provisional.messageId,
+            gatewayTime: provisional.gatewayTime,
+          }),
+          ...(mismatch?.missing && { missing: mismatch.missing }),
+        },
       });
       if (status === "unknown" && !action)
         runtime.deliveryRecovery.checkInBackground(draftScope(runtime, ctx));

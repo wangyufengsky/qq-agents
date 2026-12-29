@@ -237,7 +237,7 @@ test("untouched QQ account and backend forms save every stored field back unchan
   assert.equal(c.runtime.config.backends.at(-1).effort, "");
 });
 
-test("new QQ account and backend forms start from the same defaults as before", async (t) => {
+test("new connections prefer disabled Milky while backend defaults remain unchanged", async (t) => {
   const c = await consoleFor(t, config(1));
   const connection = formValues(c.open("connections", null));
   assert.match(c.node("#edit-fields").innerHTML, /placeholder="例如 qq-a"/);
@@ -249,11 +249,10 @@ test("new QQ account and backend forms start from the same defaults as before", 
     id: "qq-new",
     label: "新号",
     accountId: "10009",
-    messageIdNamespace: "onebot",
-    gateway: "napcat",
-    httpUrl: "http://127.0.0.1:23010",
-    wsUrl: "ws://127.0.0.1:23011",
-    tokenEnv: "QQ_UNIFIED_ONEBOT_A",
+    messageIdNamespace: "milky",
+    gateway: "milky",
+    httpUrl: "http://127.0.0.1:3010",
+    tokenEnv: "QQ_AGENTS_MILKY_A",
     enabled: false,
     recovery: {
       autoReconnect: true,
@@ -263,6 +262,9 @@ test("new QQ account and backend forms start from the same defaults as before", 
     },
     deployment: "external",
   });
+  const another = formValues(c.open("connections", null));
+  assert.equal(another.get("tokenEnv"), "QQ_AGENTS_MILKY_B");
+  assert.equal(another.get("httpUrl"), "http://127.0.0.1:3011");
   const backend = formValues(c.open("backends", null));
   backend.set("id", "new-dsh");
   backend.set("label", "新后端");

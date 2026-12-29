@@ -48,7 +48,7 @@ export function createDraftTables(db) {
 /** @typedef {{toolName:string,requestId:string,items:DraftInput[],value:{gapMs?:number,[key:string]:unknown},legacyDeliveries?: Set<string>,creation?:DraftCreation,maxOpenDrafts?:number,deliveryGuard?:DeliveryGuard}} DraftInputGroup */
 /** @typedef {{position:number,input:object}} DraftEdit */
 /** @typedef {{freshInputSeq?:number,turnStartedAt?:number,draftId?:string,payloadHash?:string,mediaId?:string,contentKey?:string|null}} DeliveryGuard */
-/** @typedef {{messageNamespace:string, action:boolean, gatewayFileId?:string}} DraftConfirmation */
+/** @typedef {{messageNamespace:string, action:boolean, gatewayFileId?:string, gatewayTime?:number}} DraftConfirmation */
 
 const scopeSQL =
   "agent_id=? AND connection_id=? AND account_id=? AND conversation=?";

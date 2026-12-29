@@ -73,7 +73,7 @@ You can bind or unbind QQ later without changing the character ID or losing its 
 
 ## Connect a QQ account
 
-1. Sign the intended QQ account into NapCat. Enable its OneBot 11 HTTP and forward WebSocket servers and enter their settings in the console.
+1. For a new connection, choose [LLBot with Milky](docs/MILKY.md) and enter the QQ account, HTTP base URL and name of the Milky token environment variable. Existing NapCat and OneBot 11 connections keep their HTTP and forward WebSocket settings.
 2. Add a model backend, enable the connection, bind it and the backend to a character, and set the persona and chat allowlists.
 3. Stop the isolated process and restart with `npm start -- --live`. Switch the console to live mode, check the backend and connect QQ while paused. Confirm the account and permitted chats before lifting the global and character pauses. [First character walkthrough](docs/GETTING-STARTED.md)
 

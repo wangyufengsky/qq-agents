@@ -2,7 +2,9 @@
 
 **不接 QQ 时**，复制 `docker-compose.example.yml` 为 `docker-compose.yml`，只准备 `.env.qq-agents` 中需要的模型环境变量，执行 `docker compose up -d --build qq-agents`。默认只启动框架。按[无 QQ 快速开始](../README.md#不接-qq-也能生活)配置角色。切换运行模式时，按下文把容器 `command` 改为 `["--live"]` 并重建框架容器。需要网关时，显式启用 `qq` 配置或单独启动 `napcat` 服务。已有 Compose 文件不会被自动改写。
 
-本文从零开始，用 Docker Compose 在一台 Linux 服务器上跑起 NapCat 和 QQ Agents，扫码登录 QQ，配置 OneBot 连接，直到角色在 live 模式下发言。macOS 上同样可以用这套方式，但 macOS 用户通常按 [入门指南](GETTING-STARTED.md) 直接在本机运行即可。
+**用 LLBot 时**，只启动 `qq-agents` 服务，LLBot 由外部单独管理。按 [Milky 接入指南](MILKY.md)填写容器能访问的 HTTP 根地址。隔离容器内网中可用 `http://llbot:3010` 并显式设置 `allowPrivateNetwork: true`，令牌会明文经过该网络。容器的回环地址指向容器自身。只传入该实例的 Milky 令牌，不要给桥接挂载 LLBot 的登录目录或传入登录凭据。以下 NapCat 专属章节可以跳过。
+
+下面从零开始，用 Docker Compose 在一台 Linux 服务器上跑起 NapCat 和 QQ Agents，扫码登录 QQ，配置 OneBot 连接，直到角色在 live 模式下发言。macOS 上同样可以用这套方式，但 macOS 用户通常按 [入门指南](GETTING-STARTED.md) 直接在本机运行即可。
 
 整体流程与入门指南一致：先在隔离模式下把配置填完整，再以 live 模式连接 QQ 但保持全局暂停，最后才逐道解除暂停。
 

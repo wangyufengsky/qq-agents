@@ -22,6 +22,7 @@ import {
 import {
   INPUT_SCHEMA_VERSION,
   initializeInputTables,
+  initializeRouteEvidence,
   migrateInputBaselines,
   writeReviewed,
 } from "./input-state.mjs";
@@ -227,6 +228,7 @@ export class MemoryStore {
           if (version < 10) upgradeDreamProvenance(this.db);
           this.db.exec(`PRAGMA user_version=${DREAM_SCHEMA_VERSION}`);
         });
+      initializeRouteEvidence(this.db);
       initializeDesktopArchive(this.db);
       initializeDesktopObservationSummaries(this.db);
       this.due = new ConversationDue(this.db);
@@ -1314,6 +1316,45 @@ class AgentMemory {
       return reviewed;
     });
   }
+  // An assigned sequence is evidence of a QQ message even when one segment
+  // is absent. All projections read the same non-terminal evidence, including
+  // a partial readback first discovered after a crash.
+  deliveryContentStatus(requestId) {
+    const prefix = "send:" + requestId + ":";
+    const row = this.db
+      .prepare(
+        `SELECT proof.seq,coalesce(later.payload,initial.payload) AS detail
+      FROM events proof
+      LEFT JOIN events later ON later.agent_id=proof.agent_id AND later.dedupe=? AND later.kind='message.gateway-partial'
+      LEFT JOIN events initial ON initial.agent_id=proof.agent_id AND initial.dedupe=? AND initial.kind='message.send-result'
+      WHERE proof.agent_id=? AND proof.dedupe=? AND proof.kind='message.gateway-receipt'`,
+      )
+      .get(
+        prefix + "partial",
+        prefix + "unknown",
+        this.agentId,
+        prefix + "receipt",
+      );
+    if (!row) return {};
+    const detail = row.detail && parse(row.detail);
+    if (detail?.reason !== "MILKY_CONTENT_PARTIAL")
+      return { reason: "MILKY_CONTENT_UNVERIFIED" };
+    const missing = Array.isArray(detail.missing)
+      ? detail.missing.filter((part) =>
+          [
+            "text",
+            "image",
+            "record",
+            "video",
+            "face",
+            "reply",
+            "at",
+            "forward",
+          ].includes(part),
+        )
+      : [];
+    return { reason: detail.reason, missing };
+  }
   unresolvedDeliveryCount() {
     return this.db
       .prepare(
@@ -1324,9 +1365,12 @@ class AgentMemory {
   unresolvedDeliveries({ offset = 0, limit = 20 } = {}) {
     const items = this.db
       .prepare(
-        "SELECT d.request_id AS requestId,d.conversation,d.created_at AS createdAt,d.updated_at AS updatedAt,substr(e.body,1,200) AS preview,json_extract(e.payload,'$.mediaId') AS mediaId FROM deliveries d LEFT JOIN events e ON e.agent_id=d.agent_id AND e.dedupe='send:'||d.request_id||':pending' WHERE d.agent_id=? AND d.status='unknown' ORDER BY d.updated_at DESC,d.request_id LIMIT ? OFFSET ?",
+        "SELECT d.request_id AS requestId,d.conversation,d.created_at AS createdAt,d.updated_at AS updatedAt,d.message_id AS messageId,json_extract(result.payload,'$.reason') AS reason,substr(e.body,1,200) AS preview,json_extract(e.payload,'$.mediaId') AS mediaId FROM deliveries d LEFT JOIN events result ON result.agent_id=d.agent_id AND result.dedupe='send:'||d.request_id||':unknown' LEFT JOIN events e ON e.agent_id=d.agent_id AND e.dedupe='send:'||d.request_id||':pending' WHERE d.agent_id=? AND d.status='unknown' ORDER BY d.updated_at DESC,d.request_id LIMIT ? OFFSET ?",
       )
       .all(this.agentId, limit, offset);
+    for (const item of items)
+      if (item.messageId != null)
+        Object.assign(item, this.deliveryContentStatus(item.requestId));
     return { total: this.unresolvedDeliveryCount(), offset, items };
   }
   // Administrator verdict on an unknown receipt. Settled receipts never change,
@@ -1334,12 +1378,18 @@ class AgentMemory {
   reconcileDelivery(
     requestId,
     resolution,
-    { by = "administrator", messageId = null } = {},
+    { by = "administrator", messageId = null, verifiedTime } = {},
   ) {
     const result = this.store.transaction(() => {
       const row = this.delivery(requestId);
       if (!row) throw Error("DELIVERY_NOT_FOUND");
       if (row.status !== "unknown") throw Error("DELIVERY_ALREADY_SETTLED");
+      if (
+        resolution === "failed" &&
+        row.message_id != null &&
+        this.deliveryContentStatus(requestId).reason === "MILKY_CONTENT_PARTIAL"
+      )
+        throw Error("MILKY_CONTENT_PARTIAL");
       const attempt = this.db
         .prepare(
           "SELECT connection_id,sender_id,body,payload FROM events WHERE agent_id=? AND dedupe=?",
@@ -1354,7 +1404,14 @@ class AgentMemory {
       const action = actionDelivery(payload);
       // An action has no new QQ message identity, even if an administrator's
       // reconciliation request happens to include a message ID.
-      const resolvedMessageId = action ? null : messageId;
+      const resolvedMessageId = action ? null : (row.message_id ?? messageId);
+      const exact =
+        resolution === "sent" &&
+        resolvedMessageId &&
+        Number.isSafeInteger(verifiedTime) &&
+        verifiedTime > 0 &&
+        Number.isFinite(new Date(verifiedTime * 1000).getTime());
+      const wire = exact ? { gatewayTime: verifiedTime } : {};
       const drafts = new QQDraftStore(this.store);
       const draftLinked =
         resolution === "sent"
@@ -1363,6 +1420,7 @@ class AgentMemory {
               resolvedMessageId,
               {
                 action,
+                ...wire,
                 messageNamespace:
                   payload.messageNamespace ||
                   payload.referenceNamespace ||
@@ -1379,7 +1437,13 @@ class AgentMemory {
         kind:
           action && resolution === "sent"
             ? "action.confirmed"
-            : "message.send-result",
+            : exact
+              ? "message.sent"
+              : "message.send-result",
+        ...(exact && {
+          messageId: resolvedMessageId,
+          occurredAt: new Date(verifiedTime * 1000).toISOString(),
+        }),
         direction: "out",
         status: resolution === "sent" ? "confirmed" : "failed",
         body: attempt?.body || "",
@@ -1388,6 +1452,7 @@ class AgentMemory {
         payload: {
           ...payload,
           requestId,
+          ...wire,
           reconciledBy: by,
           previousStatus: "unknown",
           resolution,
@@ -1406,6 +1471,31 @@ class AgentMemory {
       }
     }
     return result;
+  }
+  // The outbox is keyed by request. Recover the wire scope from the attempt.
+  // An unbound legacy receipt is still a reason to avoid an ambiguous match.
+  deliveryIdKnown(
+    { connectionId, accountId, conversation, namespace },
+    messageId,
+  ) {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM deliveries d LEFT JOIN events e
+      ON e.agent_id=d.agent_id AND e.dedupe='send:'||d.request_id||':pending'
+      WHERE d.agent_id=? AND d.conversation=? AND d.message_id=?
+      AND (e.id IS NULL OR (? IS NULL OR (e.connection_id=? AND e.sender_id=?
+      AND coalesce(json_extract(e.payload,'$.messageNamespace'),json_extract(e.payload,'$.referenceNamespace'),'onebot')=?)))
+      LIMIT 1`,
+      )
+      .get(
+        this.agentId,
+        conversation,
+        messageId,
+        connectionId ?? null,
+        connectionId ?? null,
+        accountId ?? null,
+        namespace ?? "onebot",
+      );
   }
   // QQ's own copy of a send the gateway could not confirm settles it: same
   // conversation, matching content, within ten minutes, and only one candidate.
@@ -1452,9 +1542,21 @@ class AgentMemory {
     if (
       this.db
         .prepare(
-          "SELECT 1 FROM events WHERE agent_id=? AND conversation=? AND message_id=? UNION ALL SELECT 1 FROM deliveries WHERE agent_id=? AND conversation=? AND message_id=? LIMIT 1",
+          `SELECT 1 FROM message_identities WHERE agent_id=? AND conversation=? AND message_id=?
+            AND (? IS NULL OR (connection_id=? AND namespace=?)) LIMIT 1`,
         )
-        .get(this.agentId, conversation, id, this.agentId, conversation, id)
+        .get(
+          this.agentId,
+          conversation,
+          id,
+          connectionId ?? null,
+          connectionId ?? null,
+          namespace ?? "onebot",
+        ) ||
+      this.deliveryIdKnown(
+        { connectionId, accountId, conversation, namespace },
+        id,
+      )
     )
       return null;
     const windowMs = 10 * 60000;
@@ -1464,7 +1566,7 @@ class AgentMemory {
         `SELECT d.request_id AS requestId,d.created_at AS createdAt,e.body,e.payload,e.connection_id,e.sender_id,
           EXISTS(SELECT 1 FROM qq_draft_items i WHERE i.agent_id=d.agent_id AND i.delivery_request_id=d.request_id) AS draftLinked
           FROM deliveries d JOIN events e ON e.agent_id=d.agent_id AND e.dedupe='send:' || d.request_id || ':pending'
-          WHERE d.agent_id=? AND d.conversation=? AND d.status='unknown' AND d.created_at>=?`,
+          WHERE d.agent_id=? AND d.conversation=? AND d.status='unknown' AND d.message_id IS NULL AND d.created_at>=?`,
       )
       .all(this.agentId, conversation, since)
       .filter((row) => {
@@ -1487,8 +1589,9 @@ class AgentMemory {
           connectionId &&
           (row.connection_id !== connectionId ||
             row.sender_id !== accountId ||
-            (payload.messageNamespace &&
-              payload.messageNamespace !== namespace) ||
+            (payload.messageNamespace ||
+              payload.referenceNamespace ||
+              "onebot") !== namespace ||
             (payload.referenceNamespace &&
               payload.referenceNamespace !== namespace))
         )

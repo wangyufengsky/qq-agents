@@ -1,3 +1,4 @@
+import { attachmentUrl, resourceTransport } from "../core/qq-resources.mjs";
 import { draftReceiptHelp, inputReviewSchema } from "./input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
 import { createHash } from "node:crypto";
@@ -39,7 +40,7 @@ export const fileDefinitions = {
       .strict(),
   ],
   file_download: [
-    "下载公开 HTTP(S) 链接或自己已观察到的 QQ 文件附件到文件库，返回 fileId。url 与 eventId 二选一；开启权限后自主操作，无需逐项确认。不执行或解析文件。",
+    "下载公开 HTTP(S) 链接或自己已观察到的 QQ 文件附件到文件库，返回 fileId。url 与 eventId 二选一；开启权限后自主操作，无需逐项确认。不执行或解析文件。Milky 私聊文件需要同一来源的文件摘要，未匹配到时暂时无法下载。",
     z
       .object({
         url: z.string().url().max(8192).optional(),
@@ -80,7 +81,7 @@ export const fileDefinitions = {
       .strict(),
   ],
   qq_send_file: [
-    "将自己文件库中的 fileId 发送到绑定的当前会话。管理员开启后自主发送，无需逐项确认。只有网关文件回执成功才可报告已发送；未知结果不得换 requestId 重试。" +
+    "将自己文件库中的 fileId 发送到绑定的当前会话。管理员开启后自主发送，无需逐项确认。Milky 的文件号不能用来引用或撤回。只有网关文件回执成功才可报告已发送；未知结果不得换 requestId 重试。" +
       draftReceiptHelp,
     z
       .object({
@@ -360,28 +361,22 @@ export async function fileTool(runtime, ctx, tool, args) {
       ) {
         stream = async () => {
           active(runtime, ctx, permission);
-          const transport = runtime.transports.get(a.connectionId);
-          if (!transport?.connected) throw Error("QQ_NOT_CONNECTED");
-          return transport.downloadFile(fileId, options);
+          return resourceTransport(runtime, a.id, event).downloadFile(
+            fileId,
+            options,
+          );
         };
         refresh = async () => {
-          const transport = runtime.transports.get(a.connectionId);
-          if (!transport?.connected) throw Error("QQ_NOT_CONNECTED");
-          const group = event.conversation.startsWith("group:");
-          const result = await transport.call(
-            group ? "get_group_file_url" : "get_private_file_url",
-            {
-              file_id: fileId,
-              ...(group
-                ? {
-                    group_id: event.conversation.split(":")[1],
-                    busid: attachment.busid ?? 102,
-                  }
-                : {}),
-            },
+          active(runtime, ctx, permission);
+          const next = await attachmentUrl(
+            runtime,
+            a.id,
+            event,
+            attachment,
+            options.signal,
           );
-          if (!result?.url) throw Error("FILE_URL_UNAVAILABLE");
-          return result.url;
+          active(runtime, ctx, permission);
+          return next;
         };
       }
     }

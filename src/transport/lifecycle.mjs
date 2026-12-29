@@ -33,7 +33,7 @@ export class Lifecycle {
   }
   async start(config) {
     if (this.owned.has(config.id)) throw Error("PROCESS_ALREADY_MANAGED");
-    if (config.deployment === "external")
+    if (config.gateway === "milky" || config.deployment === "external")
       throw Error("EXTERNAL_PROCESS_NOT_MANAGED");
     if (config.deployment === "docker") {
       await this.inspectContainer(config);

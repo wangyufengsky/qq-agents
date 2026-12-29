@@ -314,7 +314,7 @@ test("the outage notice defaults off and older configurations still load", () =>
   const cfg = config(1);
   assert.deepEqual(cfg.agents[0].behavior.outageNotice, {
     enabled: false,
-    text: "{agent} 的 QQ 掉线了：{reason}。请到 NapCat 看一下。",
+    text: "{agent} 的 QQ 掉线了，{reason}。请检查对应的 QQ 实例。",
     recoveredText: "{agent} 的 QQ 已经恢复连接。",
     notifyRecovered: false,
     cooldownMs: 1800000,

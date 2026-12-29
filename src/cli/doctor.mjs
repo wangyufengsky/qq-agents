@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { validatePersistedConfig } from "../core/config.mjs";
 import { isPlaceholderConnection } from "../core/readiness.mjs";
 import { readLocalSecrets } from "../core/local-secrets.mjs";
-import { OneBot } from "../transport/onebot.mjs";
+import { createTransport } from "../transport/gateway.mjs";
 import { BackendRegistry } from "../backends/index.mjs";
 import { inspectDesktopDependencies } from "../home/desktop-dependency-installer.mjs";
 
@@ -262,33 +262,45 @@ export async function runDoctor({
   try {
     const used = new Set(config.agents.map((a) => a.connectionId));
     for (const c of config.connections.filter((c) => used.has(c.id))) {
+      const milky = c.gateway === "milky";
+      const label = (milky ? "milky:" : "onebot:") + c.id;
       try {
         const status = await withTimeout(
-          new OneBot(c, { fetchImpl }).status(),
+          createTransport(c, { fetchImpl }).status(),
           8000,
-          "ONEBOT_TIMEOUT",
+          milky ? "MILKY_TIMEOUT" : "ONEBOT_TIMEOUT",
         );
         add(
-          "onebot:" + c.id,
-          status.online ? "ok" : "warn",
-          `logged in as the configured account${status.online ? ", online" : ", but not online"}`,
+          label,
+          milky || status.online ? "ok" : "warn",
+          milky
+            ? String(status.implementation) +
+                " " +
+                status.implementationVersion +
+                ", Milky " +
+                status.protocolVersion +
+                ", account matches; QQ online and delivery not verified"
+            : `logged in as the configured account${status.online ? ", online" : ", but not online"}`,
         );
       } catch (error) {
         // The socket-level code (refused, unknown host) says more to an
         // installer than the generic outage code it is wrapped in.
-        const network =
-          error?.message === "ONEBOT_UNREACHABLE"
-            ? codeOf(error.cause)
-            : undefined;
+        const network = ["ONEBOT_UNREACHABLE", "MILKY_UNREACHABLE"].includes(
+          error?.message,
+        )
+          ? codeOf(error.cause)
+          : undefined;
         const code =
           network && network !== "CHECK_FAILED" ? network : codeOf(error);
         add(
-          "onebot:" + c.id,
+          label,
           "fail",
           code,
-          code === "ONEBOT_TOKEN_ENV_MISSING"
+          ["ONEBOT_TOKEN_ENV_MISSING", "MILKY_TOKEN_ENV_MISSING"].includes(code)
             ? `npm run setup -- secret ${c.tokenEnv}`
-            : onebotFix[code],
+            : milky
+              ? "请检查 LLBot 实例、Milky 插件版本、接口前缀、访问令牌和登录账号。"
+              : onebotFix[code],
         );
       }
     }

@@ -181,7 +181,7 @@ export const behaviorSchema = z
           .trim()
           .min(1)
           .max(200)
-          .default("{agent} 的 QQ 掉线了：{reason}。请到 NapCat 看一下。"),
+          .default("{agent} 的 QQ 掉线了，{reason}。请检查对应的 QQ 实例。"),
         recoveredText: z
           .string()
           .trim()

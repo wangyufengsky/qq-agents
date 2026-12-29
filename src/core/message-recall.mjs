@@ -34,7 +34,9 @@ export async function recallMessage(runtime, ctx, { requestId, messageRef }) {
     target.sender_id !== connection.accountId
   )
     throw Error("RECALL_NOT_OWN");
-  const targetRequestId = JSON.parse(target.payload).requestId;
+  const { requestId: targetRequestId, gatewayTime } = JSON.parse(
+    target.payload,
+  );
   const ledger =
     typeof targetRequestId === "string" ? mem.delivery(targetRequestId) : null;
   if (
@@ -71,7 +73,14 @@ export async function recallMessage(runtime, ctx, { requestId, messageRef }) {
       actionBudget.maxPerHour = policy.recallMaxPerHour;
       // Recheck inside the serialized delivery chain: queued work can expire,
       // or a concurrent request can already have attempted this exact target.
-      const elapsed = runtime.now() - Date.parse(ledger.updated_at);
+      // A late readback may confirm an older QQ delivery. Its reconciliation
+      // time must never extend the original window, even with clock skew.
+      const confirmedAt = Date.parse(ledger.updated_at);
+      const elapsed =
+        runtime.now() -
+        (Number.isSafeInteger(gatewayTime)
+          ? Math.min(confirmedAt, gatewayTime * 1000)
+          : confirmedAt);
       if (
         !Number.isFinite(elapsed) ||
         elapsed < 0 ||
@@ -87,6 +96,7 @@ export async function recallMessage(runtime, ctx, { requestId, messageRef }) {
       )
         throw Error("RECALL_ALREADY_ATTEMPTED");
     },
-    send: (/** @type {any} */ transport) => transport.recall(messageId),
+    send: (/** @type {any} */ transport) =>
+      transport.recall(messageId, ctx.conversation),
   });
 }

@@ -1,3 +1,5 @@
+import { refreshImage } from "../transport/operations.mjs";
+import { mediaUrl, resourceTransport } from "../core/qq-resources.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { imageAsset, resolveImage } from "../multimodal/image.mjs";
 import { mediaLimits } from "../multimodal/limits.mjs";
@@ -40,6 +42,7 @@ export function assertImageSource(runtime, ctx, value, eventId) {
       value.type === "message.received" || value.type === "message.sent"
         ? value.id
         : null,
+      value.type === "forward.node" ? value.payload?.rootEventId : null,
       value.eventId,
       value.sourceEventId,
       eventId,
@@ -47,6 +50,7 @@ export function assertImageSource(runtime, ctx, value, eventId) {
     ].filter(Boolean),
   );
   const recalled = new Set();
+  const parents = new Map();
   let independent = false;
   for (const id of ids) {
     boundary.assertId(id);
@@ -55,7 +59,12 @@ export function assertImageSource(runtime, ctx, value, eventId) {
       "SELECT * FROM events WHERE agent_id=? AND id=?",
     ).get(ctx.agentId, id);
     if (!row) continue;
-    boundary.assert(memory.transportEvent(row, ctx.conversation));
+    const source = memory.transportEvent(row, ctx.conversation);
+    boundary.assert(source);
+    if (source.type === "forward.node" && source.payload?.rootEventId) {
+      parents.set(id, source.payload.rootEventId);
+      ids.add(source.payload.rootEventId);
+    }
     if (
       row.status === "recalled" ||
       memory.recallAnnotation(id).recalled ||
@@ -70,9 +79,17 @@ export function assertImageSource(runtime, ctx, value, eventId) {
     )
       independent = true;
   }
+  for (const [node, parent] of parents)
+    if (recalled.has(parent)) recalled.add(node);
   // Recall withdraws one attachment receipt, while protected provenance
   // applies to the complete record above.
-  if (eventId ? recalled.has(eventId) : recalled.size && !independent)
+  if (
+    eventId
+      ? recalled.has(eventId) ||
+        (value.type === "forward.node" &&
+          recalled.has(value.payload?.rootEventId))
+      : recalled.size && !independent
+  )
     throw Error("IMAGE_SOURCE_RECALLED");
 }
 
@@ -140,6 +157,16 @@ export async function readEventImage(
       assertActive: () => runtime.assertActive(ctx),
       fallback: async (data, urlError) => {
         authorize(event);
+        if (data.resource_id) {
+          const url = await mediaUrl(runtime, a.id, event, data, signal);
+          authorize(event);
+          const asset = await resolveImage(
+            { kind: "image", url },
+            { signal, fetchBuffer: runtime.media.fetchBuffer },
+          );
+          authorize(event);
+          return asset.bytes;
+        }
         const file = data.file;
         if (
           !eligible() ||
@@ -149,7 +176,7 @@ export async function readEventImage(
           )
         )
           throw urlError;
-        const transport = runtime.transports.get(a.connectionId);
+        const transport = resourceTransport(runtime, a.id, event);
         if (!transport?.connected) throw Error("QQ_NOT_CONNECTED");
         let result;
         try {
@@ -168,10 +195,7 @@ export async function readEventImage(
             throw nativeFailure;
           let refreshed;
           try {
-            refreshed = await transport.call("get_image", { file }, 5000, {
-              maxBytes: 64 * 1024,
-              signal,
-            });
+            refreshed = await refreshImage(transport, file, signal);
           } catch {
             if (signal?.aborted) throw Error("ABORTED");
             throw nativeFailure;

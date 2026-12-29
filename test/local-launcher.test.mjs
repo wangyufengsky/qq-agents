@@ -638,3 +638,57 @@ test("missing or invalid native QQ never blocks a local launcher, failed models 
   assert.ok(!calls.includes("/api/pause"));
   assert.ok(!calls.includes("/api/connection"));
 });
+test("mixed start ignores retained NapCat profiles for Milky and never bypasses a pending takeover", async (t) => {
+  const root = temp(t),
+    calls = [];
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    if (req.url === "/api/connection") calls.push(JSON.parse(body));
+    res.end(
+      JSON.stringify(
+        req.url === "/api/status"
+          ? {
+              mode: "live",
+              agents: [],
+              connections: [
+                { id: "ready", connected: false },
+                { id: "held", connected: false, manualConnectRequired: true },
+                { id: "other", connected: true },
+              ],
+            }
+          : { ok: true },
+      ),
+    );
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  writeJson(path.join(root, "config.json"), {
+    port: server.address().port,
+    agents: [],
+    connections: [
+      { id: "ready", gateway: "milky", enabled: true },
+      { id: "held", gateway: "milky", enabled: true },
+      { id: "other", gateway: "onebot", enabled: true },
+    ],
+  });
+  // An invalid retired profile must neither block nor launch the new connection.
+  writeJson(path.join(root, "native-profiles.json"), {
+    profiles: [
+      { id: "ready", accountId: "invalid" },
+      { id: "held", accountId: "invalid" },
+    ],
+  });
+  fs.writeFileSync(path.join(root, "admin-token"), "fixture");
+  const { stdout } = await exec(process.execPath, [
+    "scripts/robots.mjs",
+    "start",
+    "--data",
+    root,
+    "--resume",
+  ]);
+  assert.equal(JSON.parse(stdout).warnings?.length ?? 0, 0);
+  assert.deepEqual(calls, [
+    { id: "ready", action: "connect", background: true },
+  ]);
+});

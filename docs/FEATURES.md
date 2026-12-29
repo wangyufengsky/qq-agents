@@ -116,7 +116,7 @@ GIF 原图最多 20 MiB，其他格式原图仍最多 8 MiB；图片文件同时
 
 ## 语音
 
-“语音库”按角色导入文件、列出与本机试听。管理台「语音」页先列这个角色的语音（名称、时长、编码和大小，长名称截断），点「导入语音」才展开导入表单。支持识别 WAV、MP3、Ogg、FLAC、M4A、AMR、SILK；默认最多 20 MiB、300 秒。常规音频由 FFprobe 实际解码检查时长；SILK 无解码器时保留为不透明附件、时长未知，不能声称听懂。音量与响度转换需要 FFmpeg，安装后可使用默认命令或在角色 `voice` 指定命令位置。
+“语音库”按角色导入文件、列出与本机试听。管理台「语音」页先列这个角色的语音（名称、时长、编码和大小，长名称截断），点「导入语音」才展开导入表单。支持识别 WAV、MP3、Ogg、FLAC、M4A、AMR、SILK；默认最多 20 MiB、300 秒。常规音频由 FFprobe 检查时长。[Milky 入站语音](MILKY.md)会在本机将 SILK 解码为 WAV。其他来源中无法测出时长的原始 SILK 保留为不透明附件，不能声称听懂。音量与响度转换需要 FFmpeg，安装后可使用默认命令或在角色 `voice` 指定命令位置。
 
 工具通过 `audioId` 读取/发送库内素材，不能传任意本机路径。来源语音只能从已观察消息读取。公开 URL 受 SSRF 和大小限制；原生 QQ 网关返回本机路径时，优先用该消息的文件引用调用 `get_record(out_format=wav)`，校验返回的 base64 音频、大小与时长。网关不提供音频字节时，管理员可在角色 `voice.localRoots` 明确列出音频缓存目录作为本机读取后备；默认空列表拒绝本机路径，规范化路径及符号链接不得逃出目录，模型无法设置这些目录。音频来源保留；跨会话回忆表达由机器人判断，向外部服务提交资料仍保留独立检查。发送字节由目标 OneBot/QQ 转码和接收，真实目标兼容性另验收。
 
@@ -127,7 +127,7 @@ DSH 的 MCP 结果可携带 audio block。当前 Codex 动态工具适配没有�
 默认关闭。管理员在「配置角色 → 语音转写」开启，并从此角色 AI 后端的外部工具白名单里选一个转写工具（`voice.asr`，字段见 [配置](CONFIGURATION.md#语音转写voiceasr)）后，**收到的语音会发给这个工具对应的 MCP 服务**；不开启、不选工具就不会外发。流程：
 
 1. 消息照常归档，正文仍是 `[record; 尚未识别内容]`，段落不改。转写在接收流程旁边进行，不阻塞后续消息。
-2. 用该消息的文件引用调用网关 `get_record(out_format=wav)` 取音频（与 `qq_voice_read` 同一路径，管理员的 `voice.localRoots` 仍是后备），登记到本角色语音库并记下来源消息。下载限时 30 秒；超过单条大小或时长上限、或时长无法测出（SILK 原文件）时不外发。
+2. Milky 按已观察消息的资源标识刷新地址，下载后在本地解码和检查。OneBot 用该消息的文件引用调用网关 `get_record(out_format=wav)` 取音频（与 `qq_voice_read` 同一路径，管理员的 `voice.localRoots` 仍是后备），登记到本角色语音库并记下来源消息。下载限时 30 秒；超过单条大小或时长上限、或时长无法测出（SILK 原文件）时不外发。
 3. 按管理员配置的参数名，把音频 base64 和 MIME（可省）连同固定附加参数交给转写工具，限时 `timeoutMs`。工具返回文字（或带 `text`/`transcript` 字段的 JSON）即为转写结果。
 4. 结果存为一条单独的 `voice.transcript` 记录，关联原消息，标注 `machine-transcription`。原消息保持原样；转写可被 `memory_search` 搜到，可用 `memory_read` 读取，`qq_voice_read` 也会附上它。
 
@@ -135,7 +135,7 @@ DSH 的 MCP 结果可携带 audio block。当前 Codex 动态工具适配没有�
 
 失败、超时、返回空白时保留原占位，只记一条诊断（`VOICE_TRANSCRIPTION_FAILED`/`_TIMEOUT`/`_EMPTY`，超限为 `AUDIO_TOO_LARGE`/`AUDIO_TOO_LONG`/`VOICE_TRANSCRIPTION_FORMAT_UNSUPPORTED`），不自动重试。角色或会话暂停、全局暂停、隔离模式时不下载也不外发，下载期间被暂停也不再外发；会话或实际音频带运维、私仓、他人空间或私密社交保护时拒绝音频外发（`VOICE_TRANSCRIPTION_DENIED`）；工具不在白名单（`EXTERNAL_TOOL_DISABLED`）或超过每小时上限（`VOICE_TRANSCRIPTION_BUDGET`，按进程计数，重启后清零）时也不外发。管理台记忆页展开语音消息时显示转写文字。
 
-没有采用 QQ/NapCat 自带的语音转文字：仓库的网关替身和 NapCat 文档里都没有可确认的转写接口。原生附件流（`download_file_stream`）拿到的是 QQ 原始 SILK，FFprobe 和常见转写服务都无法解码，因此也不作为下载路径。
+OneBot 路径没有采用 QQ/NapCat 自带的语音转文字：仓库的网关替身和 NapCat 文档里都没有可确认的转写接口。原生附件流（`download_file_stream`）拿到的是 QQ 原始 SILK，FFprobe 和常见转写服务都无法解码，因此也不作为下载路径。
 
 ## 视频观察
 

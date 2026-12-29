@@ -2,6 +2,8 @@
 
 `scripts/robots.mjs` 统一管理本项目桥接和已明确登记的 macOS 原生 QQ。无需启动旧桥接管理台，使用 DSH 桌面模式时仍需先启动桌面，使用 [DSH CLI](CONFIGURATION.md#dsh-cliacp) 时由桥接启动独立进程；Codex 使用数据目录下的独立 CLI 登录。此入口不会修改日常 Codex 登录、清空会话或启动 Docker。
 
+LLBot 实例由外部管理。[Milky 连接](MILKY.md)只由桥接连接或断开。原生清单只匹配 `gateway: "napcat"` 或省略该字段的旧连接，保留的回退资料不会授权拉起已迁移的原生实例。`--resume` 跳过待手动接管的连接。独立的系统登录项也需在正式迁移时逐个核对。
+
 ```sh
 node scripts/robots.mjs status --data /absolute/private/bridge-data
 node scripts/robots.mjs start --data /absolute/private/bridge-data --resume --open

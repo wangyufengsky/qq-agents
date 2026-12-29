@@ -1,3 +1,12 @@
+import {
+  groupMember,
+  poke,
+  voiceRecord,
+  stickerList,
+  collectSticker,
+  remarkSticker,
+} from "../transport/operations.mjs";
+import { mediaUrl, resourceTransport } from "../core/qq-resources.mjs";
 import { trackSocial } from "../core/social-protection.mjs";
 import { allowed } from "../core/config.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
@@ -6,7 +15,8 @@ import { z } from "zod";
 import { chatText } from "../memory/chat-word-mask.mjs";
 import { ownedEvent, readForward, forwardPayload } from "./forward.mjs";
 import { resolveImage } from "../multimodal/image.mjs";
-import { viewImage } from "./image-read.mjs";
+import { mediaLimits } from "../multimodal/limits.mjs";
+import { readEventImage, assertImageSource, viewImage } from "./image-read.mjs";
 import { modelScheduleSchema } from "./schedule-schema.mjs";
 import { draftReceiptHelp, inputReviewSchema } from "./input-review.mjs";
 import { sendDraftTool } from "./qq-drafts.mjs";
@@ -87,7 +97,7 @@ export const legacyDefinitions = {
     }),
   ],
   qq_voice_read: [
-    "语音库用 audioId，聊天附件用 eventId，两者必须选一个。附件可用 index 指定同条消息中的第几段语音，从 0 开始。转录以实际返回为准，转录文本按聊天屏蔽词显示。",
+    "语音库用 audioId，聊天附件用 eventId，两者必须选一个。附件可用 index 指定同条消息中的第几段语音，从 0 开始。Milky 的 SILK 附件在本机解码为 WAV，再按大小及时长检查。转录以实际返回为准，转录文本按聊天屏蔽词显示。",
     object({
       audioId: id.optional(),
       eventId: id.optional(),
@@ -133,7 +143,7 @@ export const legacyDefinitions = {
     }),
   ],
   qq_forward_send: [
-    "将自己的已观察记录作为合并转发发送；返回 eventId 可继续展开。保留来源署名，跨会话内容由你结合场景判断是否适合发送。",
+    "将自己的已观察记录作为合并转发发送；返回 eventId 可继续展开。保留来源署名，跨会话内容由你结合场景判断是否适合发送。Milky 支持文字、表情、图片和当前会话内的提及与引用。遇到无法完整转换的节点会停止，不会用旧网关序号代替来源。",
     object({
       requestId: id,
       eventIds: z.array(id).min(1).max(50),
@@ -173,7 +183,7 @@ export const legacyDefinitions = {
     }),
   ],
   qq_official_stickers: [
-    "读取本账号官方收藏表情，网关不支持时明确失败。",
+    "读取本账号官方收藏表情。Milky 返回临时列表编号，断线后需重新列出。网关不支持时明确失败。",
     object({
       offset: z.number().int().min(0).optional(),
       limit: z.number().int().min(1).max(50).optional(),
@@ -273,15 +283,23 @@ export async function legacyTool(runtime, ctx, name, args) {
     return r;
   }
   if (name === "qq_voice_read") {
+    const event = args.audioId
+      ? null
+      : ownedEvent(runtime, ctx, args.eventId, { transport: true });
     const m = args.audioId
       ? runtime.voices.metadata(a.id, args.audioId)
       : await runtime.voices.fromMessage(
           a.id,
-          ownedEvent(runtime, ctx, args.eventId, { transport: true }),
+          event,
           args.index || 0,
           a.voice,
           (params) =>
-            runtime.transports.get(a.connectionId).call("get_record", params),
+            voiceRecord(resourceTransport(runtime, a.id, event), params),
+          {
+            getUrl: (data) =>
+              mediaUrl(runtime, a.id, event, data, ctx.controller.signal),
+            signal: ctx.controller.signal,
+          },
         );
     recallBoundary(runtime, ctx).assert(m);
     taintMedia(ctx, m);
@@ -345,6 +363,29 @@ export async function legacyTool(runtime, ctx, name, args) {
       a,
       runtime.connection(a.connectionId),
     );
+    const milky = connection.gateway === "milky";
+    const attachments = [];
+    if (milky) {
+      for (const [i, node] of nodes.entries()) {
+        if (!Array.isArray(node.data.content))
+          throw Error("MILKY_UNSUPPORTED_SEGMENT");
+        for (const segment of node.data.content) {
+          if (!["text", "face", "at", "reply", "image"].includes(segment.type))
+            throw Error("MILKY_UNSUPPORTED_SEGMENT");
+          // A quoted seq and a mention only make sense in their original conversation.
+          if (
+            ["at", "reply"].includes(segment.type) &&
+            (events[i].conversation !== ctx.conversation ||
+              events[i].payload?.messageNamespace !==
+                connection.messageIdNamespace ||
+              (segment.type === "at" &&
+                (!ctx.conversation.startsWith("group:") ||
+                  segment.data.qq === "all")))
+          )
+            throw Error("MILKY_UNSUPPORTED_SEGMENT");
+        }
+      }
+    }
     const receipt = await runtime.deliver(ctx, {
       requestId: args.requestId,
       intent: { kind: "forward", eventIds: args.eventIds },
@@ -352,7 +393,49 @@ export async function legacyTool(runtime, ctx, name, args) {
       inputReview: args.inputReview,
       body: "[合并转发] " + events.length + " 条记录",
       metadata: { eventIds: args.eventIds, forwardSnapshot: snapshot },
-      send: (t) => t.sendForward(ctx.conversation, nodes),
+      ...(milky && {
+        // Resolve images under the same provenance checks as qq_image_read.
+        // Only this transient copy contains bytes, never the review or snapshot.
+        prepare: async () => {
+          const wire = structuredClone(nodes);
+          let bytes = 0;
+          for (const [i, node] of wire.entries()) {
+            let index = 0;
+            for (const segment of node.data.content) {
+              if (segment.type !== "image") continue;
+              const event = events[i];
+              resourceTransport(runtime, a.id, event);
+              const saved = await readEventImage(runtime, ctx, event, {
+                source: "image",
+                index: index++,
+              });
+              const meta = runtime.media.metadata(a.id, saved.id);
+              taintMedia(ctx, meta);
+              disclose(runtime, ctx);
+              attachments.push({ id: saved.id, event });
+              const asset = runtime.media.asset(a.id, saved.id);
+              bytes += asset.bytes.length;
+              if (bytes > mediaLimits.animationBytes)
+                throw Error("FORWARD_TOO_LARGE");
+              segment.data = {
+                sub_type: segment.data.sub_type,
+                file: "base64://" + asset.bytes.toString("base64"),
+              };
+            }
+          }
+          return wire;
+        },
+        validate: () => {
+          for (const { id, event } of attachments) {
+            resourceTransport(runtime, a.id, event);
+            const meta = runtime.media.metadata(a.id, id);
+            assertImageSource(runtime, ctx, meta, event.id);
+            taintMedia(ctx, meta);
+          }
+          disclose(runtime, ctx);
+        },
+      }),
+      send: (t, wire) => t.sendForward(ctx.conversation, wire ?? nodes),
     });
     const saved = runtime.memory
       .bind(a.id)
@@ -376,23 +459,16 @@ export async function legacyTool(runtime, ctx, name, args) {
       action: true,
       prepare: group
         ? async (t) => {
-            const member = await t.call("get_group_member_info", {
-              group_id: Number(ctx.conversation.split(":")[1]),
-              user_id: Number(userId),
-            });
+            const member = await groupMember(
+              t,
+              ctx.conversation.split(":")[1],
+              userId,
+            );
             if (String(member?.user_id) !== userId)
               throw Error("POKE_MEMBER_NOT_FOUND");
           }
         : undefined,
-      send: async (t) => {
-        await t.call(group ? "group_poke" : "send_poke", {
-          user_id: Number(userId),
-          ...(group
-            ? { group_id: Number(ctx.conversation.split(":")[1]) }
-            : {}),
-        });
-        return { confirmed: true };
-      },
+      send: (t) => poke(t, ctx.conversation, userId),
     });
   }
   if (name === "qq_schedule_create")
@@ -452,10 +528,7 @@ export async function legacyTool(runtime, ctx, name, args) {
     const t = runtime.transports.get(a.connectionId);
     if (!t?.connected) throw Error("QQ_NOT_CONNECTED");
     try {
-      const r = await t.call("get_group_member_info", {
-        group_id: Number(args.groupId),
-        user_id: Number(args.userId),
-      });
+      const r = await groupMember(t, args.groupId, args.userId);
       return {
         known: true,
         member: String(r?.user_id) === args.userId ? "yes" : "unknown",
@@ -469,7 +542,7 @@ export async function legacyTool(runtime, ctx, name, args) {
     const t = runtime.transports.get(a.connectionId);
     if (!t?.connected) throw Error("QQ_NOT_CONNECTED");
     if (name === "qq_official_stickers") {
-      const result = await t.call("fetch_custom_face", {});
+      const result = await stickerList(t);
       runtime.assertActive(ctx);
       const entries = (
         Array.isArray(result) ? result : result?.faces || result?.list || []
@@ -487,18 +560,22 @@ export async function legacyTool(runtime, ctx, name, args) {
                 remark: x.desc || "",
               },
         );
-      mem.setState("@official-stickers", { entries });
+      // Milky URLs are transient bearer links. Keep them in the live client
+      // only and expose opaque handles for the active list to the model.
+      const visible = t.stickers ? entries.map(({ id }) => ({ id })) : entries;
+      if (t.stickers) t.stickerEntries = entries;
+      else mem.setState("@official-stickers", { entries });
       const offset = args.offset || 0,
         limit = args.limit || 30;
       return {
-        items: entries.slice(offset, offset + limit),
+        items: visible.slice(offset, offset + limit),
         total: entries.length,
         nextOffset: offset + limit < entries.length ? offset + limit : null,
       };
     }
-    const entry = mem
-      .state("@official-stickers")
-      .entries?.find((x) => x.id === args.id);
+    const entry = (
+      t.stickers ? t.stickerEntries : mem.state("@official-stickers").entries
+    )?.find((x) => x.id === args.id);
     if (name === "qq_official_sticker_read") {
       if (!entry?.url) throw Error("STICKER_NOT_LISTED");
       const asset = await resolveImage(
@@ -532,12 +609,11 @@ export async function legacyTool(runtime, ctx, name, args) {
         intent: { kind: "official-collect", mediaId: args.mediaId },
         body: "[收藏官方表情]",
         action: true,
-        send: async (transport) => {
-          const result = await transport.call("add_custom_face", {
-            file: runtime.media.segment(a.id, args.mediaId).data.file,
-          });
-          return { confirmed: true, emojiId: result?.emoji_id };
-        },
+        send: (transport) =>
+          collectSticker(
+            transport,
+            runtime.media.segment(a.id, args.mediaId).data.file,
+          ),
       });
     }
     if (!entry) throw Error("STICKER_NOT_LISTED");
@@ -548,13 +624,7 @@ export async function legacyTool(runtime, ctx, name, args) {
       intent: { kind: "official-remark", ...args },
       body: "[修改表情备注] " + args.remark,
       action: true,
-      send: async (transport) => {
-        await transport.call("modify_custom_face", {
-          emoji_id: entry.id,
-          desc: args.remark,
-        });
-        return { confirmed: true };
-      },
+      send: (transport) => remarkSticker(transport, entry.id, args.remark),
     });
   }
   if (name === "ops_request_level")

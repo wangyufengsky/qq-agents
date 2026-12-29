@@ -28,6 +28,10 @@ export function deliveryPage(
       "SELECT request_id AS requestId,status,message_id AS messageId,created_at AS createdAt FROM deliveries WHERE agent_id=? AND conversation=? ORDER BY updated_at DESC,rowid DESC LIMIT 1",
     )
     .get(memory.agentId, conversation);
+  for (const row of [...items, latest]) {
+    if (row?.status === "unknown" && row.messageId != null)
+      Object.assign(row, memory.deliveryContentStatus(row.requestId));
+  }
   const nextOffset =
     offset + items.length < total ? offset + items.length : null;
   return {
@@ -47,7 +51,7 @@ export function deliveryPage(
         }
       : {}),
     notice:
-      "查询工具可向网关核对当前群的未决投递。verifyRequestId 可指定实际投递编号；结果未知的原请求禁止换编号重发。未知超过 60 秒后可回复之后的新来信，原草稿和相同内容仍受保护。",
+      "查询工具可核对当前会话的未决投递。verifyRequestId 可指定实际投递编号。已有序号但结果未知时，内容可能只送达一部分，禁止重发。未知超过 60 秒后可回复之后的新来信，原草稿和相同内容仍受保护。",
   };
 }
 

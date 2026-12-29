@@ -39,7 +39,7 @@ const endBatch = (state) => {
   delete state.wakeBatchAt;
   delete state.wakeBatchSenders;
 };
-function discardWakes(state) {
+export function discardWakes(state) {
   state.pendingWakes = [];
   delete state.rhythmDeferredUntil;
   delete state.roleRestDeferred;

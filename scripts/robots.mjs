@@ -51,12 +51,15 @@ function nativeProfiles() {
   try {
     entries = fs.existsSync(nativeFile) ? readJson(nativeFile).profiles : [];
     if (!Array.isArray(entries)) throw Error("INVALID_NATIVE_PROFILE");
-    const selected =
-      command === "qq-stop" || command === "status"
-        ? entries
-        : entries.filter((p) =>
-            connections.some((c) => c.enabled && c.id === p.id),
-          );
+    // A retained rollback profile never authorizes touching a migrated account.
+    const selected = entries.filter((p) =>
+      connections.some(
+        (c) =>
+          (c.gateway ?? "napcat") === "napcat" &&
+          c.id === p?.id &&
+          (command === "qq-stop" || command === "status" || c.enabled),
+      ),
+    );
     const manager = new NativeQQ(selected);
     for (const p of manager.profiles) {
       const c = connections.find((c) => c.id === p.id);
@@ -76,7 +79,10 @@ function nativeProfiles() {
     if (command === "qq-stop") throw error;
     warn(null, error);
     for (const c of connections)
-      if (!Array.isArray(entries) || entries.some((p) => p?.id === c.id))
+      if (
+        (c.gateway ?? "napcat") === "napcat" &&
+        (!Array.isArray(entries) || entries.some((p) => p?.id === c.id))
+      )
         unavailable.add(c.id);
     return new NativeQQ([]);
   }
@@ -144,8 +150,16 @@ async function connectAndResume() {
       try {
         if (current.connections.some((x) => x.id === c.id && x.connected))
           return;
-        await native.start([c.id]);
-        await native.waitReady([c.id]);
+        if (
+          current.connections.some(
+            (x) => x.id === c.id && x.manualConnectRequired,
+          )
+        )
+          return;
+        if ((c.gateway ?? "napcat") === "napcat") {
+          await native.start([c.id]);
+          await native.waitReady([c.id]);
+        }
         await api("connection", {
           id: c.id,
           action: "connect",

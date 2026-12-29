@@ -132,7 +132,7 @@ export async function react(runtime, ctx, args) {
         if (attempted) throw Error("REACT_ALREADY_ATTEMPTED");
       },
       send: (/** @type {any} */ transport) =>
-        transport.react(target.messageId, face.id),
+        transport.react(target.messageId, face.id, ctx.conversation),
     });
   } catch (error) {
     if (

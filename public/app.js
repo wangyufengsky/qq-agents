@@ -186,6 +186,20 @@ async function api(url, data, method, signal, request = fetch) {
         CONFIG_SAVE_FAILED:
           "配置保存失败，当前配置和回合保持原状。请检查最近错误中的磁盘诊断。",
         CONFIG_CONFLICT: "配置已变化，请刷新页面后重新核对修改。",
+        QQ_GATEWAY_CHANGE_INVALID:
+          "每次只切换一条连接，保留原账号、启用状态、角色及权限，并为新协议使用独立的消息编号空间。",
+        QQ_BASELINE_REQUIRED:
+          "请先用 input-state-preflight 核对输入范围，原连接保持不变。",
+        QQ_GATEWAY_BUSY: "该连接还有工作或诊断未结束，请稍后重试。",
+        QQ_TAKEOVER_REQUIRED: "请先核对登录归属，再手动连接。",
+        MILKY_TOKEN_ENV_MISSING:
+          "未找到 Milky 访问令牌，请核对环境变量名和本地密钥配置。",
+        MILKY_AUTH_FAILED: "Milky 鉴权失败，请核对对应实例的接口令牌。",
+        MILKY_CONTENT_PARTIAL:
+          "已确认有部分内容送达，请核对 QQ 中的实际消息。不能将它标为未发送。",
+        MILKY_UNREACHABLE: "无法连接 Milky，请核对插件监听地址和端口。",
+        MILKY_VERSION_UNSUPPORTED: "当前连接需要 Milky 1.3，请检查插件版本。",
+        MILKY_WS_ERROR: "Milky 事件通道连接失败，请检查插件和路径前缀。",
         FILE_NOT_TEXT: "此文件不支持在线文本阅读，请下载到本机查看。",
         WORKSPACE_PATH_DENIED:
           "目录或文件路径不被允许（禁止越界、符号链接、.git 及敏感凭据文件）。",
@@ -1234,20 +1248,71 @@ async function renderUnresolved() {
   unresolved = pages.flatMap((page) =>
     page.items.map((item) => ({ ...item, agentId: page.agentId })),
   );
-  box.innerHTML =
-    unresolved
-      .map(
-        (d, i) =>
-          `<div class="record"><strong>${esc(find("agents", d.agentId)?.name || d.agentId)} → ${esc(d.conversation)}</strong><p>${esc(d.preview || (d.mediaId ? "[媒体]" : "[无文字内容]"))}</p><p class="hint mono">${esc(d.requestId)} · ${esc(new Date(d.createdAt).toLocaleString())}</p><button data-reconcile="sent" data-index="${i}">已在 QQ 中看到</button><button class="ghost" data-reconcile="failed" data-index="${i}">确认未发出</button></div>`,
-      )
-      .join("") +
-    pages
-      .filter((page) => page.total > page.items.length)
-      .map(
-        (page) =>
-          `<p class="hint">${esc(find("agents", page.agentId)?.name || page.agentId)} 另有 ${page.total - page.items.length} 条，处理后刷新查看。</p>`,
-      )
-      .join("");
+  const evidence = (d) => {
+    if (d.reason === "MILKY_CONTENT_PARTIAL") {
+      const names = {
+        image: "图片",
+        text: "文字",
+        record: "语音",
+        video: "视频",
+        face: "表情",
+        at: "提及",
+        reply: "引用",
+        forward: "合并转发",
+      };
+      const parts = (d.missing || [])
+        .map((part) => names[part] || part)
+        .join("、");
+      return `消息序号 ${d.messageId} 已发出部分内容${parts ? "，缺少" + parts : ""}。请核对完整内容，不要重发。`;
+    }
+    return d.reason === "MILKY_CONTENT_UNVERIFIED"
+      ? `消息序号 ${d.messageId} 的内容仍待核对，不要重发。`
+      : "";
+  };
+  const node = (tag, text, css = "") => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    if (css) el.className = css;
+    return el;
+  };
+  const records = unresolved.map((d, index) => {
+    const record = node("div", "", "record");
+    const button = (reconcile, label, css) => {
+      const el = node("button", label, css);
+      el.type = "button";
+      el.dataset.index = String(index);
+      el.dataset.reconcile = reconcile;
+      return el;
+    };
+    record.append(
+      node(
+        "strong",
+        `${find("agents", d.agentId)?.name || d.agentId} → ${d.conversation}`,
+      ),
+      node("p", d.preview || (d.mediaId ? "[媒体]" : "[无文字内容]")),
+      node(
+        "p",
+        `${d.requestId} · ${new Date(d.createdAt).toLocaleString()}`,
+        "hint mono",
+      ),
+    );
+    const note = evidence(d);
+    if (note) record.append(node("p", note, "hint"));
+    record.append(button("sent", note ? "已核对完整内容" : "已在 QQ 中看到"));
+    if (d.reason !== "MILKY_CONTENT_PARTIAL")
+      record.append(button("failed", "确认未发出", "ghost"));
+    return record;
+  });
+  for (const page of pages)
+    if (page.total > page.items.length)
+      records.push(
+        node(
+          "p",
+          `${find("agents", page.agentId)?.name || page.agentId} 另有 ${page.total - page.items.length} 条，处理后刷新查看。`,
+          "hint",
+        ),
+      );
+  box.replaceChildren(...records);
   box.querySelectorAll("[data-reconcile]").forEach(
     (b) =>
       (b.onclick = () =>
@@ -1257,7 +1322,7 @@ async function renderUnresolved() {
           if (
             !confirm(
               sent
-                ? "确认这条消息已出现在 QQ 中？标记后不会重发。"
+                ? "确认这条消息的全部内容都已出现在 QQ 中？标记后不会重发。"
                 : "确认这条消息没有发出？标记后同一请求仍不会自动重发，角色可在之后的回合重新决定是否发送。",
             )
           )
@@ -1313,7 +1378,7 @@ function agentCard(a) {
   ]);
   return `<article class="card"><div class="row"><div class="identity"><span class="avatar">${esc(avatarChar(a.name))}</span><div><h3>${esc(a.name)}</h3><span class="hint mono">${esc(a.id)}</span></div></div>${tag(a.paused ? "已暂停" : status.globalPaused ? "全局暂停" : "允许参与", a.paused ? "off" : status.globalPaused ? "warn" : "live")}</div><dl class="agent-meta"><dt>QQ 账号</dt><dd>${esc(c?.label || "未绑定 QQ")}</dd><dt>后端 / 模型</dt><dd>${esc(b?.label)} / <span class="mono">${esc(a.model || b?.model || "后端默认")}</span></dd><dt>后端连接</dt><dd>${esc(backendLabels[status.backends?.find((x) => x.id === a.backendId)?.state] || "尚未检测")}</dd>${s?.rhythm?.state !== "disabled" && s?.rhythm ? `<dt>作息</dt><dd>${esc(s.rhythm.label)}</dd>` : ""}<dt>参与率</dt><dd>${Math.round(a.wake.participation * 100)}%${meter(a.wake.participation)}</dd><dt>来源范围</dt><dd>${allowedGroupIds(a).length} 个群 · ${a.allow.users.length} 位私聊对象</dd></dl>${blockersMarkup(s)}${s?.error ? `<p class="hint">${esc(s.error)}</p>` : ""}<div class="card-actions"><button data-do="role" data-id="${esc(a.id)}">${icon("pulse", "sm")}查看动态</button><button data-do="edit-agent" data-id="${esc(a.id)}">${icon("settings", "sm")}配置角色</button><button class="ghost" data-do="toggle" data-id="${esc(a.id)}" ${disabledAttr(toggleOff)}>${icon(a.paused ? "play" : "pause", "sm")}${a.paused ? "解除角色暂停" : "暂停角色"}</button></div>${disabledHints(toggleOff)}</article>`;
 }
-const recoveryText = (r) => {
+const recoveryText = (r, gateway = "NapCat") => {
   if (!r) return "";
   const at = (t) => new Date(t).toLocaleTimeString();
   const gap = r.lastGap
@@ -1322,7 +1387,7 @@ const recoveryText = (r) => {
   // QQ logged out behind a live gateway: reconnecting cannot log it back in.
   const offline = r.error === "QQ_OFFLINE" || r.attemptError === "QQ_OFFLINE";
   const cause = offline
-    ? "QQ 账号已离线（被其他设备顶下线、登录过期或风控），需要在 NapCat 重新登录"
+    ? `QQ 账号已离线（被其他设备顶下线、登录过期或风控），需要在 ${gateway} 重新登录`
     : "连接中断";
   if (r.state === "retrying")
     return `${cause}，自动重连等待中：已尝试 ${r.attempts}/${r.maxAttempts} 次，下次约 ${at(r.nextRetryAt)}。`;
@@ -1332,7 +1397,7 @@ const recoveryText = (r) => {
     return r.error === "QQ_ACCOUNT_MISMATCH"
       ? "自动重连已停止（登录账号不匹配），请检查实例后手动连接。"
       : offline
-        ? "自动重连已停止：QQ 账号仍未登录。在 NapCat 重新登录后手动连接。"
+        ? `自动重连已停止，QQ 账号仍未登录。在 ${gateway} 重新登录后手动连接。`
         : "自动重连已停止（多次失败），请检查实例后手动连接。";
   if (r.state === "stopped") return "自动重连已关闭或连接已停用，请手动连接。";
   return (
@@ -1364,15 +1429,32 @@ function connectionCard(c) {
     [!c.enabled, "connectionDisabled"],
   ]);
   const state = s?.connected
-    ? tag("已连接", "live")
+    ? tag(c.gateway === "milky" ? "已接管" : "已连接", "live")
     : c.enabled
       ? tag("未连接", "off")
       : tag("未启用");
+  const milky = c.gateway === "milky";
+  const info = s?.gatewayInfo;
+  const at = (value) => (value ? new Date(value).toLocaleString() : "尚未验证");
+  const details = milky
+    ? `<details><summary>账号、投递与受限能力</summary>
+    <dl class="link-meta">${linkRow("网关", info ? info.implementation + " " + info.implementationVersion + " · Milky " + info.protocolVersion : "尚未验证")}
+    ${linkRow("登录账号", info?.accountMatches ? "匹配" : s?.error === "QQ_ACCOUNT_MISMATCH" ? "不匹配" : "尚未验证")}
+    ${linkRow("事件通道", s?.connected ? "已连" : "未连接")}
+    ${linkRow("最后事件", at(s?.lastEventAt))}
+    ${linkRow("确认投递", at(s?.lastConfirmedAt))}</dl>
+    <p class="hint">账号匹配和事件通道连通无法证明 QQ 在线。私聊限好友，贴表情限群聊。QQ 空间、输入提示、官方表情收藏和备注暂不可用。可继续用本地素材。</p></details>`
+    : "";
+  const actionHint = s?.manualConnectRequired
+    ? s.routeState === "QQ_OFFLINE"
+      ? "QQ 已离线，请在 LLBot 登录后手动连接。"
+      : "请确认原实例已停止、目标登录归属正确，再手动连接。"
+    : s?.error || "连接前核对实际登录账号，不匹配时拒绝接入。";
   const reconnect =
     c.recovery?.autoReconnect === false
       ? "关闭"
       : `开启 · 最多 ${c.recovery?.maxAttempts ?? 8} 次`;
-  return `<article class="card link-card">${linkHead("link", c.label, c.id, state)}<dl class="link-meta">${linkRow("QQ 账号", c.accountId, "mono")}${linkRow("部署方式", deploymentLabels[c.deployment] || c.deployment)}${linkRow("OneBot HTTP", c.httpUrl, "mono")}${linkRow("WebSocket", c.wsUrl, "mono")}${linkRow("自动重连", reconnect)}</dl><div class="link-notes">${linkNote(s?.error || "连接前核对实际登录账号，不匹配时拒绝接入。", !!s?.error)}${linkNote(recoveryText(s?.recovery), ["retrying", "reconnecting", "exhausted"].includes(s?.recovery?.state))}</div><div class="card-actions link-actions"><div><button data-do="edit-connection" data-id="${esc(c.id)}">${icon("settings", "sm")}编辑</button><button class="ghost" data-do="connect" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.connected ? "断开 QQ" : "连接 QQ"}</button>${c.deployment !== "external" ? `<button class="ghost" data-do="process" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.process?.managed ? "停止 QQ 进程" : "启动 QQ 进程"}</button>` : ""}</div></div>${disabledHints(off)}</article>`;
+  return `<article class="card link-card">${linkHead("link", c.label, c.id, state)}<dl class="link-meta">${linkRow("QQ 账号", c.accountId, "mono")}${linkRow("部署方式", deploymentLabels[c.deployment] || c.deployment)}${linkRow(milky ? "Milky HTTP" : "OneBot HTTP", c.httpUrl, "mono")}${milky ? linkRow("事件通道", s?.connected ? "WebSocket 已连" : "未连接") : linkRow("WebSocket", c.wsUrl, "mono")}${linkRow("自动重连", reconnect)}</dl><div class="link-notes">${linkNote(actionHint, !!s?.error || s?.manualConnectRequired)}${linkNote(recoveryText(s?.recovery, milky ? "LLBot" : "NapCat"), ["retrying", "reconnecting", "exhausted"].includes(s?.recovery?.state))}</div>${details}<div class="card-actions link-actions"><div><button data-do="edit-connection" data-id="${esc(c.id)}">${icon("settings", "sm")}编辑</button><button class="ghost" data-do="connect" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.connected ? "断开 QQ" : "连接 QQ"}</button>${milky ? `<button class="ghost" data-do="observe-connection" data-id="${esc(c.id)}" ${status.mode === "isolated" ? "disabled" : ""}>仅观察</button>` : ""}${c.deployment !== "external" ? `<button class="ghost" data-do="process" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.process?.managed ? "停止 QQ 进程" : "启动 QQ 进程"}</button>` : ""}</div></div>${disabledHints(off)}</article>`;
 }
 const backendBusy = new Set();
 const backendLabels = {
@@ -1786,6 +1868,13 @@ async function operate(kind, id) {
       `<p class="hint">${catalog.models.length} 个模型；编辑后端时可以从中选择模型和思考强度。</p>${modelCatalogMarkup(catalog)}<details><summary>原始数据</summary><pre class="mono">${esc(JSON.stringify(r.models, null, 2))}</pre></details>`;
     $("#edit-form footer").hidden = true;
     $("#editor").showModal();
+    return;
+  }
+  if (kind === "observe-connection") {
+    const result = await api("/api/connection", { action: "observe", id });
+    notice(
+      `仅观察完成。${result.implementation} ${result.implementationVersion} · Milky ${result.protocolVersion}，账号匹配，事件通道已验证并关闭。未归档消息，未验证投递。`,
+    );
     return;
   }
   if (kind === "connect") {
@@ -2293,6 +2382,24 @@ function openEditor(type, id) {
 // are sent exactly as before; they only show while they apply.
 const linkFor = (types, html) =>
   `<div class="for-type" data-for="${types}">${html}</div>`;
+function milkyDefaults() {
+  const used = config.connections;
+  let index = 0;
+  while (true) {
+    const tokenEnv =
+      "QQ_AGENTS_MILKY_" +
+      (index < 26 ? String.fromCharCode(65 + index) : String(index + 1));
+    const httpUrl = "http://127.0.0.1:" + (3010 + index);
+    if (
+      !used.some(
+        (c) =>
+          c.tokenEnv === tokenEnv || c.httpUrl.replace(/\/+$/, "") === httpUrl,
+      )
+    )
+      return { tokenEnv, httpUrl };
+    index++;
+  }
+}
 // The connection form: a new one starts from the usual local addresses and
 // token variable; an existing one shows exactly what is stored, so saving it
 // untouched writes it back unchanged.
@@ -2311,6 +2418,12 @@ function connectionForm(row, id, html) {
       row.accountId,
       'required pattern="[0-9]+" inputmode="numeric" placeholder="例如 123456789"',
     ) +
+    select("gateway", "QQ 网关", row.gateway || (id ? "napcat" : "milky"), [
+      ["milky", "LLBot · Milky（推荐）"],
+      ["napcat", "NapCat · OneBot 11"],
+      ["onebot", "其他 OneBot 11"],
+    ]) +
+    `<p class="hint wide" data-milky-hint>Milky 只填 HTTP 根地址，可含路径前缀。事件地址自动生成。填写 Milky 访问令牌的变量名，LLBot 登录凭据留在 LLBot。切换前请先核对输入基线并停止旧实例。</p>` +
     select("deployment", "部署方式", row.deployment || "external", [
       ["external", "已有外部实例"],
       ["native", "原生 NapCat"],
@@ -2327,8 +2440,8 @@ function connectionForm(row, id, html) {
     ) +
     input(
       "httpUrl",
-      "OneBot HTTP 地址",
-      row.httpUrl || "http://127.0.0.1:23010",
+      "网关 HTTP 地址",
+      row.httpUrl || milkyDefaults().httpUrl,
       'required placeholder="例如 http://127.0.0.1:3000"',
     ) +
     input(
@@ -2340,8 +2453,10 @@ function connectionForm(row, id, html) {
     input(
       "tokenEnv",
       "访问令牌的环境变量名",
-      id ? row.tokenEnv || "" : "QQ_UNIFIED_ONEBOT_A",
-      'placeholder="例如 QQ_UNIFIED_ONEBOT_A；不用令牌时留空"',
+      id ? row.tokenEnv || "" : milkyDefaults().tokenEnv,
+      id && row.gateway !== "milky"
+        ? 'placeholder="例如 QQ_UNIFIED_ONEBOT_A；不用令牌时留空"'
+        : 'placeholder="例如 QQ_AGENTS_MILKY_A"',
     ) +
     check("enabled", "启用此连接配置", row.enabled) +
     linkFor(
@@ -2371,7 +2486,7 @@ function connectionForm(row, id, html) {
       "允许 Docker 服务名或内网地址（如 http://napcat:3000；令牌会以明文经过容器网络）",
       row.allowPrivateNetwork,
     );
-  return `<div class="form-grid">${main}</div>${advanced("自动重连、NapCat 管理地址与内网", rare)}`;
+  return `<div class="form-grid">${main}</div>${advanced("自动重连、管理地址与内网", rare)}`;
 }
 // Thinking effort levels each adapter takes. DSH and Codex name the levels
 // each model supports in their model catalog, which replaces these once read;
@@ -2669,6 +2784,44 @@ function bindLinkForm(root, type) {
   };
   pick.addEventListener("change", show);
   show();
+  if (type === "connections") {
+    const field = (name) => root.querySelector('[name="' + name + '"]');
+    const gateway = field("gateway");
+    if (!gateway) return;
+    const protocol = (changed = false) => {
+      const milky = gateway.value === "milky";
+      const old = editing.row;
+      const same = (old.gateway === "milky") === milky;
+      if (changed) {
+        field("httpUrl").value =
+          same && old.httpUrl
+            ? old.httpUrl
+            : milky
+              ? milkyDefaults().httpUrl
+              : "http://127.0.0.1:23010";
+        field("tokenEnv").value =
+          same && editing.id
+            ? old.tokenEnv || ""
+            : milky
+              ? milkyDefaults().tokenEnv
+              : "QQ_UNIFIED_ONEBOT_A";
+        pick.value = same && old.deployment ? old.deployment : "external";
+      }
+      for (const control of [pick, field("wsUrl"), field("webUrl")]) {
+        control.closest("label").hidden = milky;
+        control.disabled = milky;
+      }
+      field("tokenEnv").required = milky;
+      field("tokenEnv").placeholder = milky
+        ? "例如 QQ_AGENTS_MILKY_A"
+        : "例如 QQ_UNIFIED_ONEBOT_A；不用令牌时留空";
+      root.querySelector("[data-milky-hint]").hidden = !milky;
+      show();
+    };
+    gateway.addEventListener("change", () => protocol(true));
+    protocol();
+    return;
+  }
   if (type !== "backends") return;
   const snapshot = editing,
     id = snapshot.id,
@@ -2932,14 +3085,19 @@ $("#edit-form").onsubmit = (e) => {
       let row = { ...editing.row, id: get("id") };
       if (editing.type === "agents")
         ({ row, githubCredential } = agentForm.parse(f, editing.row));
-      else if (editing.type === "connections")
+      else if (editing.type === "connections") {
+        const gateway = get("gateway") || row.gateway || "napcat";
+        const milky = gateway === "milky";
+        const changing = editing.id && (row.gateway === "milky") !== milky;
         row = {
           id: row.id,
-          // Fields without a form control must survive an edit unchanged.
-          ...(row.messageIdNamespace
-            ? { messageIdNamespace: row.messageIdNamespace }
-            : {}),
-          ...(row.gateway ? { gateway: row.gateway } : {}),
+          gateway,
+          messageIdNamespace:
+            !changing && row.messageIdNamespace
+              ? row.messageIdNamespace
+              : milky
+                ? "milky"
+                : "onebot",
           recovery: {
             ...row.recovery,
             autoReconnect: f.has("autoReconnect"),
@@ -2947,21 +3105,55 @@ $("#edit-form").onsubmit = (e) => {
           },
           label: get("label"),
           accountId: get("accountId"),
-          deployment: get("deployment"),
+          deployment: milky ? "external" : get("deployment"),
           httpUrl: get("httpUrl"),
-          wsUrl: get("wsUrl"),
+          ...(!milky && { wsUrl: get("wsUrl") }),
           ...(get("tokenEnv") ? { tokenEnv: get("tokenEnv") } : {}),
-          ...(get("webUrl") ? { webUrl: get("webUrl") } : {}),
+          ...(!milky && get("webUrl") ? { webUrl: get("webUrl") } : {}),
           ...(f.has("allowPrivateNetwork")
             ? { allowPrivateNetwork: true }
             : {}),
           enabled: f.has("enabled"),
-          ...(get("container") ? { container: get("container") } : {}),
-          ...(get("process").trim()
+          ...(!milky && get("container")
+            ? { container: get("container") }
+            : {}),
+          ...(!milky && get("process").trim()
             ? { process: JSON.parse(get("process")) }
             : {}),
         };
-      else
+        if (changing) {
+          const proposed = {
+            ...next,
+            connections: next.connections.map((c) =>
+              c.id === editing.id ? row : c,
+            ),
+          };
+          const preview = await api("/api/connection", {
+            action: "preview",
+            revision,
+            config: proposed,
+          });
+          const count = (key) =>
+            preview.scopes.reduce((sum, s) => sum + Number(s[key] || 0), 0);
+          const pending = preview.scopes.reduce(
+            (n, s) => n + s.source.versions.unprocessed,
+            0,
+          );
+          const summary = `${preview.from} → ${preview.to}，${preview.scopes.length} 个聊天范围。待核准基线 ${count("needsConfirmation")}，未处理输入 ${pending}，待唤醒 ${count("pendingWakes")}，草稿 ${count("openDrafts")}，未确认投递 ${count("unknownDeliveries")}，需检查好友关系 ${count("requiresFriendCheck")}。`;
+          if (count("needsConfirmation"))
+            throw Error(
+              summary +
+                "请先使用 input-state-preflight 预览并在停桥后核准。原路由保持不变。",
+            );
+          if (
+            !confirm(
+              summary +
+                "保存将等当前 QQ 工作结束后停止旧连接。核对实例归属后再手动接管。继续保存吗？",
+            )
+          )
+            return;
+        }
+      } else
         row = {
           ...row,
           id: row.id,

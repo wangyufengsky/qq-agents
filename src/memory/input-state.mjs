@@ -12,7 +12,7 @@ export const INPUT_EVENT_KINDS =
 /** @typedef {{id:string,agent_id:string,connection_id:string,conversation:string,kind:string,origin:string,direction:string,status:string,sender_id:string|null,message_id:string|null,body:string,payload:string,seq:number}} EventRow */
 /** @typedef {EventRow & {legacy_version?:string,legacy_gap?:number,dirty_id?:string}} DirtyEvent */
 /** @typedef {EventRow & {version:string,revision:number}} InputRow */
-/** @typedef {{scope:string,revision:number,closed_through:number,processed_through:number,history_required:number}} ScopeRow */
+/** @typedef {{scope:string,revision:number,closed_through:number,processed_through:number,history_required:number,migration_digest?:string|null}} ScopeRow */
 /** @typedef {{closed_through:number|null,processed_through:number,historical_through:number,source:string,confirmed_scope:string|null}} LegacyRow */
 /** @typedef {{id:string,version:string,seq:number,request_seen:number}} VersionRow */
 /** @typedef {{id:string,version:string}} Ref */
@@ -42,7 +42,11 @@ export function semanticInputVersion(row) {
           ? data?.qq
           : type === "reply" || type === "face" || type === "forward"
             ? data?.id
-            : (data?.file_id ?? data?.file ?? data?.id ?? data?.url),
+            : (data?.file_id ??
+              data?.file ??
+              data?.id ??
+              data?.url ??
+              data?.resource_id),
     ],
   );
   const raw = payload.raw;
@@ -148,7 +152,7 @@ export function initializeInputTables(db) {
       scope TEXT PRIMARY KEY, agent_id TEXT NOT NULL, conversation TEXT NOT NULL,
       revision INTEGER NOT NULL DEFAULT 0,
       closed_through INTEGER NOT NULL, processed_through INTEGER NOT NULL,
-      history_required INTEGER NOT NULL
+      history_required INTEGER NOT NULL, migration_digest TEXT
     );
     CREATE INDEX IF NOT EXISTS input_scopes_chat ON input_scopes(agent_id,conversation);
     CREATE TABLE IF NOT EXISTS input_versions(
@@ -196,6 +200,41 @@ export function initializeInputTables(db) {
         AND json_extract(payload,'$.sourceEventId')=OLD.id;
     END;
   `);
+}
+
+// Existing installations can already be beyond the original input schema.
+// This additive column never changes a legacy disposition or its scope.
+/** @param {DB} db */
+export function initializeRouteEvidence(db) {
+  if (
+    !db
+      .prepare("PRAGMA table_info(input_scopes)")
+      .all()
+      .some((column) => column.name === "migration_digest")
+  )
+    db.exec("ALTER TABLE input_scopes ADD COLUMN migration_digest TEXT");
+  // This is local startup state, never an authority imported from a role archive.
+  db.exec(`CREATE TABLE IF NOT EXISTS qq_gateway_routes(
+    connection_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, gateway TEXT NOT NULL,
+    namespace TEXT NOT NULL, phase TEXT NOT NULL, previous_seq INTEGER NOT NULL,
+    switched_at INTEGER NOT NULL, activated_at INTEGER
+  )`);
+}
+
+/** @param {DB} db @param {string} key @param {LegacyRow|undefined} legacy */
+export function baselineRequired(db, key, legacy) {
+  const current = scopeState(db, key);
+  if (current?.history_required) return true;
+  if (
+    current?.migration_digest &&
+    /^[a-f0-9]{64}$/.test(current.migration_digest)
+  )
+    return false;
+  return (
+    !!legacy &&
+    (legacy.closed_through === null ||
+      (legacy.confirmed_scope !== null && legacy.confirmed_scope !== key))
+  );
 }
 
 /** @param {DB} db @param {string|null} [agentId] @param {"local"|"import"} [source] */
@@ -341,7 +380,7 @@ function change(db, scope, row, id, history) {
   );
 }
 
-/** @param {{db:DB,store:MemoryStore}} memory @param {string} scope */
+/** @param {{db:DB,store?:MemoryStore}} memory @param {string} scope */
 export function refreshInput(memory, scope) {
   const db = memory.db;
   const parts = JSON.parse(scope);
@@ -440,6 +479,7 @@ export function refreshInput(memory, scope) {
     db,
     "SELECT 1 FROM input_dirty WHERE agent_id=? AND conversation=? LIMIT 1",
   ).get(agentId, conversation);
+  if (!memory.store) throw Error("INPUT_BASELINE_TRANSACTION_REQUIRED");
   const current = state && !dirty ? state : memory.store.transaction(refresh);
   if (!current) throw Error("INPUT_SCOPE_MISSING");
   return current;
@@ -598,22 +638,37 @@ export function confirmInputBaseline(
     !/^[a-f0-9]{64}$/.test(manifestDigest)
   )
     throw Error("INPUT_BASELINE_CHANGED");
-  prepare(
-    db,
-    `
+  // A second, explicitly approved namespace must not displace the original
+  // binding. Build its own version index, including any historical gaps.
+  if (
+    prior.confirmed_scope &&
+    prior.confirmed_scope !== scope &&
+    prior.closed_through !== null
+  ) {
+    if (scopeState(db, scope)?.migration_digest)
+      throw Error("INPUT_BASELINE_CHANGED");
+    refreshInput({ db }, scope);
+    prepare(db, "UPDATE input_scopes SET migration_digest=? WHERE scope=?").run(
+      manifestDigest,
+      scope,
+    );
+  } else
+    prepare(
+      db,
+      `
     UPDATE input_legacy_scopes SET closed_through=?,
       processed_through=CASE WHEN confirmed_scope=? THEN processed_through ELSE 0 END,
       confirmed_scope=?,source=?
     WHERE agent_id=? AND conversation=?
   `,
-  ).run(
-    closedThrough,
-    scope,
-    scope,
-    "operator-confirmed:" + manifestDigest,
-    agentId,
-    conversation,
-  );
+    ).run(
+      closedThrough,
+      scope,
+      scope,
+      "operator-confirmed:" + manifestDigest,
+      agentId,
+      conversation,
+    );
   prepare(
     db,
     "UPDATE input_scopes SET closed_through=?,history_required=0 WHERE scope=?",

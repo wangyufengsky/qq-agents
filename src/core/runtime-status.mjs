@@ -18,6 +18,7 @@ export function runtimeStatus(runtime) {
     connections: runtime.config.connections.map((/** @type {any} */ c) => ({
       id: c.id,
       connected: !!runtime.transports.get(c.id)?.connected,
+      ...runtime.gatewayRoutes?.summary(c),
       process: runtime.lifecycle?.status(c.id),
       error: runtime.connectionFaults.get(c.id) || null,
       recovery: runtime.connectionRecovery.snapshot(c.id),

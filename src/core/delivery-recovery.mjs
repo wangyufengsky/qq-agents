@@ -72,7 +72,7 @@ export class DeliveryRecovery {
       .prepare(
         `SELECT d.request_id AS requestId,d.created_at AS createdAt,e.seq AS attemptSeq,e.body,e.payload
         FROM deliveries d JOIN events e ON e.agent_id=d.agent_id AND e.dedupe='send:'||d.request_id||':pending'
-        WHERE d.agent_id=? AND d.conversation=? AND d.status='unknown' AND d.created_at>=?
+        WHERE d.agent_id=? AND d.conversation=? AND d.status='unknown' AND d.message_id IS NULL AND d.created_at>=?
           AND e.conversation=d.conversation AND e.connection_id=? AND e.sender_id=?
           AND coalesce(json_extract(e.payload,'$.messageNamespace'),json_extract(e.payload,'$.referenceNamespace'),'onebot')=?
         ORDER BY d.created_at LIMIT ?`,
@@ -141,9 +141,6 @@ export class DeliveryRecovery {
     if (!evidence.length) return;
     const { runtime } = this;
     const memory = runtime.memory.bind(scope.agentId);
-    const known = memory.db.prepare(
-      "SELECT 1 FROM deliveries WHERE agent_id=? AND conversation=? AND message_id=? LIMIT 1",
-    );
     const archived = memory.db.prepare(
       `SELECT MIN(seq) AS seq FROM events WHERE agent_id=? AND connection_id=? AND conversation=? AND message_id=?
         AND coalesce(json_extract(payload,'$.messageNamespace'),'onebot')=?`,
@@ -154,7 +151,8 @@ export class DeliveryRecovery {
       ...new Map(evidence.map((row) => [row.messageId, row])).values(),
     ]
       .filter(
-        (row) => !known.get(scope.agentId, scope.conversation, row.messageId),
+        (row) =>
+          !memory.deliveryIdKnown({ ...scope, namespace }, row.messageId),
       )
       .map((row) => ({
         ...row,
@@ -263,6 +261,102 @@ export class DeliveryRecovery {
     this.runtime.trackWork(job);
   }
 
+  // Read only the known message, scoped by the immutable attempt and account.
+  // A text/time resemblance is never evidence for a Milky receipt.
+  /** @param {Scope} scope @param {{requestId?:string,echo?:any}} options */
+  async verifyExact(scope, { requestId, echo }) {
+    const { runtime } = this;
+    const transport = runtime.transports.get(scope.connectionId);
+    if (
+      !transport?.connected ||
+      !transport.verifyReceipt ||
+      runtime.closed ||
+      runtime.maintenance.active
+    )
+      return;
+    const current = runtime.connection(scope.connectionId);
+    if (
+      current.accountId !== scope.accountId ||
+      current.gateway !== "milky" ||
+      !current.enabled
+    )
+      return;
+    const agent = runtime.agent(scope.agentId);
+    if (
+      agent.connectionId !== scope.connectionId ||
+      !runtime.writable(agent, scope.conversation)
+    )
+      return;
+    const memory = runtime.memory.bind(scope.agentId);
+    const rows = memory.db
+      .prepare(
+        `SELECT d.request_id,d.message_id,e.payload FROM deliveries d
+      JOIN events e ON e.agent_id=d.agent_id AND e.dedupe='send:'||d.request_id||':receipt'
+      WHERE d.agent_id=? AND d.conversation=? AND d.status='unknown' AND d.message_id IS NOT NULL
+      AND e.kind='message.gateway-receipt' AND e.origin='live' AND e.conversation=d.conversation
+      AND e.connection_id=? AND e.sender_id=? AND json_extract(e.payload,'$.messageNamespace')=?
+      AND (? IS NULL OR d.request_id=?) AND (? IS NULL OR d.message_id=?) LIMIT 2`,
+      )
+      .all(
+        scope.agentId,
+        scope.conversation,
+        scope.connectionId,
+        scope.accountId,
+        current.messageIdNamespace,
+        requestId ?? null,
+        requestId ?? null,
+        echo?.messageId ?? null,
+        echo?.messageId ?? null,
+      );
+    if (rows.length !== 1) return;
+    const row = rows[0];
+    const { receipt } = JSON.parse(row.payload);
+    if (receipt?.messageId !== row.message_id || !receipt.proof) return;
+    const result = await transport.verifyReceipt(
+      scope.conversation,
+      receipt,
+      echo,
+    );
+    if (
+      runtime.closed ||
+      runtime.maintenance.active ||
+      runtime.transports.get(scope.connectionId) !== transport ||
+      runtime.connection(scope.connectionId).messageIdNamespace !==
+        current.messageIdNamespace ||
+      memory.delivery(row.request_id)?.status !== "unknown"
+    )
+      return;
+    if (!result.verified) {
+      if (
+        result.reason === "MILKY_CONTENT_PARTIAL" &&
+        memory.deliveryContentStatus(row.request_id).reason !==
+          "MILKY_CONTENT_PARTIAL"
+      ) {
+        memory.append({
+          dedupe: "send:" + row.request_id + ":partial",
+          connectionId: scope.connectionId,
+          conversation: scope.conversation,
+          kind: "message.gateway-partial",
+          direction: "internal",
+          status: "unknown",
+          payload: {
+            requestId: row.request_id,
+            messageNamespace: current.messageIdNamespace,
+            gatewayMessageId: row.message_id,
+            reason: result.reason,
+            missing: result.missing,
+          },
+        });
+      }
+      return;
+    }
+    memory.reconcileDelivery(row.request_id, "sent", {
+      by: echo ? "gateway-echo" : "gateway-readback",
+      messageId: row.message_id,
+      verifiedTime: receipt.gatewayTime,
+    });
+  }
+
   /** @param {any} ctx @param {string} [requestId] */
   async verify(ctx, requestId) {
     const { runtime } = this;
@@ -290,10 +384,21 @@ export class DeliveryRecovery {
       );
     const before = receipt();
     if (!before) throw Error("DELIVERY_NOT_FOUND");
-    if (before.status === "unknown") await this.check(scope);
+    if (before.status === "unknown") {
+      if (before.message_id != null)
+        await this.verifyExact(scope, { requestId });
+      else await this.check(scope);
+    }
     runtime.assertActive(ctx);
     const current = receipt();
     if (!current) throw Error("DELIVERY_NOT_FOUND");
-    return { requestId, status: current.status, messageId: current.message_id };
+    return {
+      requestId,
+      status: current.status,
+      messageId: current.message_id,
+      ...(current.message_id != null &&
+        current.status === "unknown" &&
+        memory.deliveryContentStatus(requestId)),
+    };
   }
 }

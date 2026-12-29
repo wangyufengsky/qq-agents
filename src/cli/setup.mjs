@@ -70,8 +70,9 @@ export const answersSchema = z
       .object({
         accountId: qq,
         httpUrl: z.string().min(1),
-        wsUrl: z.string().min(1),
-        tokenEnv: envName.default("QQ_AGENTS_ONEBOT_TOKEN"),
+        gateway: z.enum(["napcat", "onebot", "milky"]).default("napcat"),
+        wsUrl: z.string().min(1).optional(),
+        tokenEnv: envName.optional(),
         // Docker service names such as http://napcat:3000 need this.
         allowPrivateNetwork: z.boolean().default(false),
       })
@@ -167,8 +168,13 @@ export function buildConfig(answers) {
             label: "QQ " + a.qq.accountId,
             accountId: a.qq.accountId,
             httpUrl: a.qq.httpUrl,
-            wsUrl: a.qq.wsUrl,
-            tokenEnv: a.qq.tokenEnv,
+            gateway: a.qq.gateway,
+            ...(a.qq.wsUrl && { wsUrl: a.qq.wsUrl }),
+            tokenEnv:
+              a.qq.tokenEnv ??
+              (a.qq.gateway === "milky"
+                ? "QQ_AGENTS_MILKY_TOKEN"
+                : "QQ_AGENTS_ONEBOT_TOKEN"),
             enabled: false,
             deployment: "external",
             ...(a.qq.allowPrivateNetwork ? { allowPrivateNetwork: true } : {}),
@@ -251,7 +257,7 @@ export function init({
   const configFile = selectedWorldPaths(root).config;
   if (fs.existsSync(configFile) && !force) throw Error("CONFIG_EXISTS");
   const config = buildConfig(answers);
-  if (napcatConfig && !config.connections.length)
+  if (napcatConfig && config.connections[0]?.gateway !== "napcat")
     throw Error("CONFIG_SCHEMA_INVALID");
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const wrote = [];
@@ -317,15 +323,19 @@ export function init({
     ok: true,
     wrote,
     backedUp,
-    onebotTokenSource: tokenSource,
+    ...(connection?.gateway === "milky"
+      ? { milkyTokenSource: tokenSource }
+      : { onebotTokenSource: tokenSource }),
     missingSecrets: missing,
     next: [
       ...missing.map((name) => `npm run setup -- secret ${name}`),
       ...(connection
         ? [
-            napcatConfig
-              ? "Restart NapCat so it loads the new OneBot settings"
-              : "Copy the OneBot token into NapCat by running setup with --napcat-config, or set it in the NapCat WebUI",
+            connection.gateway === "milky"
+              ? "Set the same Milky access token on this LLBot instance and in the configured secret variable. Keep the LLBot Auth Token in LLBot."
+              : napcatConfig
+                ? "Restart NapCat so it loads the new OneBot settings"
+                : "Copy the OneBot token into NapCat by running setup with --napcat-config, or set it in the NapCat WebUI",
           ]
         : []),
       "npm run doctor",

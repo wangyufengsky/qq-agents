@@ -5,7 +5,7 @@
 | 实体          | 含义                                                             | 生命周期                   |
 | ------------- | ---------------------------------------------------------------- | -------------------------- |
 | agentId       | 同一个 AI 主体，人格及所有个人经历的归属                         | 稳定；不要通过改 ID 来改名 |
-| connectionId  | 一个 NapCat/OneBot 连接与其 QQ 登录身份                          | 可重连、换部署地址         |
+| connectionId  | 一个 Milky 或 OneBot 连接与其 QQ 登录身份                        | 可重连、换部署地址         |
 | backendId     | DSH/Codex/OpenAI 兼容 API 运行入口、provider、默认模型与工具配置 | 可切换                     |
 | model session | 每个 agent × QQ 会话对应的模型工作上下文                         | 可取消、重建、压缩         |
 | conversation  | `group:<QQ>` 或 `private:<QQ>` 的消息来源                        | 检索来源及表达场景         |
@@ -14,7 +14,7 @@
 
 ```mermaid
 flowchart LR
-  N[多个 NapCat / OneBot] --> T[账号校验与消息归一化]
+  N[多个 Milky 或 OneBot 实例] --> T[账号校验与消息归一化]
   T --> E[SQLite 经历档案]
   T --> W[白名单 / 暂停 / 静默 / 参与率 / 互聊限制]
   W --> R[按 agent 和会话串行执行]
@@ -74,13 +74,13 @@ schema 5 的 event_timeline 是原事件派生的可靠消息时间索引，按 
 
 ## 运行与协议
 
-默认 isolated，不打开 OneBot 连接、不运行模型、不启动 QQ 子进程。运行角色需命令行显式授权、配置 live、可用后端并解除全局和角色暂停。QQ 另需绑定、启用、连接并核对账号。接收连接可在暂停时持续归档；尚未连接期间的消息不能保证补齐。
+默认 isolated，不打开 QQ 连接、不运行模型、不启动 QQ 子进程。运行角色需命令行显式授权、配置 live、可用后端并解除全局和角色暂停。QQ 另需绑定、启用、连接并核对账号。接收连接可在暂停时持续归档；尚未连接期间的消息不能保证补齐。
 
 DSH：保留上游 Cookie/RPC/mux 机制，动态端口先核对 DSH 特征；必须存在 `qq-unified` preset，不能回退到 unrestricted 默认 preset。等待 follow 快照完成后再发 prompt，历史快照不被当成当前回合回复。会话级守卫只允许新统一 MCP 的工具，不修改其他 DSH 工作会话。
 
 Codex：独立 app-server、独立 home、read-only sandbox、禁用本实例 shell/默认 app/插件工具；QQ 所需工具由 dynamicTools 注入。处理 turn 完成先于 RPC 回执、取消和工具调用 thread/turn 归属。模型文本不自动发送到 QQ，只有共享发送工具可以投递。
 
-状态不确定的回合会退休模型会话，保留经历，不静默重放。连接中断在管理台显示断开。OneBot 接收通道在建立连接后，已建立的 WebSocket 意外断开（`CONNECTION_LOST`/`ONEBOT_WS_ERROR`），或 90 秒内连 ping 的回应都没有（`ONEBOT_HEARTBEAT_TIMEOUT`，用于发现半开连接），或网关以 `bot_offline` 通知、心跳 `status.online=false` 报告 QQ 已离线（`QQ_OFFLINE`，重连只查询登录状态，不替 QQ 登录）后按指数退避加抖动自动重连（默认首次 2 秒、上限 5 分钟、最多 8 次，可按连接配置 `recovery`）；登录账号不匹配等不可恢复错误立即停止。管理员断开、编辑该连接的地址等运行字段或关闭进程都会撤销重连。重连只恢复接收，不重发任何出站消息；断线期间的消息无法补录，管理台显示上次断线区间。直接启动默认不会连接 QQ。指定 `--live --resume` 后，未暂停角色的后端检查通过就解除全局启动暂停，角色和会话暂停不变。已启用的 QQ 在后台独立连接，首次失败按各自的恢复策略处理，不发送首次掉线通知。
+状态不确定的回合会退休模型会话，保留经历，不静默重放。连接中断在管理台显示断开。[Milky](MILKY.md) 通过同一根地址派生 API 和事件通道，离线上报后需手动接管。OneBot 接收通道在建立连接后，已建立的 WebSocket 意外断开（`CONNECTION_LOST`/`ONEBOT_WS_ERROR`），或 90 秒内连 ping 的回应都没有（`ONEBOT_HEARTBEAT_TIMEOUT`，用于发现半开连接），或网关以 `bot_offline` 通知、心跳 `status.online=false` 报告 QQ 已离线（`QQ_OFFLINE`，重连只查询登录状态，不替 QQ 登录）后按指数退避加抖动自动重连（默认首次 2 秒、上限 5 分钟、最多 8 次，可按连接配置 `recovery`）；登录账号不匹配等不可恢复错误立即停止。管理员断开、编辑该连接的地址等运行字段或关闭进程都会撤销重连。重连只恢复接收，不重发任何出站消息；断线期间的消息无法补录，管理台显示上次断线区间。直接启动默认不会连接 QQ。指定 `--live --resume` 后，未暂停角色的后端检查通过就解除全局启动暂停，角色和会话暂停不变。已启用的 QQ 在后台独立连接，首次失败按各自的恢复策略处理，不发送首次掉线通知。
 
 外部 Streamable HTTP MCP 的已初始化会话返回传输层 404 时，清理对应旧连接，仅下一次显式工具调用重新初始化；失败 tools/call 不自动重放。普通工具错误、JSON-RPC 错误和其他 HTTP 错误不据此判定会话失效。旧连接的延迟关闭不能删除并发建立的新连接；stdio 退出恢复继续保留。此行为不启动或恢复 QQ 连接。
 

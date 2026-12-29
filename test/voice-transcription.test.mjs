@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fixture, config, raw, context } from "./helpers.mjs";
+import { encode } from "silk-wasm";
+import { decodeSilk } from "../src/multimodal/silk.mjs";
 import { wav } from "./audio-fixture.mjs";
 import { validateConfig } from "../src/core/config.mjs";
 import { Diagnostics } from "../src/core/diagnostics.mjs";
@@ -27,6 +29,7 @@ const privateVoice = (id) =>
 function setup(
   t,
   {
+    milky = false,
     asr = {},
     enabled = true,
     paused = false,
@@ -39,6 +42,16 @@ function setup(
 ) {
   const base = config(1),
     agent = base.agents[0];
+  if (milky) {
+    const connection = base.connections[0];
+    delete connection.wsUrl;
+    Object.assign(connection, {
+      gateway: "milky",
+      accountId: "10001",
+      messageIdNamespace: "milky",
+      tokenEnv: "MILKY_TEST_TOKEN",
+    });
+  }
   if (capacity) agent.contextPolicy.capacityTokens = capacity;
   const cfg = validateConfig({
     ...base,
@@ -82,7 +95,9 @@ function setup(
     records = [];
   f.runtime.diagnostics = new Diagnostics({ write: () => {} });
   f.runtime.voices = new VoiceStore(path.join(f.root, "voices"), {
-    probe: async () => ({ ok: true, codec: "pcm_s16le", duration }),
+    ...(milky
+      ? { fetchBuffer: async () => audio }
+      : { probe: async () => ({ ok: true, codec: "pcm_s16le", duration }) }),
   });
   f.runtime.backends.set("agent-0", {
     run: async (p) => {
@@ -98,6 +113,11 @@ function setup(
       },
     },
   });
+  if (milky)
+    f.runtime.transports.get("qq-0").mediaUrl = async (id) => {
+      records.push(id);
+      return "https://qq.invalid/temporary";
+    };
   f.runtime.transports.get("qq-0").call = async (action, params, ms, opts) => {
     records.push({ action, params, ms, opts });
     await onRecord?.(f);
@@ -606,4 +626,58 @@ test("transcript derivatives union durable source and audio protection", (t) => 
     "30000",
     "30001",
   ]);
+});
+test("Milky voice decodes scoped SILK locally before duration and ASR checks", async (t) => {
+  const bytes = Buffer.from((await encode(Buffer.alloc(32000), 16000)).data);
+  const f = setup(t, { milky: true, audio: bytes });
+  const time = Math.floor(Date.now() / 1000);
+  await f.runtime.ingest("qq-0", {
+    self_id: 10001,
+    time,
+    event_type: "message_receive",
+    data: {
+      message_scene: "group",
+      peer_id: 20000,
+      sender_id: 30000,
+      time,
+      message_seq: 1,
+      segments: [
+        {
+          type: "record",
+          data: { resource_id: "voice-fixture", duration: 99 },
+        },
+      ],
+    },
+  });
+  await drain(f);
+  assert.deepEqual(f.records, ["voice-fixture"]);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].args.mimeType, "audio/wav");
+  const decoded = Buffer.from(f.calls[0].args.audio, "base64");
+  assert.equal(decoded.toString("ascii", 0, 4), "RIFF");
+  assert.equal(decoded.length, 32044);
+  const [stored] = f.runtime.voices.list("agent-0").items;
+  assert.equal(stored.duration, 1);
+  assert.equal(stored.sources[0].eventId, rows(f, "message.received")[0].id);
+  assert.equal(rows(f, "voice.transcript").length, 1);
+});
+test("SILK limits apply before and after decode, including cancellation and truncated packets", async () => {
+  const bytes = Buffer.from((await encode(Buffer.alloc(32000), 16000)).data);
+  const limits = { maxBytes: 33000, maxSeconds: 1 };
+  await assert.rejects(
+    decodeSilk(bytes.subarray(0, -1), limits),
+    /INVALID_AUDIO/,
+  );
+  await assert.rejects(
+    decodeSilk(bytes, { ...limits, maxSeconds: 0.5 }),
+    /AUDIO_TOO_LONG/,
+  );
+  await assert.rejects(
+    decodeSilk(bytes, { ...limits, maxBytes: 32043 }),
+    /AUDIO_TOO_LARGE/,
+  );
+  const ctrl = new AbortController();
+  const job = decodeSilk(bytes, limits, ctrl.signal);
+  ctrl.abort();
+  await assert.rejects(job, { name: "AbortError" });
 });
