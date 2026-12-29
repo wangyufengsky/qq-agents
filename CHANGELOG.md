@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 按连接接入 LLBot 与 Milky
+### 按连接接入 LLBot 与 Milky（[#651](https://github.com/wangyufengsky/qq-agents/pull/651)）
 
 - 新建 QQ 连接时推荐 LLBot · Milky，按账号检查 HTTP、事件通道和登录身份。保留原有 OneBot 11 设置以及不接 QQ 的使用方式。安装向导、诊断、管理台和启停脚本同步支持，升级不会自动切换网关。
 - 支持群聊、好友私聊、附件、合并转发和常用互动。Milky 入站 SILK 在本机解码。组合消息缺段保留序号与待核对状态，不重发。QQ 空间、官方表情收藏及备注、私聊贴表情和输入提示暂不可用。
