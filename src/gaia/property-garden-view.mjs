@@ -121,6 +121,9 @@ export function worldGardenGifts(db, owner, day, settings) {
         ...row
       }) => ({
         ...row,
+        id: String(row.id),
+        giftId: String(row.giftId),
+        name: String(row.name),
         usable: Boolean(row.usable),
         ...(loaned && { loaned: true, placement: "stored" }),
         ...(held && { inUse: true }),

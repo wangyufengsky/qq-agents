@@ -249,6 +249,7 @@ export function configImpact(before, after) {
     gaia: _gaia,
     desktopHome: _desktopHome,
     sharedWorkspaces: _sharedWorkspaces,
+    workspaceCreation: _creation,
     ...oldGlobal
   } = before;
   const {
@@ -264,8 +265,13 @@ export function configImpact(before, after) {
     gaia: _newGaia,
     desktopHome: _newDesktopHome,
     sharedWorkspaces: _newSharedWorkspaces,
+    workspaceCreation: _newCreation,
     ...newGlobal
   } = after;
+  if (!isDeepStrictEqual(before.workspaceCreation, after.workspaceCreation)) {
+    for (const policy of [before.workspaceCreation, after.workspaceCreation])
+      for (const id of policy?.roles ?? []) agentIds.add(id);
+  }
   const oldWs = new Map((before.sharedWorkspaces || []).map((w) => [w.id, w]));
   const newWs = new Map((after.sharedWorkspaces || []).map((w) => [w.id, w]));
   for (const wsId of new Set([...oldWs.keys(), ...newWs.keys()])) {
@@ -276,6 +282,7 @@ export function configImpact(before, after) {
       w
         ? {
             enabled: w.enabled,
+            maintainerId: w.maintainerId,
             root: w.root,
             roles: unordered(w.roles),
             scopes: unordered(w.scopes),
@@ -285,6 +292,13 @@ export function configImpact(before, after) {
             git: w.git,
           }
         : undefined;
+    // Registering a new role project revokes nothing. Cancelling the creator would wait on its own tool call.
+    if (
+      !a &&
+      b?.maintainerId &&
+      after.workspaceCreation?.roles.includes(b.maintainerId)
+    )
+      continue;
     if (isDeepStrictEqual(perm(a), perm(b))) continue;
     const allRoles = (a && !a.roles.length) || (b && !b.roles.length);
     const targeted = new Set([...(a?.roles || []), ...(b?.roles || [])]);

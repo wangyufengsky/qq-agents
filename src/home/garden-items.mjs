@@ -79,6 +79,15 @@ export const giftActions = /** @type {const} */ ([
     recipient,
     note: note.optional(),
   }),
+  z.strictObject({
+    kind: z.literal("serve_food"),
+    servings: z
+      .array(
+        z.strictObject({ itemId: z.uuid(), recipient, note: note.optional() }),
+      )
+      .min(1)
+      .max(12),
+  }),
   z.strictObject({ kind: z.literal("use_gift"), itemId: z.uuid() }),
   z.strictObject({
     kind: z.literal("display_gift"),

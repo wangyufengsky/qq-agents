@@ -30,6 +30,8 @@
 
 在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）、`maxFileBytes`（默认 2 MiB，上限 20 MiB）以及 `git`（默认关闭，支持 `allowCommit`、`allowPushAndPr`、`branchPrefix`、`baseBranch`、`remote`、`auth`、`tokenEnv`、`useRoleApps`、`allowPeerReview`、`autoSyncBase` 与 `roleWorktrees`）。
 
+顶层 `workspaceCreation` 默认为 `null`，关闭角色自主建仓。启用时填 GitHub 个人登录名 `owner`、已有的独立父目录绝对路径 `root` 和明确的角色 ID 数组 `roles`（至少一人）。列表中的角色都能创建并参与新的私有项目。创建者记为该工作区的 `maintainerId`，可维护名称和说明。使用本机 `gh` 登录创建私库，并为该新库接入已绑定的角色 App。设置和后续权限调整见[角色自主立项](SHARED-WORKSPACE.md#角色自主立项)。
+
 `git.allowPeerReview` 默认关闭。与 Git 和 `allowPushAndPr` 同时开启后，角色能[读稿、提意见、邀请和跟进](SHARED-WORKSPACE.md#邀请同伴审阅和跟进)。邀请和关注动态会进入对应角色的主人格收件箱，可能消耗模型额度。最终合并仍由管理员决定。
 
 `git.roleWorktrees` 默认关闭。启用 Git 协作后可为[每个角色使用独立工作树](SHARED-WORKSPACE.md#每个角色使用独立工作树)。需要对仓库的上级目录有写权限。管理员继续使用原目录，自动同步只更新远端跟踪分支和可快进的角色工作树。未能跟进主线时，每个受影响的角色对同一主线提交只收一次提醒。提醒沿用主人格收件箱的唤醒规则，可能消耗模型额度。

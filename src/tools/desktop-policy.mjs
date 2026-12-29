@@ -12,6 +12,7 @@ import {
 import {
   WORKSPACE_TOOLS,
   accessibleWorkspaces,
+  canCreateWorkspace,
   workspaceGitContributable,
   workspaceGitReadable,
 } from "../workspace/policy.mjs";
@@ -73,7 +74,13 @@ export function desktopToolAvailable(agent, name, config) {
       agent.id,
       DESKTOP_CONVERSATION,
     );
-    if (!workspaces.length) return false;
+    if (name === "workspace_project")
+      return canCreateWorkspace(config, agent.id, DESKTOP_CONVERSATION);
+    if (!workspaces.length)
+      return (
+        name === "workspace_list" &&
+        canCreateWorkspace(config, agent.id, DESKTOP_CONVERSATION)
+      );
     if (name === "workspace_delete")
       return workspaces.some((ws) => ws.allowDelete);
     if (name === "workspace_git_read")

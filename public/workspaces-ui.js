@@ -22,9 +22,13 @@ const wsState = {
   gitPrs: null,
   gitError: null,
   drafts: null,
+  creationDraft: null,
+  draftRevision: null,
 };
 
 const wsActionLabels = {
+  project_create: "新建立项",
+  project_update: "更新项目说明",
   create: "新建",
   edit: "编辑",
   patch: "局部修订",
@@ -739,6 +743,62 @@ function wsHistoryEl(content) {
   return frag;
 }
 
+function wsCreationSettings(agents) {
+  const draft = wsState.creationDraft;
+  return wsEl("section", { className: "ws-config-card" }, [
+    wsEl("strong", { text: "角色自主立项" }),
+    wsEl("p", {
+      className: "hint",
+      text: "选中的角色都能用本机 gh 账号创建 GitHub 私库，并共同参与新项目。留空关闭建仓。新项目只开放给主人格、桌面和星屿世界。创建者担任 Maintainer，维护项目名称和说明。",
+    }),
+    wsEl(
+      "div",
+      { className: "ws-checks" },
+      agents.map((a) =>
+        wsEl("label", {}, [
+          wsEl("input", {
+            type: "checkbox",
+            checked: draft.roles.includes(a.id),
+            onchange: (e) => {
+              const ids = new Set(draft.roles);
+              if (e.target.checked) ids.add(a.id);
+              else ids.delete(a.id);
+              draft.roles = [...ids];
+            },
+          }),
+          "允许建仓和参与 · " + a.name,
+        ]),
+      ),
+    ),
+    wsEl("div", { className: "ws-form-grid" }, [
+      wsEl("label", {}, [
+        "GitHub 个人账号",
+        wsEl("input", {
+          value: draft.owner,
+          placeholder: "与 gh 登录名一致",
+          oninput: (e) => {
+            draft.owner = e.target.value;
+          },
+        }),
+      ]),
+      wsEl("label", {}, [
+        "新项目存放目录",
+        wsEl("input", {
+          value: draft.root,
+          placeholder: "已有的独立目录绝对路径",
+          oninput: (e) => {
+            draft.root = e.target.value;
+          },
+        }),
+      ]),
+    ]),
+    wsEl("p", {
+      className: "hint",
+      text: "只为新库接入所选角色已绑定的 GitHub App，自动启用独立工作树、主线同步与 PR 互审。合并由管理员决定。取消勾选不会收回旧项目或 GitHub 的访问权。",
+    }),
+  ]);
+}
+
 function wsSettingsEl(content) {
   const drafts = wsState.drafts ?? wsCloneConfigs();
   wsState.drafts = drafts;
@@ -866,6 +926,29 @@ function wsSettingsEl(content) {
             ]),
           ]),
           wsEl("label", {}, ["创作说明（角色进入时可见）", descArea]),
+          w.maintainerId
+            ? wsEl("label", {}, [
+                "项目维护者（Maintainer）",
+                wsEl(
+                  "select",
+                  {
+                    onchange: (e) => {
+                      w.maintainerId = e.target.value;
+                    },
+                  },
+                  [
+                    wsEl("option", { value: "", text: "取消指定" }),
+                    ...agents.map((a) =>
+                      wsEl("option", {
+                        value: a.id,
+                        text: a.name,
+                        selected: a.id === w.maintainerId,
+                      }),
+                    ),
+                  ],
+                ),
+              ])
+            : null,
           wsEl("div", {}, [
             wsEl("div", {
               className: "hint",
@@ -1116,6 +1199,7 @@ function wsSettingsEl(content) {
         text: "配置目录不能与桥接数据目录、用户家目录、系统根目录或角色私有文件库重叠。直接在本机修改目录文件后，系统会自动归属为「管理员」并记录改动。",
       }),
       list,
+      wsCreationSettings(agents),
       wsEl("div", { className: "ws-toolbar" }, [
         wsEl("button", {
           type: "button",
@@ -1146,11 +1230,20 @@ function wsSettingsEl(content) {
           onclick: () =>
             action(async () => {
               const next = structuredClone(config);
+              const creation = wsState.creationDraft;
+              next.workspaceCreation = creation.roles.length
+                ? {
+                    root: creation.root.trim(),
+                    owner: creation.owner.trim(),
+                    roles: [...creation.roles],
+                  }
+                : null;
               next.sharedWorkspaces = (wsState.drafts || []).map((w) => {
                 const git = w.git || wsDefaultGit();
                 return {
                   id: (w.id || "").trim(),
                   name: (w.name || "").trim(),
+                  ...(w.maintainerId && { maintainerId: w.maintainerId }),
                   description: (w.description || "").trim(),
                   root: (w.root || "").trim(),
                   enabled: w.enabled !== false,
@@ -1181,7 +1274,7 @@ function wsSettingsEl(content) {
               });
               const result = await api(
                 "/api/config",
-                { config: next, revision },
+                { config: next, revision: wsState.draftRevision },
                 "PUT",
               );
               wsState.drafts = null;
@@ -1233,6 +1326,15 @@ function wsPaint(content) {
     const leftGroup = wsEl("div", { className: "ws-toolbar-group" }, [
       wsEl("label", { className: "sr-only", text: "选择工作区" }),
       selectEl,
+      ws?.maintainerId
+        ? wsEl("span", {
+            className: "pill",
+            text:
+              "Maintainer · " +
+              (config.agents.find((a) => a.id === ws.maintainerId)?.name ??
+                ws.maintainerId),
+          })
+        : null,
       ws && !ws.rootValid
         ? wsEl("span", { className: "pill off", text: "目录不可用" })
         : null,
@@ -1487,7 +1589,13 @@ async function wsStartEdit() {
 
 async function renderWorkspaces() {
   const content = $("#content");
-  if (!wsState.drafts) wsState.drafts = wsCloneConfigs();
+  if (!wsState.drafts || wsState.draftRevision !== revision) {
+    wsState.drafts = wsCloneConfigs();
+    wsState.draftRevision = revision;
+    wsState.creationDraft = structuredClone(
+      config.workspaceCreation ?? { roles: [], owner: "", root: "" },
+    );
+  }
   await wsLoadData();
   wsPaint(content);
 }

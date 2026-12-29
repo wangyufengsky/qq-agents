@@ -8,7 +8,7 @@ import { readState, writeState } from "../core/state-file.mjs";
 /**
  * @param {typeof fetch} fetchFn
  * @param {string} token
- * @param {"GET" | "POST"} method
+ * @param {"GET" | "POST" | "PUT"} method
  * @param {string} endpoint
  * @param {unknown} [body]
  */
@@ -18,9 +18,11 @@ export async function requestGithub(fetchFn, token, method, endpoint, body) {
     throw Error("WORKSPACE_GIT_REMOTE_UNSUPPORTED");
   // A lost response or a failed gateway cannot rule out an already published reply.
   const uncertain =
-    method === "POST" && /\/(comments|replies|reviews)$/.test(endpoint)
-      ? "WORKSPACE_GIT_REPLY_UNCONFIRMED"
-      : "WORKSPACE_GIT_PR_FAILED";
+    endpoint === "/user/repos"
+      ? "WORKSPACE_PROJECT_UNCONFIRMED"
+      : method === "POST" && /\/(comments|replies|reviews)$/.test(endpoint)
+        ? "WORKSPACE_GIT_REPLY_UNCONFIRMED"
+        : "WORKSPACE_GIT_PR_FAILED";
   let response;
   try {
     response = await fetchFn(url.href, {
@@ -48,6 +50,8 @@ export async function requestGithub(fetchFn, token, method, endpoint, body) {
   }
   if (!response.ok) {
     if (response.status >= 500) throw Error(uncertain);
+    if (endpoint === "/user/repos" && response.status === 422)
+      throw Error("WORKSPACE_PROJECT_REJECTED");
     if (response.status === 401 || response.status === 403) {
       throw Error("WORKSPACE_GIT_AUTH_UNAVAILABLE");
     }
@@ -73,6 +77,10 @@ export async function requestGithub(fetchFn, token, method, endpoint, body) {
     }
     throw Error("WORKSPACE_GIT_PR_FAILED");
   }
+  if (method === "PUT" && response.status !== 204)
+    throw Error("WORKSPACE_GIT_AUTH_UNAVAILABLE");
+  if (endpoint === "/user/repos" && response.status !== 201)
+    throw Error(uncertain);
   return payload;
 }
 
@@ -119,6 +127,52 @@ function jwt(app) {
     "." +
     sign("RSA-SHA256", Buffer.from(input), app.privateKey).toString("base64url")
   );
+}
+
+/** @param {typeof fetch} fetchFn @param {Binding} app @param {string} owner */
+export async function userInstallation(fetchFn, app, owner) {
+  const install = await requestGithub(
+    fetchFn,
+    jwt(app),
+    "GET",
+    `/users/${encodeURIComponent(owner)}/installation`,
+  );
+  if (
+    install?.app_id !== app.appId ||
+    install.app_slug !== app.slug ||
+    install.account?.login?.toLowerCase() !== owner.toLowerCase() ||
+    !Number.isSafeInteger(install.id) ||
+    install.suspended_at ||
+    !["all", "selected"].includes(install.repository_selection)
+  )
+    throw Error("WORKSPACE_GIT_AUTH_UNAVAILABLE");
+  return {
+    id: install.id,
+    selected: install.repository_selection === "selected",
+  };
+}
+
+/** Only install already bound Apps on the just-created private repository.
+ * @param {typeof fetch} fetchFn @param {string} token @param {Binding} app
+ * @param {string} owner @param {number} repoId @param {()=>void} current */
+export async function addProjectApp(
+  fetchFn,
+  token,
+  app,
+  owner,
+  repoId,
+  current,
+) {
+  const install = await userInstallation(fetchFn, app, owner);
+  if (install.selected) {
+    current();
+    await requestGithub(
+      fetchFn,
+      token,
+      "PUT",
+      `/user/installations/${install.id}/repositories/${repoId}`,
+    );
+  }
 }
 
 /** Bind every token to the actual GitHub remote, including when an app serves multiple workspaces.

@@ -9,7 +9,10 @@ import {
 } from "../tools/names.mjs";
 import { appsPolicySchema } from "../apps/policy.mjs";
 import { githubPolicySchema } from "../github/policy.mjs";
-import { sharedWorkspacesSchema } from "../workspace/policy.mjs";
+import {
+  sharedWorkspacesSchema,
+  workspaceCreationSchema,
+} from "../workspace/policy.mjs";
 import {
   selfPolicySchema,
   contextPolicySchema,
@@ -317,6 +320,7 @@ export const configSchema = z
       .prefault({}),
     desktopHome: desktopHomePolicy,
     sharedWorkspaces: sharedWorkspacesSchema,
+    workspaceCreation: workspaceCreationSchema,
     board: z
       .object({
         // Missing persisted fields retain the legacy disabled policy; new installs set true explicitly.
@@ -866,8 +870,16 @@ export function validateConfig(input) {
   for (const rows of [c.connections, c.backends, c.agents, c.sharedWorkspaces])
     if (new Set(rows.map((r) => r.id)).size !== rows.length)
       throw Error("DUPLICATE_ID");
+  if (
+    c.workspaceCreation?.roles.some((id) => !c.agents.some((a) => a.id === id))
+  )
+    throw Error("INVALID_REFERENCE");
   for (const workspace of c.sharedWorkspaces)
     if (
+      (workspace.maintainerId &&
+        (!c.agents.some((a) => a.id === workspace.maintainerId) ||
+          (workspace.roles.length > 0 &&
+            !workspace.roles.includes(workspace.maintainerId)))) ||
       workspace.roles.some((roleId) => !c.agents.some((a) => a.id === roleId))
     )
       throw Error("INVALID_REFERENCE");

@@ -17,6 +17,7 @@ export const WORKSPACE_GIT_TOOLS = Object.freeze([
 ]);
 
 export const WORKSPACE_TOOLS = Object.freeze([
+  "workspace_project",
   "workspace_list",
   "workspace_read",
   "workspace_write",
@@ -59,16 +60,34 @@ export const workspaceGitSchema = z
   })
   .prefault({});
 
+const absoluteRoot = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .refine((p) => path.isAbsolute(p), "Absolute directory path required");
+export const workspaceCreationSchema = z
+  .strictObject({
+    owner: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$/),
+    root: absoluteRoot,
+    roles: z
+      .array(workspaceId)
+      .min(1)
+      .max(100)
+      .refine((ids) => new Set(ids).size === ids.length),
+  })
+  .nullable()
+  .default(null);
+
 export const sharedWorkspaceSchema = z.strictObject({
   id: workspaceId,
+  maintainerId: workspaceId.optional(),
   name: z.string().trim().min(1).max(120),
   description: z.string().trim().max(2000).default(""),
-  root: z
-    .string()
-    .trim()
-    .min(1)
-    .max(1000)
-    .refine((p) => path.isAbsolute(p), "Absolute directory path required"),
+  root: absoluteRoot,
   enabled: z.boolean().default(true),
   roles: z.array(workspaceId).max(100).default([]),
   scopes: z
@@ -157,5 +176,17 @@ export function workspaceGitContributable(config, agentId, conversation) {
     (ws) =>
       ws.git?.enabled === true &&
       (ws.git.allowCommit === true || ws.git.allowPushAndPr === true),
+  );
+}
+
+/** @param {{mode?:string,workspaceCreation?: z.infer<typeof workspaceCreationSchema>}} config
+ * @param {string} agentId @param {string} conversation */
+export function canCreateWorkspace(config, agentId, conversation) {
+  return (
+    config?.mode === "live" &&
+    ["subject", "desktop", "world"].includes(
+      workspaceScopeForConversation(conversation) ?? "",
+    ) &&
+    config.workspaceCreation?.roles.includes(agentId) === true
   );
 }

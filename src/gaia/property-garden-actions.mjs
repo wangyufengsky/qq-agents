@@ -28,6 +28,7 @@ import {
   createGardenProperty,
   displayGardenProperty,
   sendGardenProperty,
+  splitGardenFood,
   useGardenProperty,
   withdrawGardenProperty,
 } from "./property-items.mjs";
@@ -49,6 +50,7 @@ const propertyActions = new Set([
   "buy_gift",
   "craft_gift",
   "send_gift",
+  "serve_food",
   "use_gift",
   "display_gift",
   "withdraw_gift",
@@ -529,6 +531,42 @@ function transactGardenProperty(
         at,
       });
     }
+    case "serve_food": {
+      const { kind, id, generation, name } = actor;
+      const giver = { kind, id, generation, name };
+      /** @type {Map<string,Set<string>>} */
+      const guests = new Map();
+      for (const { itemId, recipient } of action.servings) {
+        const key = recipient.kind + ":" + recipient.id;
+        const group = guests.get(itemId) ?? new Set();
+        if (group.has(key)) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
+        group.add(key);
+        guests.set(itemId, group);
+      }
+      /** @type {Map<string,string[]>} */
+      const splits = new Map();
+      for (const [itemId, group] of guests) {
+        if (group.size > 1)
+          splits.set(itemId, splitGardenFood(db, giver, itemId, group.size));
+      }
+      return {
+        served: action.servings.map(({ itemId, recipient: target, note }) => {
+          const recipient = resolveRecipient(target);
+          if (!recipient) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
+          const pieces = splits.get(itemId);
+          const delivery = sendGardenProperty(db, {
+            itemId: pieces?.pop() ?? itemId,
+            giver,
+            recipient,
+            at,
+            day,
+            note,
+            foodOnly: true,
+          });
+          return pieces ? { ...delivery, sourceItemId: itemId } : delivery;
+        }),
+      };
+    }
     case "send_gift": {
       const recipient = resolveRecipient(action.recipient);
       if (!recipient) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
@@ -643,15 +681,21 @@ export function performGardenPropertyAction(
         : "transferId" in detail
           ? detail.transferId
           : undefined;
-    if (giftId && "recipient" in action && action.recipient) {
-      const recipient = resolveRecipient(action.recipient);
+    const deliveries =
+      "served" in detail
+        ? detail.served
+        : giftId && "recipient" in action && action.recipient
+          ? [{ transferId: giftId, recipient: action.recipient }]
+          : [];
+    for (const delivery of deliveries) {
+      const recipient = resolveRecipient(delivery.recipient);
       if (!recipient) throw Error("GARDEN_RECIPIENT_UNAVAILABLE");
       journal.record({
         type: "private_gift",
         clock: elapsed,
         source: "action",
         detail: { reader: journal.readerKey(recipient) },
-        key: `received:${giftId}`,
+        key: `received:${delivery.transferId}`,
       });
     }
     const revision = db

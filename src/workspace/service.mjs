@@ -10,7 +10,12 @@ import { unifiedDiff } from "./diff.mjs";
 import { SharedWorkspaceGit } from "./git.mjs";
 import { reviewers } from "./peer-review.mjs";
 import { PullFeedback } from "./pull-feedback.mjs";
-import { accessibleWorkspaces, workspaceAllows } from "./policy.mjs";
+import { workspaceProject } from "./project.mjs";
+import {
+  accessibleWorkspaces,
+  canCreateWorkspace,
+  workspaceAllows,
+} from "./policy.mjs";
 import {
   SharedWorkspaceStore,
   WORKSPACE_SNAPSHOT_MAX_BYTES,
@@ -393,6 +398,38 @@ export class SharedWorkspaceService {
     this.feedback = new PullFeedback(this);
   }
 
+  /** @param {Extract<WorkspaceCaller,{type:"agent"}>} actor @param {Parameters<typeof workspaceProject>[2]} input */
+  project(actor, input) {
+    return this.acquire(
+      "@projects",
+      () => workspaceProject(this, actor, input),
+      { signal: actor.ctx.controller.signal },
+    );
+  }
+
+  /** @param {string} root @param {string} id */
+  projectRoot(root, id) {
+    const snap = this.validateRoot(root);
+    const destination = path.join(snap.realPath, id);
+    if (
+      this.runtime.installationRoot &&
+      overlaps(
+        destination,
+        resolveExistingRealPath(this.runtime.installationRoot),
+      )
+    )
+      throw Error("WORKSPACE_PATH_DENIED");
+    for (const ws of this.#configured) {
+      const existing = resolveExistingRealPath(ws.root);
+      if (
+        overlaps(existing, destination) ||
+        (ws.git.roleWorktrees && overlaps(existing + "-worktrees", destination))
+      )
+        throw Error("WORKSPACE_PATH_DENIED");
+    }
+    return snap;
+  }
+
   /** @returns {SharedWorkspaceConfig[]} */
   get #configured() {
     return Array.isArray(this.runtime.config?.sharedWorkspaces)
@@ -757,6 +794,17 @@ export class SharedWorkspaceService {
             actor.conversation,
           );
     return {
+      ...(actor.type === "agent" &&
+        canCreateWorkspace(
+          this.runtime.config,
+          actor.id,
+          actor.conversation,
+        ) && {
+          creation: {
+            private: true,
+            roles: this.runtime.config.workspaceCreation.roles,
+          },
+        }),
       workspaces: list.map((ws) => {
         let rootValid;
         try {
@@ -770,6 +818,7 @@ export class SharedWorkspaceService {
           id: ws.id,
           name: ws.name,
           description: ws.description,
+          ...(ws.maintainerId && { maintainerId: ws.maintainerId }),
           enabled: ws.enabled,
           roles: ws.roles,
           scopes: ws.scopes,
@@ -1570,6 +1619,7 @@ export class SharedWorkspaceService {
       return {
         id: ws.id,
         name: ws.name,
+        ...(ws.maintainerId && { maintainerId: ws.maintainerId }),
         description:
           ws.description.length > 200
             ? ws.description.slice(0, 200) + "…"

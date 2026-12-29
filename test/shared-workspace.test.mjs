@@ -875,6 +875,12 @@ test("console shared workspace page renders and allows adding a workspace withou
   await addBtn.waitFor();
   await addBtn.click();
   await page.getByText("工作区 #1").waitFor();
+  const creator = page.getByRole("checkbox", { name: /允许建仓和参与/ });
+  assert.equal(await creator.isChecked(), false);
+  await creator.check();
+  const projects = makeWorkspaceDir(t);
+  await page.getByPlaceholder("与 gh 登录名一致").fill("author");
+  await page.getByPlaceholder("已有的独立目录绝对路径").fill(projects);
   const check = (name) => page.getByRole("checkbox", { name });
   const separate = check(/每个角色使用独立工作树/);
   assert.equal(await separate.isDisabled(), true);
@@ -906,6 +912,11 @@ test("console shared workspace page renders and allows adding a workspace withou
   );
   await page.getByRole("button", { name: "保存工作区配置" }).click();
   const request = await saved;
+  assert.deepEqual(request.postDataJSON().config.workspaceCreation, {
+    owner: "author",
+    root: projects,
+    roles: ["agent-0"],
+  });
   const git = request.postDataJSON().config.sharedWorkspaces[0].git;
   assert.equal(git.useRoleApps, true);
   assert.equal(git.allowPeerReview, true);

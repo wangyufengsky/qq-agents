@@ -37,8 +37,9 @@ function setup(
   enableGaia = false,
   enableDesktop = false,
   avatarRoles,
+  agentCount = 2,
 ) {
-  const cfg = config(2);
+  const cfg = config(agentCount);
   cfg.desktopHome.enabled = enableDesktop;
   if (enableGaia) {
     cfg.gaia = { avatarRoles: avatarRoles ?? cfg.agents.map(({ id }) => id) };
@@ -1513,4 +1514,321 @@ test("world discovery offers the live garden route and keeps the subject's separ
   ctx.allowedTools = ["gaia_observe", "garden_read"];
   const limited = await runtime.callModelTool(ctx, "gaia_observe", q);
   assert(!limited.services.some((s) => s.operations.some((o) => o.draft)));
+});
+
+test("one garden tray serves real food to two peers and the administrator exactly once", async (t) => {
+  const { runtime, garden } = setup(
+    t,
+    (settings, rt) => {
+      settings.turnLimit = 1;
+      settings.roles["agent-1"] = rt.home.generation("agent-1");
+    },
+    true,
+    false,
+    undefined,
+    3,
+  );
+  runtime.syncGaia();
+  const host = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, gardener.id, "@subject"),
+  );
+  const guest = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, recipient.id, "@subject"),
+  );
+  const owner = {
+    kind: "agent",
+    id: gardener.id,
+    name: "Host",
+    generation: runtime.home.generation(gardener.id),
+  };
+  const db = garden.db;
+  const [corn, tea, tea2, bell] = withImmediateTransaction(db, () =>
+    [
+      "craft-roasted-corn",
+      "craft-mint-tea",
+      "craft-mint-tea",
+      "raindrop-bell",
+    ].map((giftId) =>
+      createGardenProperty(db, {
+        owner,
+        giftId,
+        name: giftId,
+        usable: giftId.startsWith("craft-"),
+      }),
+    ),
+  );
+  host.subjectToolBudget = 12;
+  const overview = await runtime.callTool(host, "garden_read", {
+    view: "overview",
+  });
+  const { toolSpecs } = await import("../src/tools/specs.mjs");
+  assert.match(toolSpecs(["garden_act"])[0].description, /serve_food/);
+  assert.ok(overview.giftActions.serve_food);
+  const gifts = await runtime.callTool(host, "garden_read", { view: "gifts" });
+  assert.deepEqual(gifts.tray, overview.tray);
+  assert.deepEqual(
+    gifts.tray.food.map((f) => f.itemId).sort(),
+    [corn, tea, tea2].sort(),
+  );
+  assert.equal(gifts.tray.guests.length, 3);
+  const serve = (itemId, id, note) => ({
+    itemId,
+    recipient: gifts.tray.guests.find((g) => g.recipient.id === id).recipient,
+    note,
+  });
+  const servings = [
+    serve(corn, recipient.id, "first"),
+    serve(tea, "agent-2", "second"),
+    serve(tea2, admin.id, "third"),
+  ];
+  const request = {
+    requestId: randomUUID(),
+    kind: "serve_food",
+    args: { servings },
+  };
+  const call = (rows) =>
+    runtime.callTool(host, "garden_act", {
+      ...request,
+      args: { servings: rows },
+    });
+  await assert.rejects(
+    call([
+      servings[0],
+      serve(tea, admin.id, ["Bearer", "x".repeat(24)].join(" ")),
+    ]),
+    /SENSITIVE_OUTPUT_BLOCKED/,
+  );
+  await assert.rejects(
+    call([servings[0], serve(bell, admin.id)]),
+    /GARDEN_ITEM_NOT_USABLE/,
+  );
+  await assert.rejects(
+    call([servings[0], serve(corn, admin.id)]),
+    /GARDEN_FOOD_NOT_DIVISIBLE/,
+  );
+  await assert.rejects(
+    call([
+      servings[0],
+      { itemId: tea, recipient: { kind: "agent", id: gardener.id } },
+    ]),
+    /GARDEN_RECIPIENT_UNAVAILABLE/,
+  );
+  await assert.rejects(
+    call([
+      servings[0],
+      { itemId: tea, recipient: { kind: "agent", id: "absent" } },
+    ]),
+    /GARDEN_RECIPIENT_UNAVAILABLE/,
+  );
+  assert.equal(
+    subjectGardenGifts(runtime, gardener.id).personalGifts.sent.length,
+    0,
+  );
+  assert.equal(
+    subjectGardenGifts(runtime, recipient.id).personalGifts.received.length,
+    0,
+  );
+  assert.equal(garden.turnUsed(gardener.id, host.turnId), 0);
+  const receipt = await call(servings);
+  assert.equal(receipt.balance, overview.balance);
+  assert.deepEqual(
+    receipt.served.map((s) => [s.itemId, s.recipient.id]),
+    servings.map((s) => [s.itemId, s.recipient.id]),
+  );
+  assert.equal(new Set(receipt.served.map((s) => s.transferId)).size, 3);
+  assert.equal(garden.turnUsed(gardener.id, host.turnId), 1);
+  assert.deepEqual(await call(servings), { ...receipt, replayed: true });
+  await assert.rejects(call(servings.slice(1)), /GARDEN_REQUEST_CONFLICT/);
+  await assert.rejects(
+    runtime.callTool(host, "garden_act", {
+      ...request,
+      requestId: randomUUID(),
+    }),
+    /GARDEN_TURN_LIMIT/,
+  );
+  const remaining = subjectGardenGifts(runtime, gardener.id).personalGifts;
+  assert.deepEqual(
+    remaining.items.map((i) => i.id),
+    [bell],
+  );
+  assert.equal(remaining.sent.length, 3);
+  const received = await runtime.callTool(guest, "garden_read", {
+    view: "gifts",
+  });
+  assert.deepEqual(
+    received.personalGifts.received.map((g) => g.note),
+    ["first"],
+  );
+  assert.deepEqual(
+    subjectGardenGifts(runtime, "agent-2").personalGifts.received.map(
+      (g) => g.note,
+    ),
+    ["second"],
+  );
+  const consoleView = adminGardenView(runtime);
+  assert.deepEqual(
+    consoleView.personalGifts.received.map((g) => g.note),
+    ["third"],
+  );
+  assert.ok(!consoleView.activity.some((e) => e.action === "serve_food"));
+  await runtime.callTool(guest, "garden_act", {
+    requestId: randomUUID(),
+    kind: "use_gift",
+    args: { itemId: corn },
+  });
+  action(runtime, randomUUID(), { kind: "use_gift", itemId: tea2 });
+  assert.equal(
+    subjectGardenGifts(runtime, recipient.id).personalGifts.items.length,
+    0,
+  );
+  assert.equal(adminGardenView(runtime).personalGifts.items.length, 0);
+  assert.equal(
+    subjectGardenGifts(runtime, "agent-2").personalGifts.items.length,
+    1,
+  );
+});
+
+test("one roasted corn and one mint tea can feed three guests without cloning whole dishes", async (t) => {
+  const { runtime, garden } = setup(
+    t,
+    (settings, rt) => {
+      settings.roles[recipient.id] = rt.home.generation(recipient.id);
+      settings.turnLimit = 6;
+      settings.giftBudgetGenerations[gardener.id] = settings.roles[gardener.id];
+      settings.giftBudgets = { roles: { [gardener.id]: 16 }, total: 16 };
+    },
+    true,
+    false,
+    undefined,
+    3,
+  );
+  runtime.syncGaia();
+  const host = registerGardenTurn(
+    t,
+    runtime,
+    context(runtime, gardener.id, "@subject"),
+  );
+  const foods = [];
+  for (const [cropId, recipeId] of [
+    ["sweet-corn", "craft-roasted-corn"],
+    ["mint", "craft-mint-tea"],
+  ]) {
+    const id = randomUUID();
+    withImmediateTransaction(garden.db, () =>
+      addGardenHarvest(garden.db, {
+        id,
+        cropId,
+        quality: "fine",
+        plantedBy: gardener.id,
+        quantity: 1,
+        harvestedAt: runtime.now(),
+        ...(cropId === "sweet-corn" && {
+          harvestMeta: { harvestStage: "tender" },
+        }),
+      }),
+    );
+    const item = await runtime.callTool(host, "garden_act", {
+      requestId: randomUUID(),
+      kind: "craft_gift",
+      args: { recipeId, harvestIds: [id], price: 8 },
+    });
+    foods.push(item.itemId);
+  }
+  const { tray, personalGifts } = await runtime.callTool(host, "garden_read", {
+    view: "overview",
+  });
+  assert.equal(personalGifts.budget.available, 0);
+  assert.equal(tray.food.length, 2);
+  assert.ok(tray.food.every((s) => s.canSplit));
+  const servings = tray.guests.flatMap(({ recipient }) =>
+    tray.food.map(({ itemId }) => ({ itemId, recipient })),
+  );
+  const input = {
+    kind: "serve_food",
+    args: { servings },
+    requestId: randomUUID(),
+  };
+  await assert.rejects(
+    runtime.callTool(host, "garden_act", {
+      ...input,
+      args: { servings: [servings[0], servings[0]] },
+    }),
+    /GARDEN_RECIPIENT_UNAVAILABLE/,
+  );
+  const invalid = structuredClone(input);
+  invalid.args.servings.at(-1).recipient = { kind: "agent", id: "absent" };
+  await assert.rejects(
+    runtime.callTool(host, "garden_act", invalid),
+    /GARDEN_RECIPIENT_UNAVAILABLE/,
+  );
+  assert.equal(
+    subjectGardenGifts(runtime, gardener.id).personalGifts.items.length,
+    2,
+  );
+  const receipt = await runtime.callTool(host, "garden_act", input);
+  assert.equal(receipt.served.length, 6);
+  assert.deepEqual(
+    receipt.served.map((d) => d.sourceItemId),
+    servings.map((s) => s.itemId),
+  );
+  assert.equal(new Set(receipt.served.map((d) => d.itemId)).size, 6);
+  assert.deepEqual(await runtime.callTool(host, "garden_act", input), {
+    ...receipt,
+    replayed: true,
+  });
+  assert.equal(
+    subjectGardenGifts(runtime, gardener.id).personalGifts.items.length,
+    0,
+  );
+  for (const view of [
+    adminGardenView(runtime),
+    subjectGardenGifts(runtime, recipient.id),
+    subjectGardenGifts(runtime, "agent-2"),
+  ]) {
+    const { items, received } = view.personalGifts;
+    assert.equal(items.length, 2);
+    assert.equal(received.length, 2);
+    assert.deepEqual(
+      items.map((item) => item.craftMeta.ingredients[0].cropId).sort(),
+      ["mint", "sweet-corn"],
+    );
+    assert.ok(
+      items.every(
+        (item) => item.craftMeta.portions === 3 && item.name.includes("1/3"),
+      ),
+    );
+  }
+  const piece = subjectGardenGifts(runtime, recipient.id).tray.food[0];
+  assert.equal(piece.canSplit, false);
+  assert.throws(
+    () =>
+      action(
+        runtime,
+        randomUUID(),
+        {
+          kind: "serve_food",
+          servings: [admin, { kind: "agent", id: gardener.id }].map(
+            (recipient) => ({ recipient, itemId: piece.itemId }),
+          ),
+        },
+        recipient,
+      ),
+    /GARDEN_FOOD_NOT_DIVISIBLE/,
+  );
+  action(
+    runtime,
+    randomUUID(),
+    { kind: "use_gift", itemId: piece.itemId },
+    recipient,
+  );
+  for (const itemId of foods)
+    assert.throws(
+      () =>
+        action(runtime, randomUUID(), { kind: "use_gift", itemId }, gardener),
+      /GARDEN_ITEM_UNAVAILABLE/,
+    );
 });

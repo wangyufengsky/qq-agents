@@ -513,7 +513,7 @@ export class GardenService {
       activity: this.db
         .prepare(
           `SELECT actor_kind,actor_id,action,at,result FROM ${gardenRuleTables(this.db).garden_actions}
-          WHERE action NOT IN ('buy_gift','craft_gift','send_gift','use_gift','display_gift','withdraw_gift')
+          WHERE action NOT IN ('buy_gift','craft_gift','send_gift','serve_food','use_gift','display_gift','withdraw_gift')
           ORDER BY seq DESC LIMIT 50`,
         )
         .all()

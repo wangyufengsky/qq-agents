@@ -53,6 +53,7 @@ import { BOARD_TOOLS } from "../core/board.mjs";
 import {
   WORKSPACE_TOOLS,
   accessibleWorkspaces,
+  canCreateWorkspace,
   workspaceGitContributable,
   workspaceGitReadable,
 } from "../workspace/policy.mjs";
@@ -305,7 +306,13 @@ export function toolAvailable(
     if (conversation === WORLD && !config?.gaia?.avatarRoles.includes(agent.id))
       return false;
     const workspaces = accessibleWorkspaces(config, agent.id, conversation);
-    if (!workspaces.length) return false;
+    if (name === "workspace_project")
+      return canCreateWorkspace(config, agent.id, conversation);
+    if (!workspaces.length)
+      return (
+        name === "workspace_list" &&
+        canCreateWorkspace(config, agent.id, conversation)
+      );
     if (name === "workspace_delete")
       return workspaces.some((ws) => ws.allowDelete);
     if (name === "workspace_git_read")

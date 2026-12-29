@@ -176,16 +176,26 @@ function personSummary({ kind, id, name }) {
   return { kind, id, name };
 }
 
-/** @param {Db} db @param {{id?:string,itemId:string,giver:Person,recipient:Person,day:number,at:number,note?:string}} command */
+/** @param {Db} db @param {{id?:string,itemId:string,giver:Person,recipient:Person,day:number,at:number,note?:string,foodOnly?:boolean}} command */
 export function sendGardenProperty(
   db,
-  { id = randomUUID(), itemId, giver, recipient, day, at, note = "" },
+  {
+    id = randomUUID(),
+    itemId,
+    giver,
+    recipient,
+    day,
+    at,
+    note = "",
+    foodOnly = false,
+  },
 ) {
   requireWrite(db);
   const source = registerPropertyPrincipal(db, giver);
   const destination = registerPropertyPrincipal(db, recipient);
   const item = gardenPropertyForOwner(db, itemId, source);
   if (!item) throw Error("GARDEN_ITEM_UNAVAILABLE");
+  if (foodOnly && !item.usable) throw Error("GARDEN_ITEM_NOT_USABLE");
   const entityId = String(item.entity_id);
   const giftId = String(item.item_type);
   const name = String(item.name);
@@ -282,6 +292,37 @@ export function useGardenProperty(db, { itemId, owner }) {
     item.entity_id,
   );
   return { itemId, giftId: item.item_type, name: item.name };
+}
+
+/** Only whole, traceable dishes can be divided. A serving can be gifted again but never subdivided.
+ * @param {string} giftId @param {any} meta */
+export function canSplitGardenFood(giftId, meta) {
+  return (
+    ["craft-roasted-corn", "craft-mint-tea"].includes(giftId) &&
+    meta?.recipeId === giftId &&
+    !meta.portions
+  );
+}
+
+/** @param {Db} db @param {Person} owner @param {string} itemId @param {number} portions */
+export function splitGardenFood(db, owner, itemId, portions) {
+  const item = gardenPropertyForOwner(db, itemId, propertyPrincipalKey(owner));
+  if (!item) throw Error("GARDEN_ITEM_UNAVAILABLE");
+  const giftId = String(item.item_type);
+  const meta = item.craft_meta && JSON.parse(String(item.craft_meta));
+  if (!canSplitGardenFood(giftId, meta))
+    throw Error("GARDEN_FOOD_NOT_DIVISIBLE");
+  // Retire the whole dish and its displays in the same transaction as all deliveries.
+  useGardenProperty(db, { owner, itemId });
+  return Array.from({ length: portions }, () =>
+    createGardenProperty(db, {
+      owner,
+      giftId,
+      name: `${item.name}（1/${portions} 份）`,
+      usable: true,
+      craftMeta: { ...meta, portions },
+    }),
+  );
 }
 
 /** @param {Db} db @param {{owner:Person,slot:number}} command
