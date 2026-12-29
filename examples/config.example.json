@@ -4,6 +4,7 @@
   "port": 3210,
   "globalPaused": true,
   "sharedWorkspaces": [],
+  "workspaceCreation": null,
   "homeSocial": {
     "retentionDays": 30
   },

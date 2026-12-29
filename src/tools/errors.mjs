@@ -319,6 +319,17 @@ function safeFailure(error) {
       "This message and face already have a pending or unknown reaction. Do not submit the same reaction with another requestId. Inspect the original delivery receipt; waiting, rewriting the reference or starting another turn does not establish non-delivery.",
     GARDEN_FOOD_NOT_DIVISIBLE:
       "只有 tray.food 中 canSplit 为真的整份手作可在一盘里分给多人，小份只能送给一人。",
+    WORKSPACE_PROJECT_UNCONFIRMED:
+      "GitHub 建仓结果尚不明确，请管理员核对该仓库。不要换名或换号重建。",
+    WORKSPACE_PROJECT_REJECTED:
+      "GitHub 拒绝建仓，请先核对是否重名，已有仓库不会被接管。",
+    WORKSPACE_PROJECT_EXISTS:
+      "工作区 ID 或本机目录已占用，请核对 workspace_list。",
+    WORKSPACE_PROJECT_LIMIT: "共享工作区已满，请联系管理员。",
+    WORKSPACE_PROJECT_INCOMPLETE:
+      "私库已创建，接入尚未完成。请沿用原 requestId 和参数续办，勿另建。",
+    WORKSPACE_PROJECT_ACCOUNT_MISMATCH:
+      "当前 GitHub 登录与授权所有者不符，请管理员核对。",
     WORKSPACE_GIT_PR_NOT_OWNED:
       "只能同步自己的 PR。未启用互审时也只能回复自己的 PR。请检查工作区和编号。",
     WORKSPACE_GIT_PEER_DISABLED:

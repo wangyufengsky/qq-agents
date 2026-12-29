@@ -116,6 +116,7 @@ export const TOOL_NAMES = Object.freeze([
   "file_delete",
   "file_import",
   "qq_send_file",
+  "workspace_project",
   "workspace_list",
   "workspace_read",
   "workspace_write",

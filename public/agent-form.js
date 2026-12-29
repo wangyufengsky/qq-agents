@@ -225,6 +225,7 @@ const AGENT_TOOL_GROUPS = [
     title: "共享工作区",
     desc: "管理员在「共享工作区」中分享目录后，获准角色与场景可协同读写并查看编辑历史；删除需按工作区单独开启。",
     tools: {
+      workspace_project: "新建 GitHub 私库与维护项目说明（需单独授权）",
       workspace_list: "列出共享工作区与目录",
       workspace_read: "读取或搜索共享工作区文件",
       workspace_write: "创建、修订、重命名或导入共享工作区资产",

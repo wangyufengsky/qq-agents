@@ -547,6 +547,11 @@ export class SharedWorkspaceGit {
    * @param {import("./policy.mjs").WorkspaceGitConfig} config @param {string|null} agentId @param {string} repository */
   async #networkOptions(config, agentId, repository) {
     const token = await this.#credential(config, agentId, repository);
+    return this.#httpsOptions(token);
+  }
+
+  /** @param {string} token */
+  #httpsOptions(token) {
     const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
     return {
       network: true,
@@ -558,6 +563,35 @@ export class SharedWorkspaceGit {
         GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
       },
     };
+  }
+
+  /** @param {Workspace} ws */
+  projectCredential(ws) {
+    return this.#credential(ws.git, null, "");
+  }
+
+  /** @param {Workspace} ws @param {string} repo @param {string} token */
+  async cloneProject(ws, repo, token) {
+    const url = `https://github.com/${repo}.git`;
+    // Git may report success while the initial commit is still unavailable.
+    // Publish only a complete checkout so the same request can try again.
+    const parent = path.dirname(ws.root);
+    const staging = fs.mkdtempSync(path.join(parent, ".checkout-"));
+    try {
+      await this.#git(
+        parent,
+        ["clone", "--no-recurse-submodules", "--no-tags", "--", url, staging],
+        this.#httpsOptions(token),
+      );
+      const { realPath } = await this.#assertRepoRoot({ ...ws, root: staging });
+      await this.#git(realPath, ["rev-parse", "--verify", "HEAD^{commit}"]);
+      if (fs.lstatSync(ws.root, { throwIfNoEntry: false }))
+        throw Error("WORKSPACE_PATH_DENIED");
+      fs.renameSync(staging, ws.root);
+    } catch (cause) {
+      fs.rmSync(staging, { recursive: true, force: true });
+      throw cause;
+    }
   }
 
   /** @param {Workspace} ws */

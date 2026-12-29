@@ -201,6 +201,21 @@ export class SharedWorkspaceStore {
     );
   }
 
+  // Keep remote creation separate from the final workspace edit. A retry after
+  // a clone failure must resume the confirmed repository, never adopt a namesake.
+  /** @param {string} actorKey @param {string} requestId @param {string} fingerprint
+   * @param {unknown} checkpoint @param {string} at */
+  projectCheckpoint(actorKey, requestId, fingerprint, checkpoint, at) {
+    this.db
+      .prepare(
+        `INSERT INTO shared_workspace_receipts
+      (workspace_id, actor_key, request_id, fingerprint, result_json, created_at)
+      VALUES('@projects',?,?,?,?,?)
+      ON CONFLICT(workspace_id,actor_key,request_id) DO UPDATE SET result_json=excluded.result_json`,
+      )
+      .run(actorKey, requestId, fingerprint, JSON.stringify(checkpoint), at);
+  }
+
   /**
    * Atomically applies a state change, records an edit entry, and optionally
    * saves an idempotency receipt.
