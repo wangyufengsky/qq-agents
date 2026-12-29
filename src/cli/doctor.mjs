@@ -39,6 +39,7 @@ export function referencedSecrets(config, { includeCapabilities = true } = {}) {
     if (!c.enabled && !config.agents.some((a) => a.connectionId === c.id))
       continue;
     if (c.tokenEnv) names.add(c.tokenEnv);
+    if (includeCapabilities && c.satori) names.add(c.satori.tokenEnv);
     for (const v of Object.values(c.process?.env || {})) names.add(v);
   }
   for (const b of config.backends) {
@@ -197,7 +198,9 @@ export async function runDoctor({
         ? "set"
         : chatSecrets.has(name)
           ? "missing"
-          : "missing (needed for the enabled GitHub/operations capability)",
+          : config.connections.some((c) => c.satori?.tokenEnv === name)
+            ? "missing (optional LLBot Satori)"
+            : "missing (needed for the enabled GitHub/operations capability)",
       lookup[name] ? undefined : `npm run setup -- secret ${name}`,
     );
 

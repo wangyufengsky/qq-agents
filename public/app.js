@@ -192,6 +192,8 @@ async function api(url, data, method, signal, request = fetch) {
           "请先用 input-state-preflight 核对输入范围，原连接保持不变。",
         QQ_GATEWAY_BUSY: "该连接还有工作或诊断未结束，请稍后重试。",
         QQ_TAKEOVER_REQUIRED: "请先核对登录归属，再手动连接。",
+        SATORI_CONFIG_CONFLICT:
+          "请为每个 Satori 实例单独分配本地端口和令牌变量，避开管理台和 QQ 主通道。",
         MILKY_TOKEN_ENV_MISSING:
           "未找到 Milky 访问令牌，请核对环境变量名和本地密钥配置。",
         MILKY_AUTH_FAILED: "Milky 鉴权失败，请核对对应实例的接口令牌。",
@@ -1435,15 +1437,32 @@ function connectionCard(c) {
       : tag("未启用");
   const milky = c.gateway === "milky";
   const info = s?.gatewayInfo;
+  const supplement = !c.satori
+    ? "未启用"
+    : !s?.connected
+      ? "等待 Milky 连接"
+      : s.satori?.error
+        ? {
+            SATORI_ACCOUNT_MISMATCH: "账号不匹配",
+            SATORI_TOKEN_ENV_MISSING: "未配置接口密钥",
+            SATORI_ACCESS_DENIED: "请核对接口令牌和账号",
+            SATORI_UNSUPPORTED: "接口不支持",
+            SATORI_INVALID_RESPONSE: "响应异常",
+            SATORI_TEMP_FILE_ERROR: "临时图片处理失败",
+          }[s.satori.error] || "暂时不可用"
+        : s.satori?.verified
+          ? "账号已核验"
+          : "待核验";
   const at = (value) => (value ? new Date(value).toLocaleString() : "尚未验证");
   const details = milky
     ? `<details><summary>账号、投递与受限能力</summary>
     <dl class="link-meta">${linkRow("网关", info ? info.implementation + " " + info.implementationVersion + " · Milky " + info.protocolVersion : "尚未验证")}
     ${linkRow("登录账号", info?.accountMatches ? "匹配" : s?.error === "QQ_ACCOUNT_MISMATCH" ? "不匹配" : "尚未验证")}
     ${linkRow("事件通道", s?.connected ? "已连" : "未连接")}
+    ${linkRow("Satori 补充能力", supplement)}
     ${linkRow("最后事件", at(s?.lastEventAt))}
     ${linkRow("确认投递", at(s?.lastConfirmedAt))}</dl>
-    <p class="hint">账号匹配和事件通道连通无法证明 QQ 在线。私聊限好友，贴表情限群聊。QQ 空间、输入提示、官方表情收藏和备注暂不可用。可继续用本地素材。</p></details>`
+    <p class="hint">账号匹配和事件通道连通无法证明 QQ 在线。私聊限好友，贴表情限群聊。本地表情可以命名。空间、收藏到 QQ 和私聊输入提示需另启 Satori，账号核验不代表功能已实测。</p></details>`
     : "";
   const actionHint = s?.manualConnectRequired
     ? s.routeState === "QQ_OFFLINE"
@@ -2459,6 +2478,20 @@ function connectionForm(row, id, html) {
         : 'placeholder="例如 QQ_AGENTS_MILKY_A"',
     ) +
     check("enabled", "启用此连接配置", row.enabled) +
+    check("satoriEnabled", "启用同机 LLBot 的 Satori 补充能力", !!row.satori) +
+    `<p class="hint wide" data-satori-hint>沿用角色现有权限，可能恢复自主发公开说说、查看说说、收藏到 QQ 和私聊输入提示。仅限同机 127.0.0.1，请使用独立接口令牌。表情备注保存在本地。</p>` +
+    input(
+      "satoriPort",
+      "Satori 端口",
+      row.satori?.port,
+      'type="number" min="1024" max="65535" required placeholder="例如 5601"',
+    ) +
+    input(
+      "satoriTokenEnv",
+      "Satori 令牌变量名",
+      row.satori?.tokenEnv,
+      'required pattern="[A-Z][A-Z0-9_]{0,100}" placeholder="例如 QQ_AGENTS_SATORI_A"',
+    ) +
     linkFor(
       "native",
       `<label class="wide">原生启动配置（JSON：command、args、env；可留空）<textarea name="process" placeholder="${esc('例如 {"command": "/opt/napcat/napcat.sh", "args": []}')}">${esc(row.process ? JSON.stringify(row.process, null, 2) : "")}</textarea></label>`,
@@ -2816,8 +2849,18 @@ function bindLinkForm(root, type) {
         ? "例如 QQ_AGENTS_MILKY_A"
         : "例如 QQ_UNIFIED_ONEBOT_A；不用令牌时留空";
       root.querySelector("[data-milky-hint]").hidden = !milky;
+      const extra = field("satoriEnabled");
+      extra.closest("label").hidden = !milky;
+      extra.disabled = !milky;
+      const shown = milky && extra.checked;
+      root.querySelector("[data-satori-hint]").hidden = !shown;
+      for (const control of [field("satoriPort"), field("satoriTokenEnv")]) {
+        control.closest("label").hidden = !shown;
+        control.disabled = !shown;
+      }
       show();
     };
+    field("satoriEnabled").addEventListener("change", () => protocol());
     gateway.addEventListener("change", () => protocol(true));
     protocol();
     return;
@@ -3107,6 +3150,13 @@ $("#edit-form").onsubmit = (e) => {
           accountId: get("accountId"),
           deployment: milky ? "external" : get("deployment"),
           httpUrl: get("httpUrl"),
+          ...(milky &&
+            f.has("satoriEnabled") && {
+              satori: {
+                port: Number(get("satoriPort")),
+                tokenEnv: get("satoriTokenEnv"),
+              },
+            }),
           ...(!milky && { wsUrl: get("wsUrl") }),
           ...(get("tokenEnv") ? { tokenEnv: get("tokenEnv") } : {}),
           ...(!milky && get("webUrl") ? { webUrl: get("webUrl") } : {}),

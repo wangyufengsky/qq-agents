@@ -97,7 +97,7 @@ export async function viewImage(
   runtime,
   ctx,
   id,
-  { animation, asset, original, eventId, onAuthorized } = {},
+  { animation, asset, original, eventId, onAuthorized, localSticker } = {},
 ) {
   const check = () => {
     const meta = runtime.media.metadata(ctx.agentId, id);
@@ -113,6 +113,7 @@ export async function viewImage(
     animation,
     ctx.controller.signal,
     asset,
+    localSticker,
   );
   check();
   if (original) result[mediaOriginal] = { asset, frames: animated };

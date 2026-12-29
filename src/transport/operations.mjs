@@ -62,7 +62,11 @@ export function stickerList(transport) {
     : transport.call("fetch_custom_face", {});
 }
 
-export async function collectSticker(transport, file) {
+export async function collectSticker(transport, asset, signal) {
+  if (transport.collectSticker) return transport.collectSticker(asset, signal);
+  if (!transport.call)
+    throw Object.assign(Error("TOOL_DISABLED"), { gatewayRejected: true });
+  const file = "base64://" + asset.bytes.toString("base64");
   const result = await transport.call("add_custom_face", { file });
   return { confirmed: true, emojiId: result?.emoji_id };
 }

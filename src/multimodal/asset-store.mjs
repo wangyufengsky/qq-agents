@@ -154,7 +154,14 @@ export class MediaAssetStore {
     };
     return prepareImage(asset, { ...options, decode });
   }
-  async view(agentId, id, animation, signal, asset = this.asset(agentId, id)) {
+  async view(
+    agentId,
+    id,
+    animation,
+    signal,
+    asset = this.asset(agentId, id),
+    localSticker,
+  ) {
     const prepared = await this.prepare(asset, { animation, signal });
     const timing = imageTiming(prepared);
     if (timing) {
@@ -182,6 +189,7 @@ export class MediaAssetStore {
           type: "text",
           text: JSON.stringify({
             ...media,
+            ...localSticker,
             animated: Boolean(timing),
             ...(timing && {
               animation: timing,
@@ -382,9 +390,15 @@ export class MediaAssetStore {
       this.activeDownloads--;
     }
   }
-  collect(agentId, id, { title, tags = [] }) {
+  collect(agentId, id, { title, tags }) {
     const meta = this.metadata(agentId, id);
     if (!meta) throw Error("MEDIA_NOT_FOUND");
+    if (tags === undefined)
+      tags =
+        typeof meta.officialId === "string" &&
+        meta.officialId.startsWith("official-")
+          ? (meta.tags ?? [])
+          : [];
     if (
       typeof title !== "string" ||
       title.length > 300 ||

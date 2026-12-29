@@ -385,11 +385,11 @@ export const definitions = {
       .strict(),
   ],
   sticker_list: [
-    "搜索自己的表情收藏。",
+    "按标题或标签搜索自己的本地表情收藏，包括自己已命名的 QQ 官方表情。",
     z.object({ query: str.max(100).optional() }).strict(),
   ],
   sticker_collect: [
-    "收藏已经读取或生成的图片，传 mediaId 和必填的收藏标题 title，标签 tags 可省略。",
+    "在本地收藏已读取或生成的图片，传 mediaId 和必填的标题 title，标签 tags 可省略。也能给已读取的 Milky 官方表情改本地备注，改名时省略 tags 保留原标签，传 [] 清空。不会上传或改 QQ 云端备注。",
     z
       .object({
         mediaId: str,

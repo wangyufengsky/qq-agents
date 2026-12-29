@@ -29,6 +29,8 @@ function connectionOperational(value) {
     label: _label,
     recovery: _recovery,
     webUrl: _webUrl,
+    // The optional HTTP client has no role in QQ identity or socket recovery.
+    satori: _satori,
     ...rest
   } = value;
   return rest;

@@ -190,11 +190,11 @@ export const legacyDefinitions = {
     }),
   ],
   qq_official_sticker_read: [
-    "查看先前列出的官方收藏表情并登记到自己的媒体库。动图返回按时间抽样的画面；后续可用 sticker_read 按原媒体 ID 分页。",
+    "查看先前列出的官方收藏表情，登记到自己的媒体库并返回 id。Milky 下可用这个 id 作 mediaId，通过 sticker_collect 命名、sticker_list 检索。已有本地备注且允许检索时会返回 localRemark 和 tags。动图返回按时间抽样的画面；后续可用 sticker_read 按原媒体 ID 分页。",
     object({ id }),
   ],
   qq_official_sticker_collect: [
-    "将已登记图片收藏到 QQ 官方表情库，走同一暂停与动作回执规则。",
+    "用 mediaId 将自己有权使用的图片收藏到本账号的 QQ 官方表情库。Milky 需要本机 Satori。使用固定 requestId，结果未知时不要换编号重试。本地取名请用 sticker_collect。",
     object({ requestId: id, mediaId: id }),
   ],
   qq_official_sticker_remark: [
@@ -587,21 +587,30 @@ export async function legacyTool(runtime, ctx, name, args) {
       );
       runtime.assertActive(ctx);
       const m = runtime.media.putAsset(a.id, asset, {
-        title: entry.remark,
+        ...(!t.stickers && { title: entry.remark }),
         officialId: entry.id,
         conversation: ctx.conversation,
       });
       const stored = runtime.media.metadata(a.id, m.id);
       recallBoundary(runtime, ctx).assert(stored);
       taintMedia(ctx, stored);
+      const localSticker =
+        t.stickers &&
+        stored.sticker &&
+        runtime.toolsFor(a, ctx.conversation).includes("sticker_list") &&
+        (!ctx.allowedTools || ctx.allowedTools.includes("sticker_list"))
+          ? { localRemark: stored.title, tags: stored.tags }
+          : undefined;
       return {
         ...m,
-        ...(await viewImage(runtime, ctx, m.id, { asset })),
+        ...localSticker,
+        ...(await viewImage(runtime, ctx, m.id, { asset, localSticker })),
       };
     }
     if (name === "qq_official_sticker_collect") {
       const meta = runtime.media.metadata(a.id, args.mediaId);
       if (!meta) throw Error("MEDIA_NOT_FOUND");
+      if (t.stickers) assertImageSource(runtime, ctx, meta);
       taintMedia(ctx, meta);
       disclose(runtime, ctx);
       return runtime.deliver(ctx, {
@@ -609,10 +618,20 @@ export async function legacyTool(runtime, ctx, name, args) {
         intent: { kind: "official-collect", mediaId: args.mediaId },
         body: "[收藏官方表情]",
         action: true,
+        ...(t.stickers && {
+          metadata: { mediaId: args.mediaId },
+          validate: () =>
+            assertImageSource(
+              runtime,
+              ctx,
+              runtime.media.metadata(a.id, args.mediaId),
+            ),
+        }),
         send: (transport) =>
           collectSticker(
             transport,
-            runtime.media.segment(a.id, args.mediaId).data.file,
+            runtime.media.asset(a.id, args.mediaId),
+            ctx.controller.signal,
           ),
       });
     }
