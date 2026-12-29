@@ -317,6 +317,8 @@ function safeFailure(error) {
       "No message was sent. Use a registered standard QQ face ID in segments, such as {type:'face',id:'20'} for 偷笑. Do not guess an unknown ID or use a textual [QQ表情：名称] marker as a send command.",
     REACT_ALREADY_ATTEMPTED:
       "This message and face already have a pending or unknown reaction. Do not submit the same reaction with another requestId. Inspect the original delivery receipt; waiting, rewriting the reference or starting another turn does not establish non-delivery.",
+    GARDEN_FOOD_NOT_DIVISIBLE:
+      "只有 tray.food 中 canSplit 为真的整份手作可在一盘里分给多人，小份只能送给一人。",
     WORKSPACE_GIT_PR_NOT_OWNED:
       "只能同步自己的 PR。未启用互审时也只能回复自己的 PR。请检查工作区和编号。",
     WORKSPACE_GIT_PEER_DISABLED:

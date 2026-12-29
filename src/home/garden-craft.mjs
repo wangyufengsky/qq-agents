@@ -6,7 +6,7 @@ import { gardenGifts } from "../../public/garden-art/gifts.js";
 /** @typedef {{id:string,cropId:string,quality:string,plantId?:string,leafShape?:string,meta?:HarvestMeta}} Lot */
 /** @typedef {{cropId:string,cropName:string,quality:string,plantId?:string,maturedDay?:number,carers?:string[],leafShape?:string} & HarvestMeta} Ingredient */
 /** @typedef {{kind:string,id:string,name:string}} CraftMaker */
-/** @typedef {{recipeId:string,ingredients:(Ingredient & {maker?:string,makerRef?:CraftMaker,color?:string})[],makers?:string[],makerRefs?:CraftMaker[],mothMark?:boolean}} CraftMeta */
+/** @typedef {{recipeId:string,ingredients:(Ingredient & {maker?:string,makerRef?:CraftMaker,color?:string})[],makers?:string[],makerRefs?:CraftMaker[],mothMark?:boolean,portions?:number}} CraftMeta */
 /** @typedef {{price:number,count:number,crops:string[],quality?:string,facility?:true,leaf?:true,stage?:HarvestMeta["harvestStage"],print?:true,requirements:string[]}} Recipe */
 
 const flowers = [

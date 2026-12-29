@@ -10,6 +10,7 @@ import {
   worldGardenShelves,
 } from "../gaia/property-garden-view.mjs";
 import { z } from "zod";
+import { canSplitGardenFood } from "../gaia/property-items.mjs";
 import {
   prepareGardenMoment,
   sameGardenMoment,
@@ -222,6 +223,24 @@ function gardenWorkshop(runtime, state) {
   };
 }
 
+/** @param {any} runtime @param {string} roleId @param {ReturnType<typeof roleGifts>["items"]} items */
+function gardenTray(runtime, roleId, items) {
+  return {
+    guests: recipients(runtime)
+      .filter(({ kind, id }) => kind !== "agent" || id !== roleId)
+      .map(({ name, kind, id }) => ({ name, recipient: { kind, id } })),
+    food: items
+      .filter(
+        (item) => item.usable && !item.loaned && !item.inUse && !item.reserved,
+      )
+      .map(({ id, name, giftId, craftMeta }) => ({
+        itemId: id,
+        name,
+        canSplit: canSplitGardenFood(giftId, craftMeta),
+      })),
+  };
+}
+
 /** @param {any} runtime @param {string} roleId */
 export function subjectGardenGifts(runtime, roleId) {
   const state = runtime.home.garden.snapshot(runtime.now(), false);
@@ -233,6 +252,9 @@ export function subjectGardenGifts(runtime, roleId) {
   return {
     items: gardenGiftSources(runtime, roleId),
     personalGifts,
+    ...(allowsGardenPropertyRole(runtime, roleId) && {
+      tray: gardenTray(runtime, roleId, personalGifts.items),
+    }),
     ...gardenWorkshop(runtime, state),
   };
 }
@@ -543,6 +565,7 @@ export function subjectGardenView(
     ...eventActions(state),
     ...currentExplorerActions(garden, state, owner),
   ];
+  const personalGifts = roleGifts(runtime, roleId, state);
   const view = {
     balance: state.balance,
     scene: {
@@ -577,7 +600,8 @@ export function subjectGardenView(
         )
       : [],
     gifts: gardenGiftSources(runtime, roleId),
-    personalGifts: roleGifts(runtime, roleId, state),
+    personalGifts,
+    tray: gardenTray(runtime, roleId, personalGifts.items),
     giftActions: {
       craft_gift: {
         recipeId: "手作配方 ID",
@@ -598,6 +622,10 @@ export function subjectGardenView(
         itemId: "自己的单份物品 ID",
         recipient: "{kind,id}",
         note: "可选纸条",
+      },
+      serve_food: {
+        servings:
+          "1–12 份，每份取 tray.food 的 itemId 和 tray.guests 的 recipient，可附私人 note。canSplit 为真时同一 itemId 可给不同客人均分。",
       },
       use_gift: { itemId: "自己的可食用物品 ID" },
       display_gift: {

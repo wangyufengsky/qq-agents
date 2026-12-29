@@ -402,7 +402,7 @@ export function useHabitatService(runtime, ctx, args) {
       definitions[/** @type {keyof typeof definitions} */ (name)][1]
     );
     const parsed = schema.parse({ ...parameters, requestId: "gaia_preview" });
-    if (name === "garden_act") validateGardenActionInput(parsed);
+    if (name === "garden_act") validateGardenActionInput(parsed, runtime, ctx);
     const world = runtime.gaia.worldFor(ctx.agentId);
     if (name === "garden_act") {
       if (
@@ -425,7 +425,7 @@ export function useHabitatService(runtime, ctx, args) {
         performGardenAction(
           runtime,
           { kind: "agent", id: ctx.agentId, turnId: ctx.turnId },
-          gardenActionInput({ ...parsed, requestId }),
+          gardenActionInput({ ...parsed, requestId }, runtime, ctx),
         );
       // Validate the digest of a committed direct action before claiming its
       // service alias. A mismatched retry must not poison the valid request.

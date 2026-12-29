@@ -855,7 +855,10 @@ function personalGiftMarkup(state, view) {
       view.filter === "all" ||
       (view.filter === "displayed" ? item.slot : item.source),
   );
-  const groups = Map.groupBy(filtered, (item) => item.giftId);
+  const groups = Map.groupBy(
+    filtered,
+    (item) => item.giftId + ":" + (item.craftMeta?.portions ?? 1),
+  );
   const byId = new Map(received.map((source) => [source.id, source]));
   return `<header class="cabinet-heading"><h3>我的展示柜</h3><span>${shelf.length} / ${giftShelfSlots.length} 格</span></header>
     ${shelfMarkup(shelf, true, state.pauseReason)}
@@ -866,10 +869,11 @@ function personalGiftMarkup(state, view) {
   </div><div class="garden-shelf">${
     Array.from(
       groups,
-      ([giftId, copies]) => `<article class="garden-good">
-    ${productArt("gift", giftId)}<strong>${esc(copies[0].name)}</strong><span>${copies.length} 份</span>
+      ([, copies]) => `<article class="garden-good">
+    ${productArt("gift", copies[0].giftId)}<strong>${esc(copies[0].name)}</strong><span>${copies.length} 份</span>
     <details><summary>查看物品</summary>${copies
       .map((item, index) => {
+        const { giftId } = item;
         const source =
           typeof item.source === "object" ? item.source : byId.get(item.source);
         const unavailable = item.loaned || item.inUse || item.reserved;
