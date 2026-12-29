@@ -8,7 +8,7 @@
 
 ## 0.9.0（2026-12-30）
 
-### 发布 QQ Agents 0.9.0
+### 发布 QQ Agents 0.9.0（[#655](https://github.com/wangyufengsky/qq-agents/pull/655)）
 
 新接 QQ 推荐 LLBot + Milky，也可以只让角色在本地生活。GitHub 首页提供[一键安装](docs/AI-INSTALL.md)和[升级并迁移](docs/AI-MIGRATE.md)两段可交给 AI 助手的指令。安装向导在只提供 HTTP 根地址时默认使用 Milky，兼容带 WebSocket 的旧答案。可选同机 Satori，默认关闭。旧连接只升级框架时保持原网关，迁移时可用 `--milky` 和单连接文件预检，不必另存全部配置。原有完整目标配置流程仍可用。
 
