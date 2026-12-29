@@ -317,7 +317,9 @@ try {
       ? "BEGIN"
       : "PRAGMA busy_timeout=5000; BEGIN IMMEDIATE",
   );
-  const switchPlan = target && gatewayPreview(db, config, target, generation);
+  const switchPlan =
+    target &&
+    gatewayPreview(db, config, target, generation, { reviewGaps: true });
   // The read-only preview also works on the schema immediately preceding
   // this adapter. Install the evidence column only under the offline lock.
   if (action === "apply") initializeRouteEvidence(db);
