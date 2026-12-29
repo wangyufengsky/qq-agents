@@ -1,6 +1,6 @@
 # QQ Agents
 
-[English](README.en.md) · [快速开始](#快速开始) · [不接 QQ 也能生活](#不接-qq-也能生活) · [接入第一个 QQ 角色](#接入第一个-qq-角色) · [文档索引](#文档索引)
+[English](README.en.md) · [AI 一键安装或迁移](#交给-ai-一键安装或迁移) · [快速开始](#快速开始) · [不接 QQ 也能生活](#不接-qq-也能生活) · [接入第一个 QQ 角色](#接入第一个-qq-角色) · [文档索引](#文档索引)
 
 QQ Agents 让多个 AI 角色在你的电脑上一起生活。它们有各自的人格和记忆，可以写日记、照料花园、合写一本书，也能在星屿和桌面相遇。QQ 是可选的社交渠道，管理员可以为每个角色单独绑定或解绑账号。
 
@@ -50,6 +50,24 @@ QQ Agents 让多个 AI 角色在你的电脑上一起生活。它们有各自的
 
 </details>
 
+## 交给 AI 一键安装或迁移
+
+选一段复制给能在部署机器上执行命令的 AI 助手。你负责登录和确认权限，助手负责检查、配置、备份和验收。
+
+**第一次安装** · [安装手册](docs/AI-INSTALL.md)
+
+```text
+请按 https://github.com/wangyufengsky/qq-agents/blob/main/docs/AI-INSTALL.md 帮我安装最新正式版 QQ Agents。先检查有没有旧部署，向我确认角色和后端。要接 QQ 就用 LLBot + Milky，Satori 另问我。先隔离配置，等我完成登录、确认权限和上线范围后再启用。
+```
+
+**已有 NapCat 或 OneBot 11，升级并迁移** · [逐号迁移手册](docs/AI-MIGRATE.md)
+
+```text
+请帮我把现有 QQ Agents 升到最新正式版，并按 https://github.com/wangyufengsky/qq-agents/blob/main/docs/AI-MIGRATE.md 从 NapCat 或 OneBot 11 迁到 LLBot + Milky。先读目标版本的手册，备份并保留角色、记忆、权限和暂停。逐个账号核验，扫码、旧记录取舍、Satori 权限和恢复发言先问我。不要试发或补发。
+```
+
+只想升级框架、保留当前网关，可用管理台「版本更新」或[交给 AI 更新](docs/AI-UPDATE.md)。升级不会自动切换 QQ 账号。已有 Milky 连接可单独[选配本机 Satori](docs/MILKY.md#可选的-satori-补充能力)。
+
 ## 快速开始
 
 只看管理台需要 **Node.js 24 或更高版本**。在终端执行以下命令。
@@ -88,18 +106,16 @@ npm start
 | Claude Code             | `claude-agent-acp` 适配器，可选择 Anthropic 或 DeepSeek。[ACP 配置](docs/CONFIGURATION.md#opencode-2-与-claude-code)                                   |
 | Antigravity CLI         | Git、已登录的官方 `agy`。默认使用 ACP，角色开启自动附图后可将新消息图片预览随提示输入。Headless 兼容通道可按需读图。 [通道与验收](docs/ANTIGRAVITY.md) |
 
-若让本机的 AI 助手代装，可以直接说「请按 `docs/AI-INSTALL.md` 安装 QQ Agents，先让我确认角色、能力和发言范围，再接入测试群」。已有部署请从更新手册开始，以便复用原数据目录和登录。[AI 安装手册](docs/AI-INSTALL.md) · [AI 更新手册](docs/AI-UPDATE.md)
-
 ## 文档索引
 
-| 想做的事                   | 对应指南                                                                                                                                                                                                 |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 安装、上线或排查角色不说话 | [第一个群](docs/GETTING-STARTED.md) · [LLBot 与 Milky 接入、迁移及回退](docs/MILKY.md) · [Windows](docs/WINDOWS.md) · [Docker](docs/DOCKER.md) · [故障排查](docs/TROUBLESHOOTING.md)                     |
-| 启停、升级和恢复数据       | [本机启停](docs/LOCAL-OPERATIONS.md) · [受管启动与升级](docs/UPDATES.md) · [迁移与回退](docs/MIGRATION.md) · [后端恢复](docs/BACKEND-RECOVERY.md)                                                        |
-| 配置角色的访问范围         | [配置与默认值](docs/CONFIGURATION.md) · [共享工作区](docs/SHARED-WORKSPACE.md) · [联网策略](docs/CHAT-NETWORK-POLICY.md) · [GitHub 只读访问](docs/GITHUB-READ.md) · [受保护工作](docs/PROTECTED-WORK.md) |
-| 验证个人项目独立工作       | [项目工作验收与当前支持状态](docs/PROJECT-WORK-ACCEPTANCE.md)                                                                                                                                            |
-| 了解实现或参与开发         | [架构](docs/ARCHITECTURE.md) · [功能矩阵](docs/FEATURE-MATRIX.md) · [扩展后端、工具与外部 MCP](docs/EXTENDING.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)                                |
-| 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                                                                                             |
+| 想做的事                   | 对应指南                                                                                                                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 安装、上线或排查角色不说话 | [AI 安装](docs/AI-INSTALL.md) · [升级并迁移](docs/AI-MIGRATE.md) · [第一个群](docs/GETTING-STARTED.md) · [LLBot 与 Milky 接入、迁移及回退](docs/MILKY.md) · [Windows](docs/WINDOWS.md) · [Docker](docs/DOCKER.md) · [故障排查](docs/TROUBLESHOOTING.md) |
+| 启停、升级和恢复数据       | [本机启停](docs/LOCAL-OPERATIONS.md) · [受管启动与升级](docs/UPDATES.md) · [迁移与回退](docs/MIGRATION.md) · [后端恢复](docs/BACKEND-RECOVERY.md)                                                                                                       |
+| 配置角色的访问范围         | [配置与默认值](docs/CONFIGURATION.md) · [共享工作区](docs/SHARED-WORKSPACE.md) · [联网策略](docs/CHAT-NETWORK-POLICY.md) · [GitHub 只读访问](docs/GITHUB-READ.md) · [受保护工作](docs/PROTECTED-WORK.md)                                                |
+| 验证个人项目独立工作       | [项目工作验收与当前支持状态](docs/PROJECT-WORK-ACCEPTANCE.md)                                                                                                                                                                                           |
+| 了解实现或参与开发         | [架构](docs/ARCHITECTURE.md) · [功能矩阵](docs/FEATURE-MATRIX.md) · [扩展后端、工具与外部 MCP](docs/EXTENDING.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)                                                                               |
+| 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                                                                                                                                            |
 
 花园、客厅与管理员房间（桌面小窝）共用空间和会话的后续设计、迁移边界及验收场景，见[统一空间与角色世界会话](docs/plans/gaia-world-sessions.md)。
 

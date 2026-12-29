@@ -7,7 +7,7 @@ QQ Agents 可以直接在 Windows 10/11 上运行，CI 在 `windows-latest` 上�
 - **Node.js 24 或更高版本**（[nodejs.org](https://nodejs.org/) 或 `winget install OpenJS.NodeJS`）。
 - **Git**：用于获取代码。仓库的 `.gitattributes` 固定使用 LF 换行，不需要改 `core.autocrlf`。
 - **FFmpeg / FFprobe**（语音和 GIF 需要）：`winget install Gyan.FFmpeg` 或 `choco install ffmpeg`，装好后新开终端确认 `ffmpeg -version` 能运行。不在 `PATH` 里时用 `FFMPEG_PATH` 指向 `ffmpeg.exe`。
-- **NapCat**：使用 NapCat 的 Windows 版本，按其文档登录 QQ，并在 OneBot 11 网络配置里开启 HTTP 服务器和正向 WebSocket 服务器（见 [入门指南第 0 节](GETTING-STARTED.md#0-准备)）。地址填 `127.0.0.1`。
+- **可选 QQ 网关**。新装用 [LLBot + Milky](AI-INSTALL.md#第-3-步准备-qq-网关)，已有 OneBot 11 可保留或[逐号迁移](AI-MIGRATE.md)。无需 QQ 的安装跳过这一步。
 
 ## 1. 启动管理台（PowerShell）
 
@@ -31,15 +31,14 @@ node src/main.mjs --data "$env:USERPROFILE\qq-agents-data" --port 3210
 
 ## 2. 环境变量
 
-配置里只保存环境变量的名字。在 PowerShell 中为当前窗口设置：
+在 PowerShell 中用隐藏提示录入所需的密钥。示例是 Milky 接口令牌和一个 OpenAI 兼容后端的密钥，变量名按实际配置替换。已有 OneBot 用户使用原变量名。登录授权只填进 LLBot。
 
 ```powershell
-$env:QQ_UNIFIED_ONEBOT_A = '<NapCat 中设置的 token>'
-$env:QQ_UNIFIED_DEEPSEEK_KEY = '<API key>'
-npm start -- --live
+npm run setup -- secret QQ_AGENTS_MILKY_A
+npm run setup -- secret QQ_AGENTS_API_KEY
 ```
 
-这些变量只对当前窗口有效，关闭后需要重新设置。不要用 `setx` 把令牌写进用户环境变量，否则所有程序都能读到它。
+自定义数据目录时每条命令都追加相同的 `--data` 路径。进程中的同名环境变量优先，不要用 `setx` 在用户全局环境保存密钥。
 
 ## 3. AI 后端
 

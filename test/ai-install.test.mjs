@@ -99,6 +99,8 @@ test("init writes config, a private generated token and NapCat's OneBot file; re
     }),
     { mode: 0o644 },
   );
+  // Exercise preservation of the existing mode even under a restrictive umask.
+  if (posix) fs.chmodSync(napcatFile, 0o644);
   const result = init({
     root,
     answers: answers(),
@@ -415,6 +417,74 @@ test("setup with no QQ needs no gateway, secrets or login", (t) => {
   assert.equal(cfg.agents[0].paused, false);
   assert.deepEqual(cfg.connections, []);
 });
+test("HTTP-only setup defaults to Milky, leaving saved OneBot answers and optional QQ intact", (t) => {
+  const local = answers();
+  delete local.qq.wsUrl;
+  const config = buildConfig(local);
+  const c = config.connections[0];
+  assert.equal(c.gateway, "milky");
+  assert.equal(c.messageIdNamespace, "milky");
+  assert.equal(c.tokenEnv, "QQ_AGENTS_MILKY_TOKEN");
+  assert.equal(c.deployment, "external");
+  assert.equal(c.enabled, false);
+  assert.equal(c.wsUrl, undefined);
+  assert.equal(c.satori, undefined);
+  assert.equal(config.mode, "isolated");
+  assert.equal(config.globalPaused && config.agents[0].paused, true);
+  assert.equal(buildConfig(answers()).connections[0].gateway, "napcat");
+  const other = answers();
+  other.qq.gateway = "onebot";
+  assert.equal(buildConfig(other).connections[0].gateway, "onebot");
+  other.qq.gateway = "milky";
+  assert.throws(() => buildConfig(other));
+  const root = temp(t);
+  assert.throws(
+    () => init({ root, answers: local, napcatConfig: root }),
+    /CONFIG_SCHEMA_INVALID/,
+  );
+  assert.equal(fs.existsSync(path.join(root, "config.json")), false);
+  const secret = "private-test-value";
+  const result = init({
+    root,
+    answers: local,
+    env: { QQ_AGENTS_MILKY_TOKEN: secret },
+  });
+  assert.equal(result.milkyTokenSource, "environment");
+  assert.equal(result.onebotTokenSource, undefined);
+  assert.equal(JSON.stringify(result).includes(secret), false);
+  assert.equal(fs.existsSync(path.join(root, "secrets.json")), false);
+  assert.equal(goLive({ root }).enabledConnections[0], c.id);
+});
+
+test("optional Satori setup requires its own credential and cannot target a container", (t) => {
+  const a = answers();
+  delete a.qq.wsUrl;
+  a.qq.satori = { port: 5601, tokenEnv: "TEST_SATORI" };
+  const root = temp(t);
+  const result = init({ root, answers: a, env: {} });
+  const saved = JSON.parse(
+    fs.readFileSync(path.join(root, "config.json"), "utf8"),
+  );
+  assert.deepEqual(saved.connections[0].satori, a.qq.satori);
+  assert.ok(result.missingSecrets.includes("TEST_SATORI"));
+  assert.equal(readLocalSecrets(root).TEST_SATORI, undefined);
+  assert.ok(
+    !init({
+      root: temp(t),
+      answers: a,
+      env: { TEST_SATORI: "test" },
+    }).missingSecrets.includes("TEST_SATORI"),
+  );
+  a.qq.tokenEnv = "TEST_SATORI";
+  assert.throws(() => buildConfig(a));
+  delete a.qq.tokenEnv;
+  a.qq.httpUrl = "http://llbot:3010";
+  a.qq.allowPrivateNetwork = true;
+  assert.throws(() => buildConfig(a));
+  delete a.qq.satori;
+  assert.equal(buildConfig(a).connections[0].gateway, "milky");
+});
+
 test("Milky setup keeps QQ disabled and doctor verifies only the authenticated HTTP identity", async (t) => {
   const root = temp(t),
     a = answers();
