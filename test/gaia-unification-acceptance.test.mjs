@@ -293,6 +293,8 @@ for (const paired of [false, true]) {
         assert.equal(fs.existsSync(path.join(data, "gaia")), false);
       };
       const checkClients = async ({ call }, afterGift = false) => {
+        const { value: settings } = await call("/api/config");
+        assert.equal(settings.config.workspaceCreation, null);
         await call("/api/pause", { body: { paused: false } });
         const client = randomUUID();
         const { value } = await call("/api/desktop-home/client", {

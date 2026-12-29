@@ -58,6 +58,7 @@ export async function createLegacyHomeFixture({
   const settings = config(agentCount);
   // Keep this configuration within the frozen source schema.
   delete settings.sharedWorkspaces;
+  delete settings.workspaceCreation;
   settings.board.enabled = true;
   settings.homeSocial = { ...settings.homeSocial, enabled: true };
   settings.gaia = {

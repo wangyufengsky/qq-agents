@@ -110,8 +110,7 @@ function setup(t, options = {}) {
     call: (input = create, actor = ctx) => runtime.callTool(actor, tool, input),
   };
 }
-test("a role creates a private project once and keeps working as Maintainer without acquiring merge rights", async (t) => {
-  const { runtime, ctx, roles, root, calls, configStore, call } = setup(t);
+function bindApps(runtime, roles) {
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const apps = path.join(runtime.installationRoot, "github-apps");
   fs.mkdirSync(apps);
@@ -127,6 +126,11 @@ test("a role creates a private project once and keeps working as Maintainer with
       }),
     );
   }
+}
+
+test("a role creates a private project once and keeps working as Maintainer without acquiring merge rights", async (t) => {
+  const { runtime, ctx, roles, root, calls, configStore, call } = setup(t);
+  bindApps(runtime, roles);
   const catalog = scopedCatalog(runtime, ctx, { names: [tool] });
   assert.match(catalog.tools[0].description, /Maintainer/);
   assert.match(JSON.stringify(catalog.tools[0].inputSchema), /requestId/);
@@ -244,6 +248,53 @@ test("a failed checkout resumes only the original private repository, including 
   assert.deepEqual(created.pendingApps, created.roles);
   assert.equal(calls.filter((c) => c[0] === "POST").length, 1);
 });
+test("a saved project missing its receipt recovers exactly once without rewriting config or reauthorizing Apps", async (t) => {
+  const options = {};
+  const { runtime, call, provision, calls, configStore, root, roles } = setup(
+    t,
+    options,
+  );
+  bindApps(runtime, roles);
+  const { store } = runtime.workspaces;
+  const commit = store.commitEdit.bind(store);
+  store.commitEdit = (edit) => {
+    if (edit.action === "project_create") throw Error("receipt offline");
+    return commit(edit);
+  };
+  await assert.rejects(call(), /WORKSPACE_PROJECT_INCOMPLETE/);
+  const [ws] = new ConfigStore(configStore.file).value.sharedWorkspaces;
+  assert.equal(ws.id, create.workspaceId);
+  assert.equal(store.listEdits(ws.id).items.length, 0);
+  const revision = configStore.revision;
+  const before = calls.length;
+  runtime.workspaces = new SharedWorkspaceService(runtime);
+  provision();
+  runtime.changeConfig = () => assert.fail("must not save the workspace twice");
+  options.response = { ...repository, private: false };
+  await assert.rejects(call(), /WORKSPACE_PROJECT_UNCONFIRMED/);
+  options.response = repository;
+  const original = runtime.config.sharedWorkspaces[0];
+  runtime.config.sharedWorkspaces[0] = { ...original, maintainerId: roles[1] };
+  await assert.rejects(call(), /WORKSPACE_PROJECT_EXISTS/);
+  runtime.config.sharedWorkspaces[0] = original;
+  const repo = path.join(root, ws.id, "repo");
+  fs.renameSync(repo, repo + ".old");
+  fs.mkdirSync(repo);
+  await assert.rejects(call(), /WORKSPACE_PROJECT_INCOMPLETE/);
+  fs.rmdirSync(repo);
+  fs.renameSync(repo + ".old", repo);
+  assert.equal(store.listEdits(ws.id).items.length, 0);
+  const recovered = await call();
+  assert.equal(recovered.status, "created");
+  assert.deepEqual(recovered.pendingApps, [roles[2]]);
+  assert.deepEqual(await call(), { ...recovered, replayed: true });
+  assert.equal(configStore.revision, revision);
+  assert.equal(runtime.config.sharedWorkspaces.length, 1);
+  assert.ok(calls.slice(before).every(([method]) => method === "GET"));
+  assert.equal(store.listEdits(ws.id).items.length, 1);
+  assert.equal(store.listEdits(ws.id).items[0].action, "project_create");
+});
+
 test("after a save failure only the original verified checkout can be registered", async (t) => {
   const { runtime, call, calls, configStore, root } = setup(t);
   const save = configStore.save;

@@ -327,7 +327,7 @@ function safeFailure(error) {
       "工作区 ID 或本机目录已占用，请核对 workspace_list。",
     WORKSPACE_PROJECT_LIMIT: "共享工作区已满，请联系管理员。",
     WORKSPACE_PROJECT_INCOMPLETE:
-      "私库已创建，接入尚未完成。请沿用原 requestId 和参数续办，勿另建。",
+      "私库已创建，接入或回执尚未完成。请沿用原 requestId 和参数续办，勿另建。",
     WORKSPACE_PROJECT_ACCOUNT_MISMATCH:
       "当前 GitHub 登录与授权所有者不符，请管理员核对。",
     WORKSPACE_GIT_PR_NOT_OWNED:

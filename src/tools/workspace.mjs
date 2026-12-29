@@ -14,7 +14,7 @@ const WORKSPACE_NOTICE =
 
 export const workspaceDefinitions = {
   workspace_project: [
-    "获授权的主人格、桌面和世界回合可自行立项。先用 workspace_list 看 creation 中共同参与的角色。create 填 workspaceId（英文小写开头，最多 64 位，可含数字、短横线、下划线，同时是 GitHub 仓库名）、name 和可选 description。使用已授权账号新建私库并自动接入共享工作区，所有参与角色用自己的 App 协作。自己成为 Maintainer，可用 update 带原 workspaceId、name、description 替换项目名称和说明，不改仓库名。仅写适合参与者看的资料，仓库名会提交到 GitHub。每次必填新 requestId，丢失回执或接入未完成只用原号原参重试。created 才已接入；pendingApps 中的角色需管理员检查该仓库的 App 授权。用 workspace_git_contribute 的 branch 开稿、pr_create 邀请审阅，最终合并由管理员决定。",
+    "获授权的主人格、桌面和世界回合可自行立项。先用 workspace_list 看 creation 中共同参与的角色。create 填 workspaceId（英文小写开头，最多 64 位，可含数字、短横线、下划线，同时是 GitHub 仓库名）、name 和可选 description。使用已授权账号新建私库并自动接入共享工作区，所有参与角色用自己的 App 协作。自己成为 Maintainer，可用 update 带原 workspaceId、name、description 替换项目名称和说明，不改仓库名。仅写适合参与者看的资料，仓库名会提交到 GitHub。每次必填新 requestId，丢失回执或接入未完成只用原号原参重试，核对已登记的项目后可补回执。created 才已接入；pendingApps 中的角色需管理员检查该仓库的 App 授权。用 workspace_git_contribute 的 branch 开稿、pr_create 邀请审阅，最终合并由管理员决定。",
     z.discriminatedUnion("action", [
       z.strictObject({
         action: z.literal("create"),

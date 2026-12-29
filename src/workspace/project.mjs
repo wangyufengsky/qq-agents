@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { addProjectApp, requestGithub, roleApp } from "./github-app.mjs";
 import {
   canCreateWorkspace,
@@ -64,13 +65,14 @@ export async function workspaceProject(service, actor, input) {
       throw Error("WORKSPACE_ACCESS_DENIED");
     return { ...JSON.parse(previous.result_json), replayed: true };
   }
-  /** @param {Workspace[]} next @param {object} result */
+  /** @param {Workspace[] | null} next @param {object} result */
   async function finish(next, result) {
     current();
-    await runtime.changeConfig(
-      { ...config, sharedWorkspaces: next },
-      runtime.configStore.revision,
-    );
+    if (next)
+      await runtime.changeConfig(
+        { ...config, sharedWorkspaces: next },
+        runtime.configStore.revision,
+      );
     store.commitEdit({
       workspaceId,
       actor,
@@ -92,14 +94,17 @@ export async function workspaceProject(service, actor, input) {
       { status: "updated", workspaceId, maintainerId: actor.id },
     );
   }
-  if (existing) throw Error("WORKSPACE_PROJECT_EXISTS");
-  if (workspaces.length >= 32) throw Error("WORKSPACE_PROJECT_LIMIT");
   const checkpoint = store.getReceipt("@projects", actorKey, requestId);
   if (checkpoint && checkpoint.fingerprint !== fingerprint)
     throw Error("WORKSPACE_REQUEST_CONFLICT");
   const saved = checkpoint && JSON.parse(checkpoint.result_json);
   if (saved?.error) throw Error(saved.error);
-  const parent = service.projectRoot(policy.root, workspaceId);
+  if (existing && !saved?.result) throw Error("WORKSPACE_PROJECT_EXISTS");
+  if (!existing && workspaces.length >= 32)
+    throw Error("WORKSPACE_PROJECT_LIMIT");
+  const parent = existing
+    ? service.validateRoot(policy.root)
+    : service.projectRoot(policy.root, workspaceId);
   const folder = path.join(parent.realPath, workspaceId);
   const ws = sharedWorkspaceSchema.parse({
     id: workspaceId,
@@ -120,6 +125,8 @@ export async function workspaceProject(service, actor, input) {
       autoSyncBase: true,
     },
   });
+  if (existing && !isDeepStrictEqual(existing, ws))
+    throw Error("WORKSPACE_PROJECT_EXISTS");
   const folderExists = () => fs.lstatSync(folder, { throwIfNoEntry: false });
   if (!saved?.folder && folderExists()) throw Error("WORKSPACE_PROJECT_EXISTS");
   const repository = policy.owner + "/" + workspaceId;
@@ -187,6 +194,10 @@ export async function workspaceProject(service, actor, input) {
     const cloned = [checkout.dev, checkout.ino].join(":");
     if (saved?.cloned && saved.cloned !== cloned)
       throw Error("WORKSPACE_PATH_DENIED");
+    // Config and the edit receipt live in different stores. Repair only a matching
+    // registration, preserving its original App results without repeating grants.
+    if (saved?.result)
+      return await finish(existing ? null : [...workspaces, ws], saved.result);
     save({ repoId, folder: identity, cloned });
     current();
     // App access is scoped by the numeric id returned by the creation call.
@@ -214,7 +225,7 @@ export async function workspaceProject(service, actor, input) {
     current();
     service.validateRoot(folder, snap);
     service.validateRoot(ws.root, checkout);
-    return await finish([...workspaces, ws], {
+    const result = {
       status: "created",
       workspaceId,
       maintainerId: actor.id,
@@ -222,7 +233,9 @@ export async function workspaceProject(service, actor, input) {
       private: true,
       roles: ws.roles,
       pendingApps,
-    });
+    };
+    save({ repoId, folder: identity, cloned, result });
+    return await finish([...workspaces, ws], result);
   } catch (cause) {
     throw Error("WORKSPACE_PROJECT_INCOMPLETE", { cause });
   }
