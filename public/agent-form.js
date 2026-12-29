@@ -783,7 +783,7 @@ const agentForm = {
             "outageNoticeText",
             "掉线提示内容（最多 200 字）",
             row.behavior?.outageNotice?.text ?? "",
-            'maxlength="200" placeholder="{agent} 的 QQ 掉线了：{reason}。请到 NapCat 看一下。"',
+            'maxlength="200" placeholder="{agent} 的 QQ 掉线了，{reason}。请检查对应的 QQ 实例。"',
           ) +
           check(
             "outageNoticeRecovered",

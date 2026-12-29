@@ -155,7 +155,7 @@ export const definitions = {
     functionalResultSchema,
   ],
   qq_recall: [
-    "撤回自己在当前聊天刚确认发出的消息。messageRef 用记录 ID 或本会话消息号；默认限 110 秒、每小时 3 次。超时或未知结果不可换 requestId 重试，撤回不恢复回复额度，原始经历保留。",
+    "撤回自己在当前聊天刚确认发出的消息。Milky 从原消息发送时间计算时限，延迟核对不会延长。messageRef 用记录 ID 或本会话消息号；默认限 110 秒、每小时 3 次。超时或未知结果不可换 requestId 重试，撤回不恢复回复额度，原始经历保留。",
     z
       .object({
         requestId: str.min(1).max(200),
@@ -316,7 +316,7 @@ export const definitions = {
       .strict(),
   ],
   qq_send: [
-    "向服务端绑定的当前会话发送文字、标准 QQ 表情或已登记图片。text 与 segments 只能选一个；segments 按顺序混排文字和表情，最多32段、累计文字8000字符，纯表情也可发送。例如 [{type:'text',text:'好呀'},{type:'face',id:'20'}]；20=偷笑、5=流泪、14=微笑、28=憨笑、76=赞。只用已登记编号，不猜名称；[QQ表情：名称] 是接收说明，写进 text 只会发送文字。mediaId 仍可追加图片。普通回复可选 readThroughSeq 提交本回合实际处理的连续已读水位，要求 qq_mark_read 仍启用且未选择主动意图，只在本次投递确认成功且回合仍有效时生效；省略时保持原行为。同一 requestId 的重复调用只能补写首次已确认回执绑定的水位，不能借重复调用处理后到消息。存在水位时返回 readCheckpoint={throughSeq,applied}；applied=false 仍表示消息已发送；有精确冻结证据时可用原创建参数补写同一水位。requestId 是本会话的创建幂等键，实际投递编号从回执或 draft.items.requestId 获取。开场输入完整时可一次发送。若返回草稿，按 preparation 补读，检查其中可选的 memoryRecall 历史线索，再决定是否用 qq_draft 继续。超时未知绝不换编号重发。",
+    "向服务端绑定的当前会话发送文字、标准 QQ 表情或已登记图片。text 与 segments 只能选一个；segments 按顺序混排文字和表情，最多32段、累计文字8000字符，纯表情也可发送。例如 [{type:'text',text:'好呀'},{type:'face',id:'20'}]；20=偷笑、5=流泪、14=微笑、28=憨笑、76=赞。只用已登记编号，不猜名称；[QQ表情：名称] 是接收说明，写进 text 只会发送文字。mediaId 仍可追加图片。普通回复可选 readThroughSeq 提交本回合实际处理的连续已读水位，要求 qq_mark_read 仍启用且未选择主动意图，只在本次投递确认成功且回合仍有效时生效；省略时保持原行为。同一 requestId 的重复调用只能补写首次已确认回执绑定的水位，不能借重复调用处理后到消息。存在水位时返回 readCheckpoint={throughSeq,applied}；applied=false 仍表示消息已发送；有精确冻结证据时可用原创建参数补写同一水位。requestId 是本会话的创建幂等键，实际投递编号从回执或 draft.items.requestId 获取。开场输入完整时可一次发送。若返回草稿，按 preparation 补读，检查其中可选的 memoryRecall 历史线索，再决定是否用 qq_draft 继续。超时未知绝不换编号重发。Milky 私聊只支持已确认的好友。组合消息有序号仍可能缺段，按原投递编号核对。",
     z
       .object({
         requestId: str.min(1).max(200),
@@ -346,7 +346,7 @@ export const definitions = {
       .strict(),
   ],
   qq_delivery_status: [
-    "查询本角色当前聊天的投递账本，默认只列 pending/unknown，并尝试向网关核对同群的未知投递。latest 为最近更新的回执。可用 verifyRequestId 指定实际投递编号。只有可验证的回执会补记成功。创建编号用于查询原稿件。未知请求仍受防重发保护。",
+    "查询本角色当前聊天的投递账本，默认只列 pending/unknown，并尝试向网关核对同群的未知投递。latest 为最近更新的回执。可用 verifyRequestId 指定实际投递编号。Milky 指定 verifyRequestId 时按已知序号核对本会话的组合消息。MILKY_CONTENT_PARTIAL 表示已发出但缺段，missing 列出缺段类型。MILKY_CONTENT_UNVERIFIED 表示内容待核对。两者都禁止重发或据此推进已读。只有可验证的回执会补记成功。创建编号用于查询原稿件。未知请求仍受防重发保护。",
     z
       .object({
         offset: z.number().int().min(0).optional(),

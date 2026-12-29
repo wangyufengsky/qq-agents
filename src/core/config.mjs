@@ -87,7 +87,7 @@ export function privateNetworkHost(hostname) {
   if (h.startsWith("[")) return /^\[f[cd][0-9a-f]{0,2}:/.test(h);
   return /^[a-z0-9_]([a-z0-9_-]{0,62})$/.test(h);
 }
-// OneBot endpoints carry the access token in clear text, so the host must stay
+// QQ endpoints carry the access token in clear text, so the host must stay
 // on loopback unless the connection explicitly opts into a private network.
 const onebotUrl = z.string().refine((s) => {
   try {
@@ -103,7 +103,31 @@ const onebotUrl = z.string().refine((s) => {
     return false;
   }
 }, "http:// or ws:// URL without credentials, query or hash required");
-function onebotHosts(c, ctx) {
+function gatewayFields(c, ctx) {
+  const invalid = (key, message) =>
+    ctx.addIssue({ code: "custom", path: [key], message });
+  if (c.gateway === "milky") {
+    // Milky exposes both endpoints under a single prefix. Never accept a second
+    // host for the socket or reuse the anonymous OneBot defaults.
+    if (!c.tokenEnv) invalid("tokenEnv", "Milky token variable required");
+    if (c.wsUrl !== undefined || c.webUrl !== undefined)
+      invalid("wsUrl", "Use only the Milky HTTP base URL");
+    if (c.process || c.container || c.deployment !== "external")
+      invalid("deployment", "LLBot manages its own instances");
+    if (c.messageIdNamespace === "onebot")
+      invalid("messageIdNamespace", "Use a separate Milky message namespace");
+    if (!/^http:\/\/[^?#\\\s]+$/.test(c.httpUrl))
+      invalid("httpUrl", "Milky HTTP base URL required");
+    if (
+      Number(c.accountId) < 10001 ||
+      !Number.isSafeInteger(Number(c.accountId)) ||
+      Number(c.accountId) > 4294967295 ||
+      String(Number(c.accountId)) !== c.accountId
+    )
+      invalid("accountId", "Invalid Milky account");
+  } else {
+    if (!c.wsUrl) invalid("wsUrl", "OneBot WebSocket URL required");
+  }
   for (const key of ["httpUrl", "wsUrl", "webUrl"]) {
     // An unparsable URL was already reported by the field-level check.
     if (c[key] === undefined || !URL.canParse(c[key])) continue;
@@ -367,10 +391,10 @@ export const configSchema = z
                 (x) => x !== "archive",
                 "archive is reserved for imported records",
               )
-              .default("onebot"),
-            gateway: z.enum(["napcat", "onebot"]).default("napcat"),
+              .optional(),
+            gateway: z.enum(["napcat", "onebot", "milky"]).default("napcat"),
             httpUrl: onebotUrl,
-            wsUrl: onebotUrl,
+            wsUrl: onebotUrl.optional(),
             // Opt-in for Docker/LAN deployments: the OneBot token then crosses
             // the container network in clear text. No default, so existing
             // configs parse unchanged.
@@ -425,7 +449,13 @@ export const configSchema = z
               .optional(),
           })
           .strict()
-          .superRefine(onebotHosts),
+          .superRefine(gatewayFields)
+          .transform((c) => ({
+            ...c,
+            messageIdNamespace:
+              c.messageIdNamespace ??
+              (c.gateway === "milky" ? "milky" : "onebot"),
+          })),
       )
       .default([]),
     backends: z.array(

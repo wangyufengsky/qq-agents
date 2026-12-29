@@ -36,6 +36,7 @@ export function migrateTimeline(db, version) {
     timeBasis(at, json, origin) === "message" ? Date.parse(at) : null,
   );
   if (version < 5) createTimeline(db);
+  installRecallLinks(db);
   // QQ times have one-second precision, so equal times are common; break ties by
   // archive order instead of random UUIDs so bursts keep their arrival order.
   db.exec(`CREATE INDEX IF NOT EXISTS event_timeline_order ON event_timeline(agent_id,connection_id,conversation,time_ms,seq);
@@ -62,8 +63,36 @@ function createTimeline(db) {
       DELETE FROM event_timeline;
       INSERT INTO event_timeline SELECT seq,agent_id,connection_id,conversation,message_time(occurred_at,payload,origin),id
         FROM events WHERE kind IN (${kinds}) AND message_time(occurred_at,payload,origin) IS NOT NULL;
+      PRAGMA user_version=5; COMMIT;
+    `);
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+// A recall identifies its target through the normalized message id. Preserve
+// legacy raw references, including rows indexed before a protocol switch.
+function installRecallLinks(db) {
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='event_links_recall_insert'",
+      )
+      .get()
+  )
+    return;
+  const normalized = `INSERT OR IGNORE INTO event_links
+    SELECT new.seq,new.agent_id,new.connection_id,new.conversation,new.message_id,'recall-notice'
+    WHERE new.kind='message.recalled' AND new.message_id IS NOT NULL;`;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec(`
+      CREATE TRIGGER event_links_recall_insert AFTER INSERT ON events WHEN new.kind='message.recalled' BEGIN
+        ${normalized}
+      END;
       DROP TRIGGER IF EXISTS event_links_update;
-      CREATE TRIGGER event_links_update AFTER UPDATE OF payload,connection_id,conversation,kind ON events BEGIN
+      CREATE TRIGGER event_links_update AFTER UPDATE OF payload,connection_id,conversation,kind,message_id ON events BEGIN
         DELETE FROM event_links WHERE source_seq=old.seq;
         INSERT OR IGNORE INTO event_links
           SELECT new.seq,new.agent_id,new.connection_id,new.conversation,CAST(json_extract(value,'$.data.id') AS TEXT),'explicit-reply'
@@ -76,8 +105,9 @@ function createTimeline(db) {
           SELECT new.seq,new.agent_id,new.connection_id,new.conversation,CAST(json_extract(new.payload,'$.raw.message_id') AS TEXT),'recall-notice'
           WHERE json_extract(new.payload,'$.raw.notice_type') IN ('group_recall','friend_recall')
             AND json_extract(new.payload,'$.raw.message_id') IS NOT NULL;
+        ${normalized}
       END;
-      PRAGMA user_version=5; COMMIT;
+      COMMIT;
     `);
   } catch (error) {
     db.exec("ROLLBACK");

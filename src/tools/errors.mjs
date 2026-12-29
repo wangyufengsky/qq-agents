@@ -369,11 +369,17 @@ function safeFailure(error) {
     QQ_DRAFT_SUPERSEDED:
       "This creation request refers to an older version of the draft. Read the current draft for the revised content and exact receipts.",
     QQ_DRAFT_DELIVERY_UNRESOLVED:
-      "A prior delivery in this chat is pending or unknown. Use qq_delivery_status with verifyRequestId to check an actual receipt in this group. After 60 seconds a later human message can receive a separate reply. Leave the original draft and content untouched until the receipt is resolved.",
+      "A prior delivery in this chat is pending or unknown. Use qq_delivery_status with verifyRequestId to check an actual receipt in this chat. After 60 seconds a later human message can receive a separate reply. Leave the original draft and content untouched until the receipt is resolved.",
     QQ_DRAFT_CONTINUE_REQUIRED:
       "Use qq_draft to read, revise, prepare, or discard the saved version. Continue requires the token from a ready preparation. Repeating the original send call only returns the existing status.",
+    MILKY_FRIEND_REQUIRED:
+      "无法核实好友关系，未发送。不能改用临时会话或另一个账号。",
+    QQ_GATEWAY_MISMATCH:
+      "这条记录的原始网关、账号或资源已不可用。只能使用仍有读取权限的本地副本，不能猜测新编号。",
+    MILKY_UNSUPPORTED_SEGMENT:
+      "当前网关无法完整转换这些消息段，未发送。请保留原内容，检查支持的类型。",
     DELIVERY_UNKNOWN:
-      "The gateway could not confirm delivery. Use qq_delivery_status with the actual verifyRequestId to check this group. Do not send it again or change requestId. If evidence is missing, the receipt stays unknown for the administrator to review.",
+      "The gateway could not confirm delivery. Use qq_delivery_status with the actual verifyRequestId to check this chat. A sequence number alone cannot confirm all attachments. Do not send it again or change requestId. If evidence is missing, the receipt stays unknown for the administrator to review.",
     MOOD_CHANGE_NEEDS_CAUSE:
       "Your current mood is strong (intensity 4 or 5) and still in effect, so it was not changed. Read it with mood_read. To change or clear it, cite in evidence at least one record that happened after it was written: someone's later explanation or message, or your own subject_log after you thought the misunderstanding over or did something else and settled down. You do not need anyone to coax you out of it. Without a new cause, keep the mood; it ends on its own when it expires.",
     PERSON_ITEM_CLOSE_NEEDS_MESSAGE:

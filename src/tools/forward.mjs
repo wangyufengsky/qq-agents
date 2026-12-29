@@ -1,3 +1,5 @@
+import { forwardMessages } from "../transport/operations.mjs";
+import { resourceTransport } from "../core/qq-resources.mjs";
 import { chatText } from "../memory/chat-word-mask.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { contextProtection } from "../core/protected-mind.mjs";
@@ -69,7 +71,7 @@ export function forwardPayload(events, agent, connection) {
     const name = String(e.senderId || agent.name);
     const uin = String(e.senderId || connection.accountId);
     nodes.push(
-      referenced
+      referenced && connection.gateway !== "milky"
         ? { type: "node", data: { id: e.gatewayMessageId || e.messageId } }
         : {
             type: "node",
@@ -338,12 +340,10 @@ export async function readForward(
           transport = runtime.transports.get(a.connectionId);
         if (!transport?.connected) throw Error("QQ_NOT_CONNECTED");
         try {
-          data = await transport.call(
-            "get_forward_msg",
-            runtime.connection(a.connectionId).gateway === "onebot"
-              ? { id: entry.id }
-              : { message_id: entry.id },
-          );
+          const c = runtime.connection(a.connectionId);
+          if (root.payload?.messageNamespace || c.gateway === "milky")
+            resourceTransport(runtime, a.id, root);
+          data = await forwardMessages(transport, c.gateway, entry.id);
           runtime.assertActive(ctx);
         } catch {
           runtime.assertActive(ctx);
@@ -405,6 +405,7 @@ export async function readForward(
         dedupe: `forward-node:${eventId}:${hash(entry.id)}:${i}`,
         conversation: root.conversation,
         kind: "forward.node",
+        ...(root.connectionId && { connectionId: root.connectionId }),
         senderId: preview?.userId || "",
         body,
         ...(time && !Number.isNaN(+time)
@@ -413,6 +414,9 @@ export async function readForward(
         payload: {
           ...resourceProtection,
           segments: segs,
+          ...(root.payload?.messageNamespace && {
+            messageNamespace: root.payload.messageNamespace,
+          }),
           node,
           rootEventId: eventId,
           resourceId: entry.id,

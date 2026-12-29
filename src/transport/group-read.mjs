@@ -87,12 +87,17 @@ export async function readGroupGateway(transport, kind, { groupId, signal }) {
   try {
     identity(groupId);
     if (signal?.aborted) throw Error("ABORTED");
-    const data = await transport.call(
-      kind === "info" ? "get_group_info" : "get_group_member_list",
-      { group_id: groupId, no_cache: true },
-      10000,
-      { maxBytes: GROUP_READ_MAX_BYTES, signal },
-    );
+    const data = transport.readGroupData
+      ? await transport.readGroupData(kind, groupId, {
+          maxBytes: GROUP_READ_MAX_BYTES,
+          signal,
+        })
+      : await transport.call(
+          kind === "info" ? "get_group_info" : "get_group_member_list",
+          { group_id: groupId, no_cache: true },
+          10000,
+          { maxBytes: GROUP_READ_MAX_BYTES, signal },
+        );
     if (signal?.aborted) throw Error("ABORTED");
     return kind === "info"
       ? projectGroupInfo(data, groupId, { raw: true })
@@ -104,7 +109,9 @@ export async function readGroupGateway(transport, kind, { groupId, signal }) {
         ? "ABORTED"
         : caught?.reason === "ACTION_UNSUPPORTED"
           ? "GROUP_READ_UNSUPPORTED"
-          : caught?.message === "ONEBOT_RESPONSE_TOO_LARGE"
+          : ["ONEBOT_RESPONSE_TOO_LARGE", "MILKY_RESPONSE_TOO_LARGE"].includes(
+                caught?.message,
+              )
             ? "GROUP_READ_LIMIT_EXCEEDED"
             : [
                   "GROUP_READ_IDENTITY_MISMATCH",

@@ -1,3 +1,5 @@
+import { knownErrorCodes } from "./error-codes.mjs";
+import { GatewayRoutes } from "./gateway-routes.mjs";
 import { VideoAssets } from "../multimodal/video-assets.mjs";
 import { videoOriginal } from "../tools/media-lease.mjs";
 import { dirname } from "node:path";
@@ -112,7 +114,11 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { commitConfig } from "./config-updates.mjs";
 import { allowed, inSilence, isPrivateLikeGroup } from "./config.mjs";
-import { normalizeEvent, OneBot } from "../transport/onebot.mjs";
+import {
+  normalizeEvent,
+  createTransport,
+  groupObservationKey,
+} from "../transport/gateway.mjs";
 import { BanterCoordinator } from "../../vendor/local-bridge/banter.mjs";
 import { dispatchTool } from "../tools/index.mjs";
 import { ConversationEngine } from "./conversations.mjs";
@@ -154,7 +160,7 @@ export class Runtime {
     memory,
     installationRoot = dirname(memory.file),
     backendFactory,
-    transportFactory = (c) => new OneBot(c),
+    transportFactory = createTransport,
     clock = () => new Date(),
     random = Math.random,
     diagnostics = new Diagnostics(),
@@ -175,6 +181,7 @@ export class Runtime {
     });
     setChatBlockedWords(memory.db, this.config.chatBlockedWords);
     this.transports = new Map();
+    this.gatewayRoutes = new GatewayRoutes(this);
     this.videoAssets = new VideoAssets();
     this.connecting = new Set();
     this.backends = new Map();
@@ -366,7 +373,12 @@ export class Runtime {
       throw Error("DESKTOP_VISIT_UNAVAILABLE");
     if (this.closed) throw Error("RUNTIME_CLOSING");
     if (this.maintenance.active) throw Error("UPDATE_IN_PROGRESS");
-    if (this.reconfiguringAgents.has(agentId)) throw Error("CONFIG_CONFLICT");
+    if (
+      this.reconfiguringAgents.has(agentId) ||
+      (/^(private|group):/.test(conversation) &&
+        this.reconfiguringConnections.has(this.agent(agentId).connectionId))
+    )
+      throw Error("CONFIG_CONFLICT");
     if (this.backendConnections.blocked.has(agentId))
       throw Error("BACKEND_UNAVAILABLE");
     const a = this.agent(agentId),
@@ -743,7 +755,9 @@ export class Runtime {
     if (this.maintenance.active && !this.maintenance.allows(ctx))
       codes.push("UPDATE_IN_PROGRESS");
     if (
-      this.reconfiguringAgents.has(a.id) &&
+      (this.reconfiguringAgents.has(a.id) ||
+        (/^(private|group):/.test(conversation) &&
+          this.reconfiguringConnections.has(a.connectionId))) &&
       !this.configDrain?.contexts.has(ctx)
     )
       codes.push("RECONFIGURING");
@@ -842,11 +856,14 @@ export class Runtime {
   startConnection(...args) {
     return this.trackWork(this.connectConnection(...args));
   }
-  async connectConnection(id) {
+  async connectConnection(id, { automatic = false } = {}) {
     if (this.closed) throw Error("RUNTIME_CLOSING");
     if (this.reconfiguringConnections.has(id)) throw Error("CONFIG_CONFLICT");
     if (this.config.mode !== "live") throw Error("ISOLATED_MODE");
     const config = this.connection(id);
+    if (automatic && this.gatewayRoutes.manual(id))
+      throw Error("QQ_TAKEOVER_REQUIRED");
+    if (this.gatewayRoutes.observing.has(id)) throw Error("QQ_GATEWAY_BUSY");
     if (!config.enabled) throw Error("CONNECTION_DISABLED");
     if (this.connecting.has(id)) throw Error("CONNECTION_IN_PROGRESS");
     const previous = this.transports.get(id);
@@ -856,6 +873,7 @@ export class Runtime {
       previous.close();
       this.transports.delete(id);
     }
+    this.gatewayRoutes.beforeConnect(config);
     const t = this.transportFactory(config);
     this.transports.set(id, t);
     this.connecting.add(id);
@@ -867,7 +885,7 @@ export class Runtime {
           !this.configDrain?.connectionIds.has(id))
       )
         return;
-      const job = this.ingest(id, raw).catch((cause) => {
+      const job = this.ingest(id, raw, t).catch((cause) => {
         if (this.transports.get(id) === t)
           this.connectionFaults.set(id, "EVENT_PROCESSING_FAILED");
         if (!this.closed)
@@ -880,6 +898,13 @@ export class Runtime {
     });
     t.on("fault", (code) => {
       if (this.transports.get(id) !== t || this.closed) return;
+      if (
+        config.gateway === "milky" &&
+        ["QQ_OFFLINE", "MILKY_AUTH_FAILED", "QQ_ACCOUNT_MISMATCH"].includes(
+          code,
+        )
+      )
+        this.gatewayRoutes.hold(config, code);
       this.connectionFaults.set(id, code);
       this.connectionRecovery.lost(id, code);
     });
@@ -887,6 +912,9 @@ export class Runtime {
       await t.connect();
       if (this.closed || this.transports.get(id) !== t)
         throw Error("CONNECTION_CANCELLED");
+      if (!t.connected)
+        throw Error(this.connectionFaults.get(id) || "CONNECTION_FAILED");
+      this.gatewayRoutes.activate(config);
       this.connectionFaults.delete(id);
       this.connectionRecovery.armed(id);
       for (const a of this.config.agents.filter((a) => a.connectionId === id))
@@ -895,7 +923,19 @@ export class Runtime {
       t.close();
       if (this.transports.get(id) === t) {
         this.transports.delete(id);
-        this.connectionFaults.set(id, "CONNECTION_FAILED");
+        const code =
+          config.gateway === "milky" && knownErrorCodes.has(e.message)
+            ? e.message
+            : "CONNECTION_FAILED";
+        this.connectionFaults.set(id, code);
+        if (
+          config.gateway === "milky" &&
+          ["QQ_OFFLINE", "MILKY_AUTH_FAILED", "QQ_ACCOUNT_MISMATCH"].includes(
+            code,
+          ) &&
+          !this.gatewayRoutes.manual(id)
+        )
+          this.gatewayRoutes.hold(config, code);
       }
       throw e;
     } finally {
@@ -1054,21 +1094,34 @@ export class Runtime {
     return { mode };
   }
   ingest(...args) {
-    return this.trackWork(this.ingestEvent(...args));
+    return this.gatewayRoutes.track(
+      args[0],
+      this.trackWork(this.ingestEvent(...args)),
+    );
   }
-  async ingestEvent(connectionId, raw) {
+  async ingestEvent(connectionId, raw, source) {
     if (this.closed) throw Error("RUNTIME_CLOSING");
     const receivedAt = this.messageTiming?.clock();
     const c = this.connection(connectionId),
       e = normalizeEvent(raw, c);
     if (!e) return { ignored: true };
+    const historical = this.gatewayRoutes.historical(c, e);
     // Only message events can be echoes; a recall notice of our own message must still be archived.
     const ownEcho =
+      !historical &&
       e.kind === "message.received" &&
       e.messageId != null &&
       (e.direction === "out" || e.senderId === c.accountId);
     // The gateway may echo our own send before its HTTP receipt lands; let that delivery finish first.
-    if (ownEcho) await this.sendChains.get(connectionId)?.catch(() => {});
+    if (ownEcho) {
+      source?.observeOwn?.(e);
+      // A transport can synchronously publish its echo from inside send().
+      // Let deliver() register the chain before consulting its receipt.
+      await Promise.resolve();
+      await this.sendChains.get(connectionId)?.catch(() => {});
+    }
+    if (this.closed || (source && this.transports.get(connectionId) !== source))
+      return { ignored: true };
     // Record a managed speaker only when the account identifies a single role at intake.
     const speakerRoles =
       e.kind === "message.received"
@@ -1087,6 +1140,70 @@ export class Runtime {
       if (!allowed(a, e.conversation, this.config)) continue;
       const mem = this.memory.bind(a.id);
       assertMessageAccount(mem, connectionId, c.accountId);
+      const redactGame = sensitiveGameMessage(e.body);
+      const redactConfirmation =
+        e.conversation.startsWith("private:") &&
+        (a.ownerIds.includes(e.senderId) || e.senderId === c.accountId) &&
+        /确认\s+\d{6}/.test(e.body);
+      if (historical) {
+        // Retain an operator-readable summary, outside the live input index.
+        // Do not carry private commands or gateway locators into this record.
+        mem.append({
+          connectionId,
+          conversation: e.conversation,
+          senderId: e.senderId,
+          kind: "gateway.history",
+          direction: "internal",
+          status: "observed",
+          occurredAt: e.occurredAt,
+          origin: "gateway-history",
+          dedupe: digest([
+            connectionId,
+            c.accountId,
+            c.messageIdNamespace,
+            "held",
+            e.kind,
+            e.conversation,
+            e.messageId ?? digest(raw),
+          ]),
+          payload: {
+            messageNamespace: c.messageIdNamespace,
+            kind: e.kind,
+            wireId: e.messageId,
+            ...(redactGame || redactConfirmation
+              ? { redacted: true }
+              : { observedBody: e.body }),
+            accountId: c.accountId,
+          },
+        });
+        continue;
+      }
+      if (e.kind === "file.metadata") {
+        mem.append({
+          connectionId,
+          conversation: e.conversation,
+          senderId: e.senderId,
+          kind: e.kind,
+          direction: "internal",
+          status: "observed",
+          occurredAt: e.occurredAt,
+          dedupe: digest([
+            connectionId,
+            c.accountId,
+            c.messageIdNamespace,
+            e.kind,
+            e.conversation,
+            e.senderId,
+            e.segments,
+          ]),
+          payload: {
+            accountId: c.accountId,
+            messageNamespace: c.messageIdNamespace,
+            segments: e.segments,
+          },
+        });
+        continue;
+      }
       if (e.kind === "notice.reaction" && !ownsReactionTarget(mem, c, e))
         continue;
       if (
@@ -1106,37 +1223,49 @@ export class Runtime {
         continue;
       }
       if (ownEcho && e.senderId === c.accountId) {
-        this.deliveryRecovery.observeEcho(
-          {
-            agentId: a.id,
+        if (c.gateway === "milky") {
+          await this.deliveryRecovery.verifyExact(
+            {
+              agentId: a.id,
+              connectionId,
+              accountId: c.accountId,
+              conversation: e.conversation,
+            },
+            { echo: e },
+          );
+          if (
+            this.closed ||
+            (source && this.transports.get(connectionId) !== source)
+          )
+            return { ignored: true };
+        } else
+          this.deliveryRecovery.observeEcho(
+            {
+              agentId: a.id,
+              connectionId,
+              accountId: c.accountId,
+              conversation: e.conversation,
+            },
+            raw,
+          );
+        if (c.gateway !== "milky")
+          mem.reconcileFromEcho({
+            echoTime: e.timeKnown ? Date.parse(e.occurredAt) : null,
             connectionId,
             accountId: c.accountId,
+            namespace: c.messageIdNamespace || "onebot",
             conversation: e.conversation,
-          },
-          raw,
-        );
-        mem.reconcileFromEcho({
-          echoTime: e.timeKnown ? Date.parse(e.occurredAt) : null,
-          connectionId,
-          accountId: c.accountId,
-          namespace: c.messageIdNamespace || "onebot",
-          conversation: e.conversation,
-          segments: e.segments,
-          text: e.segments
-            .filter((s) => s.type === "text")
-            .map((s) => s.data?.text || "")
-            .join(""),
-          messageId: e.messageId,
-        });
+            segments: e.segments,
+            text: e.segments
+              .filter((s) => s.type === "text")
+              .map((s) => s.data?.text || "")
+              .join(""),
+            messageId: e.messageId,
+          });
       }
       const key = e.messageId
         ? `${connectionId}:${c.messageIdNamespace || "onebot"}:${e.conversation}:${e.kind}:${e.messageId}`
         : `${connectionId}:${e.kind}:${digest(raw)}`;
-      const redactGame = sensitiveGameMessage(e.body);
-      const redactConfirmation =
-        e.conversation.startsWith("private:") &&
-        (a.ownerIds.includes(e.senderId) || e.senderId === c.accountId) &&
-        /确认\s+\d{6}/.test(e.body);
       const archived = mem.append({
         ...e,
         ...(redactConfirmation || redactGame
@@ -1234,7 +1363,7 @@ export class Runtime {
       ) {
         const decision = this.banter.observe({
           groupId: e.conversation.split(":")[1],
-          messageId: e.messageId || key,
+          messageId: groupObservationKey(e, c, key),
           senderId: e.senderId,
         });
         if (!decision.allow || (peer && !a.wake.peers)) continue;

@@ -1,3 +1,8 @@
+import {
+  attachmentUrl,
+  mediaUrl,
+  resourceTransport,
+} from "../core/qq-resources.mjs";
 import { extname } from "node:path";
 import {
   currentHumanRequest,
@@ -91,6 +96,19 @@ export async function downloadQqVideo(
     throw Error("VIDEO_LIMIT");
   const options = { maxBytes, signal, destination };
   try {
+    if (runtime.connection(connectionId).gateway === "milky") {
+      check();
+      const event = runtime.memory
+        .bind(ctx.agentId)
+        .transportEvent(row, ctx.conversation);
+      const url =
+        type === "file"
+          ? await attachmentUrl(runtime, ctx.agentId, event, data, signal)
+          : await mediaUrl(runtime, ctx.agentId, event, data, signal);
+      check();
+      await downloadFile(url, options);
+      return;
+    }
     if (data.url) {
       try {
         await downloadFile(data.url, options);
@@ -119,7 +137,10 @@ export async function downloadQqVideo(
       id.split("/").some((part) => part === "." || part === "..")
     )
       throw Error("VIDEO_SOURCE_UNAVAILABLE");
-    const transport = runtime.transports.get(connectionId);
+    const event = runtime.memory
+      .bind(ctx.agentId)
+      .transportEvent(row, ctx.conversation);
+    const transport = resourceTransport(runtime, ctx.agentId, event);
     if (!transport?.connected) throw Error("QQ_NOT_CONNECTED");
     // NapCat streams video/file data using the opaque identifier from the same
     // gateway. Legacy file uploads can also expose only the URL refresh API.
@@ -140,22 +161,9 @@ export async function downloadQqVideo(
         throw error;
     }
     check();
-    const group = row.conversation.startsWith("group:");
-    const refreshed = await transport.call(
-      group ? "get_group_file_url" : "get_private_file_url",
-      {
-        file_id: id,
-        ...(group && {
-          group_id: row.conversation.split(":")[1],
-          busid: data.busid ?? 102,
-        }),
-      },
-      10_000,
-      { signal },
-    );
+    const url = await attachmentUrl(runtime, ctx.agentId, event, data, signal);
     check();
-    if (!refreshed?.url) throw Error("VIDEO_SOURCE_UNAVAILABLE");
-    await downloadFile(refreshed.url, options);
+    await downloadFile(url, options);
   } catch (error) {
     signal.throwIfAborted();
     if (error.message === "FILE_TOO_LARGE")

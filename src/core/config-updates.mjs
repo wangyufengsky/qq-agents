@@ -1,3 +1,4 @@
+import { gatewayChange } from "./gateway-migration.mjs";
 import { setChatBlockedWords } from "../memory/chat-word-mask.mjs";
 import { refreshRhythm } from "./rhythm.mjs";
 import { isPrivateLikeGroup, validateConfig } from "./config.mjs";
@@ -16,12 +17,64 @@ function gaiaResidents({ agents, gaia }) {
   );
 }
 
+async function drainConnections(runtime, admitted, extra = () => 0) {
+  const connectionIds = runtime.reconfiguringConnections;
+  const contexts = new Set(
+    [...runtime.capabilities.values(), ...runtime.running.values()].filter(
+      admitted,
+    ),
+  );
+  const pending = new Set(
+    [...contexts].filter((ctx) => ctx.done).map((ctx) => ctx.done),
+  );
+  for (const promise of pending) {
+    const done = () => pending.delete(promise);
+    promise.then(done, done);
+  }
+  const controller = new AbortController();
+  runtime.configDrain = {
+    connectionIds,
+    contexts,
+    controller,
+    deadline:
+      Math.max(Date.now(), ...[...contexts].map((ctx) => ctx.expires)) + 40000,
+  };
+  try {
+    await waitForDrain(
+      async () => ({
+        active: true,
+        deadline: runtime.configDrain.deadline,
+        pending:
+          extra() +
+          pending.size +
+          [...contexts].filter(
+            (ctx) => !ctx.done && runtime.capabilities.has(ctx.token),
+          ).length +
+          [...connectionIds].filter((id) => runtime.sendChains.has(id)).length,
+      }),
+      controller.signal,
+    );
+  } catch (error) {
+    controller.signal.throwIfAborted();
+    if (error.message === "UPDATE_DRAIN_TIMEOUT")
+      throw Error("CONFIG_DRAIN_TIMEOUT", { cause: error });
+    throw error;
+  }
+}
 export async function commitConfig(runtime, next, revision) {
   if (runtime.closed) throw Error("RUNTIME_CLOSING");
   if (runtime.configChanging) throw Error("CONFIG_CONFLICT");
   next = validateConfig(next);
   if (revision !== runtime.configStore.revision) throw Error("CONFIG_CONFLICT");
   const before = runtime.config;
+  const route = gatewayChange(before, next);
+  if (route)
+    return runtime.gatewayRoutes.replace(
+      route,
+      next,
+      revision,
+      drainConnections,
+    );
   const impact = configImpact(before, next);
   const {
     agentIds,
@@ -109,48 +162,9 @@ export async function commitConfig(runtime, next, revision) {
   try {
     runtime.syncGardenClock();
     if (impact.drainAgentIds.size) {
-      const contexts = new Set(
-        [...runtime.capabilities.values(), ...runtime.running.values()].filter(
-          (ctx) => impact.drainAgentIds.has(ctx.agentId),
-        ),
+      await drainConnections(runtime, (ctx) =>
+        impact.drainAgentIds.has(ctx.agentId),
       );
-      const pending = new Set(
-        [...contexts].filter((ctx) => ctx.done).map((ctx) => ctx.done),
-      );
-      for (const promise of pending) {
-        const done = () => pending.delete(promise);
-        promise.then(done, done);
-      }
-      const controller = new AbortController();
-      runtime.configDrain = {
-        connectionIds,
-        contexts,
-        controller,
-        deadline:
-          Math.max(Date.now(), ...[...contexts].map((ctx) => ctx.expires)) +
-          40000,
-      };
-      try {
-        await waitForDrain(
-          async () => ({
-            active: true,
-            deadline: runtime.configDrain.deadline,
-            pending:
-              pending.size +
-              [...contexts].filter(
-                (ctx) => !ctx.done && runtime.capabilities.has(ctx.token),
-              ).length +
-              [...connectionIds].filter((id) => runtime.sendChains.has(id))
-                .length,
-          }),
-          controller.signal,
-        );
-      } catch (error) {
-        controller.signal.throwIfAborted();
-        if (error.message === "UPDATE_DRAIN_TIMEOUT")
-          throw Error("CONFIG_DRAIN_TIMEOUT", { cause: error });
-        throw error;
-      }
       runtime.configDrain = null;
     }
     const oldResidents = gaiaResidents(before);

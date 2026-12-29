@@ -1,15 +1,10 @@
 import { readGroupDeliveryEvidence } from "./delivery-history.mjs";
 import { readGroupGateway } from "./group-read.mjs";
-import { EventEmitter } from "node:events";
-import WebSocket from "ws";
-import { attachmentName } from "./attachments.mjs";
-import { qqFace, qqFaceText } from "./qq-faces.mjs";
+import { QQChannel } from "./qq-channel.mjs";
+export { HEARTBEAT_TIMEOUT_MS } from "./qq-channel.mjs";
+import { segmentBody } from "./segment-body.mjs";
+import { qqFace } from "./qq-faces.mjs";
 import { downloadFileStream } from "./file-stream.mjs";
-
-// A half-open TCP connection (NAT timeout, host sleep, a frozen gateway) never
-// fires "close". Ping the gateway and treat a socket that has sent nothing,
-// not even a pong, for this long as lost so connection recovery takes over.
-export const HEARTBEAT_TIMEOUT_MS = 90000;
 
 // The gateway can stay reachable after QQ itself logs out (kicked by another
 // device, expired login, risk control). NapCat announces it with a bot_offline
@@ -78,23 +73,7 @@ export function normalizeEvent(raw, connection) {
     : message
       ? [{ type: "text", data: { text: String(message) } }]
       : [];
-  let body = segments
-    .map((s) =>
-      s.type === "text"
-        ? s.data?.text || ""
-        : s.type === "file"
-          ? `[文件: ${attachmentName(s.data).slice(0, 200) || "附件"}; 尚未下载或阅读]`
-          : s.type === "video"
-            ? "[视频附件; 尚未观看]"
-            : s.type === "at"
-              ? `[提及 QQ:${s.data?.qq}]`
-              : s.type === "reply"
-                ? `[引用:${s.data?.id}]`
-                : s.type === "face"
-                  ? qqFaceText(s.data)
-                  : `[${s.type}; 尚未识别内容]`,
-    )
-    .join("");
+  let body = segmentBody(segments);
   // Some gateway records have no message content. They must not create human
   // input, advance conversation watermarks or grant reply authority.
   if (["message", "message_sent"].includes(raw.post_type) && !body.trim()) {
@@ -234,28 +213,9 @@ function peerQzoneFailure(reason) {
   return error;
 }
 
-export class OneBot extends EventEmitter {
-  constructor(config, { fetchImpl = fetch, WebSocketImpl = WebSocket } = {}) {
-    super();
-    this.config = config;
-    this.fetch = fetchImpl;
-    this.WS = WebSocketImpl;
-    this.connected = false;
-    this.closed = true;
-    this.epoch = 0;
-    this.lastEventAt = null;
-    this.lastFrameAt = null;
-  }
-  heartbeatTimeoutMs() {
-    return this.config.recovery?.heartbeatTimeoutMs ?? HEARTBEAT_TIMEOUT_MS;
-  }
-  headers() {
-    const value = this.config.tokenEnv ? process.env[this.config.tokenEnv] : "";
-    if (this.config.tokenEnv && !value) throw Error("ONEBOT_TOKEN_ENV_MISSING");
-    return {
-      "content-type": "application/json",
-      ...(value ? { authorization: `Bearer ${value}` } : {}),
-    };
+export class OneBot extends QQChannel {
+  reportsOffline(raw) {
+    return reportsOffline(raw);
   }
   async call(
     action,
@@ -353,133 +313,6 @@ export class OneBot extends EventEmitter {
     // QQ can advertise the compressed message size while streaming the larger
     // original. Actual bytes, sequence and final receipt remain authoritative.
     return downloadFileStream(this, fileId, { ...options, sizeHintOnly: true });
-  }
-  async connect() {
-    this.close();
-    const epoch = ++this.epoch;
-    this.closed = false;
-    const s = await this.status();
-    if (!s.online) throw Error("QQ_OFFLINE");
-    if (this.closed || epoch !== this.epoch)
-      throw Error("CONNECTION_CANCELLED");
-    await new Promise((resolve, reject) => {
-      const socket = new this.WS(this.config.wsUrl, {
-        headers: this.headers(),
-        maxPayload: 2 * 1024 * 1024,
-        handshakeTimeout: 5000,
-      });
-      this.socket = socket;
-      let settled = false,
-        watchdog;
-      const current = () =>
-        !this.closed && epoch === this.epoch && this.socket === socket;
-      const stopWatchdog = () => clearInterval(watchdog);
-      // Take the socket down ourselves; its later "close" is no longer current
-      // and must not report a second fault.
-      const drop = (code) => {
-        stopWatchdog();
-        this.connected = false;
-        this.socket = null;
-        this.emit("fault", code);
-        this.emit("status");
-        if (typeof socket.terminate === "function") socket.terminate();
-        else socket.close();
-      };
-      const startWatchdog = () => {
-        const timeout = this.heartbeatTimeoutMs();
-        if (!timeout) return;
-        this.lastFrameAt = Date.now();
-        watchdog = setInterval(
-          () => {
-            if (!current()) return stopWatchdog();
-            if (Date.now() - this.lastFrameAt < timeout) {
-              if (typeof socket.ping === "function")
-                try {
-                  socket.ping();
-                } catch {
-                  // A failing ping surfaces as an "error" or "close" event.
-                }
-              return;
-            }
-            drop("ONEBOT_HEARTBEAT_TIMEOUT");
-          },
-          Math.max(1000, Math.floor(timeout / 3)),
-        );
-        watchdog.unref?.();
-      };
-      const settle = (error) => {
-        if (settled) return;
-        settled = true;
-        if (this.cancelConnect === cancel) this.cancelConnect = null;
-        if (error) reject(error);
-        else resolve();
-      };
-      const cancel = () => settle(Error("CONNECTION_CANCELLED"));
-      this.cancelConnect = cancel;
-      socket.once("open", () => {
-        if (!current()) {
-          cancel();
-          return;
-        }
-        this.connected = true;
-        startWatchdog();
-        this.emit("status");
-        settle();
-      });
-      socket.on("pong", () => {
-        if (current()) this.lastFrameAt = Date.now();
-      });
-      socket.on("error", () => {
-        if (!current()) return;
-        const opened = this.connected;
-        stopWatchdog();
-        this.connected = false;
-        settle(Error("ONEBOT_WS_ERROR"));
-        if (opened) this.emit("fault", "ONEBOT_WS_ERROR");
-        this.emit("status");
-        socket.close();
-      });
-      socket.on("message", (data) => {
-        if (!current()) return;
-        this.lastFrameAt = Date.now();
-        let raw;
-        try {
-          raw = JSON.parse(data.toString());
-        } catch {
-          raw = null;
-        }
-        // One unreadable frame is dropped and reported; the receive channel stays up.
-        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-          this.emit("fault", "INVALID_ONEBOT_EVENT");
-          return;
-        }
-        // Another QQ account on this gateway is an identity failure: stop for good.
-        if (String(raw.self_id) !== this.config.accountId) {
-          this.emit("fault", "QQ_ACCOUNT_MISMATCH");
-          this.close();
-          return;
-        }
-        // An offline QQ cannot send or receive; hand it to connection recovery,
-        // which only polls get_status and never logs QQ back in.
-        if (reportsOffline(raw)) {
-          drop("QQ_OFFLINE");
-          return;
-        }
-        this.lastEventAt = Date.now();
-        this.emit("event", raw);
-      });
-      socket.on("close", () => {
-        // A socket replaced by close()/connect() must not mark the newer connection as down.
-        if (!current()) return;
-        stopWatchdog();
-        settle(Error("CONNECTION_CANCELLED"));
-        const wasConnected = this.connected;
-        this.connected = false;
-        this.socket = null;
-        if (wasConnected) this.emit("fault", "CONNECTION_LOST");
-        this.emit("status");
-      });
-    });
   }
   async react(messageId, faceId) {
     const result = await this.call("set_msg_emoji_like", {
@@ -909,13 +742,5 @@ export class OneBot extends EventEmitter {
     );
     if (data?.message_id == null) throw Error("DELIVERY_UNCONFIRMED");
     return { messageId: String(data.message_id) };
-  }
-  close() {
-    this.closed = true;
-    this.epoch++;
-    this.cancelConnect?.();
-    this.connected = false;
-    this.socket?.close();
-    this.socket = null;
   }
 }

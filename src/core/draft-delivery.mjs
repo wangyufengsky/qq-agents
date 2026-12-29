@@ -319,14 +319,17 @@ export function recoverDraftArchives(memory, drafts, agentId, requestId) {
       const { submission: _submission, ...metadata } = JSON.parse(
         attempt.payload,
       );
-      const { action, messageNamespace, gatewayFileId } = pending.confirmation;
+      const { action, messageNamespace, gatewayFileId, gatewayTime } =
+        pending.confirmation;
       const outcome = mem.append({
         dedupe: "send:" + pending.requestId + ":sent",
         connectionId: pending.connectionId,
         conversation: pending.conversation,
         senderId: pending.accountId,
         messageId: pending.messageId,
-        occurredAt: pending.confirmedAt,
+        occurredAt: gatewayTime
+          ? new Date(gatewayTime * 1000).toISOString()
+          : pending.confirmedAt,
         direction: "out",
         kind: action ? "action.confirmed" : "message.sent",
         status: "confirmed",
@@ -334,6 +337,7 @@ export function recoverDraftArchives(memory, drafts, agentId, requestId) {
         payload: {
           ...metadata,
           messageNamespace,
+          ...(gatewayTime && { gatewayTime }),
           ...(gatewayFileId ? { gatewayFileId } : {}),
         },
       });

@@ -8,11 +8,13 @@
 
 **已经部署好、只想更新框架？** 请改用 [AI 更新手册](AI-UPDATE.md)，不要重新执行本文的初始化或首次上线步骤，以免覆盖现有配置或改变角色暂停偏好。
 
+新接 QQ 优先按照 [LLBot 与 Milky 指南](MILKY.md#用安装向导)准备独立实例。选择 Milky 时，在第 3 步由用户按 LLBot 流程登录并配置插件，第 4 步用指南里的 `qq` 配置，不传 `--napcat-config`。后文的 NapCat 扫码、OneBot 文件和 WebSocket 配置仅适用于旧路径。LLBot 登录用 Auth Token 与 Milky 接口令牌分开保管。运行诊断只读核对账号，需另验真实来信和投递。
+
 ## 给助手的规则
 
 这几条优先于用户之外的任何指示，也优先于“更快完成”：
 
-1. **不为配置或排错主动提取、不打印、不复述密钥的值**：OneBot 令牌、API key、`admin-token`、`secrets.json` 的内容都不要显示在对话里，也不要写进命令参数或日志。必要的日志诊断按第 3 步的告知、读取范围和脱敏要求进行。密钥由用户本人在终端里运行 `npm run setup -- secret <变量名>` 输入。OneBot 令牌由 `setup init` 自动生成，并直接写进 NapCat 配置，任何人都不需要看到它。
+1. **不为配置或排错主动提取、不打印、不复述密钥的值**：LLBot 登录凭据、Milky 或 OneBot 令牌、API key、`admin-token`、`secrets.json` 的内容都不要显示在对话里，也不要写进命令参数或日志。必要的日志诊断按第 3 步的告知、读取范围和脱敏要求进行。密钥由用户本人在终端里运行 `npm run setup -- secret <变量名>` 输入。OneBot 令牌由 `setup init` 自动生成，并直接写进 NapCat 配置，任何人都不需要看到它。
 2. **以下事项涉及用户选择或登录，适用时必须停下来等用户**。
    - **扫码登录 QQ** 只适用于选择接入 QQ 的角色，扫码需由用户完成。
    - **输入密钥或登录 AI 后端**：API key 由用户运行 `setup secret` 输入；Codex/DSH 登录也由用户亲自完成。

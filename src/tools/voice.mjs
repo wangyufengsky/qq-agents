@@ -9,6 +9,7 @@ import {
   processAudioVolume,
   cleanupTemp,
 } from "../../vendor/legacy/voice-core.js";
+import { decodeSilk } from "../multimodal/silk.mjs";
 import { downloadFile } from "../multimodal/download.mjs";
 import { openNoFollow } from "../core/no-follow.mjs";
 
@@ -32,7 +33,8 @@ export class VoiceStore {
     {
       probe = probeAudio,
       process = processAudioVolume,
-      fetchBuffer = (url, maxBytes) => downloadFile(url, { maxBytes }),
+      fetchBuffer = (url, maxBytes, signal) =>
+        downloadFile(url, { maxBytes, signal }),
     } = {},
   ) {
     Object.assign(this, { root, probe, process, fetchBuffer });
@@ -175,12 +177,23 @@ export class VoiceStore {
       if (processed?.converted) cleanupTemp(processed.path, true);
     }
   }
-  async fromMessage(agentId, event, index, policy, getRecord) {
+  async fromMessage(
+    agentId,
+    event,
+    index,
+    policy,
+    getRecord,
+    { getUrl, signal } = {},
+  ) {
     const segment = (event.payload?.segments || []).filter(
       (s) => s.type === "record",
     )[index];
     if (!segment) throw Error("VOICE_NOT_FOUND");
-    const url = segment.data?.url;
+    signal?.throwIfAborted();
+    const url =
+      segment.data?.resource_id && getUrl
+        ? await getUrl(segment.data)
+        : segment.data?.url;
     if (!url && !segment.data?.file) throw Error("VOICE_URL_UNAVAILABLE");
     // Native QQ gateways can return filesystem paths. Only an administrator's
     // explicit media directories grant access; the message cannot grant it.
@@ -212,19 +225,19 @@ export class VoiceStore {
       if (!url) throw Error("VOICE_URL_UNAVAILABLE");
       result = local
         ? this.readLocal(url, policy)
-        : await this.fetchBuffer(url, policy.maxBytes);
+        : await this.fetchBuffer(url, policy.maxBytes, signal);
+      signal?.throwIfAborted();
     }
-    return this.put(
-      agentId,
-      Buffer.isBuffer(result) ? result : result.buffer,
-      policy,
-      {
-        sourceEventId: event.id,
-        conversation: event.conversation,
-        ...mergeProtection(event, event.payload),
-        title: "收到的语音",
-      },
-    );
+    let audio = Buffer.isBuffer(result) ? result : result.buffer;
+    if (segment.data?.resource_id && getUrl && audioType(audio)[0] === "silk")
+      audio = await decodeSilk(audio, policy, signal);
+    signal?.throwIfAborted();
+    return this.put(agentId, audio, policy, {
+      sourceEventId: event.id,
+      conversation: event.conversation,
+      ...mergeProtection(event, event.payload),
+      title: "收到的语音",
+    });
   }
   readLocal(url, policy) {
     let file;

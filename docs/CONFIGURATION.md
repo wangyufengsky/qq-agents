@@ -26,6 +26,12 @@
 
 回退到强制要求 `connectionId` 的旧版本时，使用升级前配套的配置和数据库备份。
 
+## QQ 网关选择
+
+每条连接单独选择 `gateway`。不填时保留 `napcat`，它与 `onebot` 继续使用 HTTP 和正向 WebSocket，默认消息编号空间为 `onebot`。新连接表单推荐 `milky`。该模式要求 `deployment: "external"`、`httpUrl` 和 `tokenEnv`，默认编号空间为 `milky`，不填写 `wsUrl`、`webUrl` 或进程配置。令牌缺失报 `MILKY_TOKEN_ENV_MISSING`。LLBot 的登录凭据留在 LLBot 侧。
+
+切换网关时保持账号、角色、后端、授权和连接 ID，换用独立的 `messageIdNamespace`。先检查 [迁移预检、手动接管与回退](MILKY.md#迁移已有连接)。既有显式配置不会自动改写。Milky 私聊仅支持已确认好友，贴表情仅限群聊，QQ 空间、官方表情收藏与备注和输入提示暂不可用。见 [状态与能力](MILKY.md#连接状态与能力)。
+
 ## 共享工作区
 
 在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）、`maxFileBytes`（默认 2 MiB，上限 20 MiB）以及 `git`（默认关闭，支持 `allowCommit`、`allowPushAndPr`、`branchPrefix`、`baseBranch`、`remote`、`auth`、`tokenEnv`、`useRoleApps`、`allowPeerReview`、`autoSyncBase` 与 `roleWorktrees`）。
@@ -474,17 +480,17 @@ npm run dsh:bundle -- --data /path/to/private-data --out /path/to/private-data/d
 
 QQ 掉线、自动重连用完次数时，管理台会显示，但主人在 QQ 里看不到。角色配置里的 `behavior.outageNotice` 可以让同一实例里另一个还在线的角色私聊告诉主人。它默认关闭，开在**掉线的那个角色**上，意思是“我的 QQ 掉线时请别的角色告诉我的主人”；管理台「配置角色 → 回复失败与掉线提示」里对应“QQ 掉线时请其他角色告诉主人”和下面几项。旧配置没有这个字段时按默认值加载。
 
-| 字段              | 默认                                                   | 说明                                                                                                       |
-| ----------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| `enabled`         | `false`                                                | 开启后才会发送。                                                                                           |
-| `text`            | `{agent} 的 QQ 掉线了：{reason}。请到 NapCat 看一下。` | 掉线提示，1–200 字。`{agent}` 换成本角色名，`{reason}` 换成“QQ 已离线”“自动重连失败”或“登录的 QQ 号不对”。 |
-| `notifyRecovered` | `false`                                                | 重新连上后是否再发一句。                                                                                   |
-| `recoveredText`   | `{agent} 的 QQ 已经恢复连接。`                         | 恢复提示，1–200 字，同样可以用 `{agent}`。                                                                 |
-| `cooldownMs`      | `1800000`（30 分钟）                                   | 60000–86400000。同一连接的同一种提示在这段时间内最多发一次；时间记在数据库里，重启后仍然有效。             |
+| 字段              | 默认                                                     | 说明                                                                                                       |
+| ----------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `enabled`         | `false`                                                  | 开启后才会发送。                                                                                           |
+| `text`            | `{agent} 的 QQ 掉线了，{reason}。请检查对应的 QQ 实例。` | 掉线提示，1–200 字。`{agent}` 换成本角色名，`{reason}` 换成“QQ 已离线”“自动重连失败”或“登录的 QQ 号不对”。 |
+| `notifyRecovered` | `false`                                                  | 重新连上后是否再发一句。                                                                                   |
+| `recoveredText`   | `{agent} 的 QQ 已经恢复连接。`                           | 恢复提示，1–200 字，同样可以用 `{agent}`。                                                                 |
+| `cooldownMs`      | `1800000`（30 分钟）                                     | 60000–86400000。同一连接的同一种提示在这段时间内最多发一次；时间记在数据库里，重启后仍然有效。             |
 
 **什么时候发**
 
-- 连接被标为 `QQ_OFFLINE`（NapCat 发来 `bot_offline`，或心跳里 `online=false`），或者因为别的原因断开后，自动重连时发现 QQ 没有登录。
+- 网关上报 `QQ_OFFLINE` 或 OneBot 自动重连时发现 QQ 没有登录。Milky 上报 `bot_offline` 后保持离线，需核对登录并手动连接。
 - 自动重连用完次数、放弃时（`QQ_AUTO_RECONNECT_EXHAUSTED`；登录账号不匹配也算）。
 - 开启 `notifyRecovered` 后：这次掉线的提示确实发到了某位主人，之后重新连上时，只告诉收到过掉线提示的主人。掉线提示被暂停、静默或限额拦下、发送失败或结果未知的主人，恢复时也不会收到这句。
 

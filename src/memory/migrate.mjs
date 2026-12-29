@@ -513,6 +513,8 @@ function validateArchivedInputScopes(data) {
       scope.some((value) => typeof value !== "string" || !value) ||
       scope[0] !== data.agentId ||
       scope[3] !== row.conversation ||
+      (row.migration_digest != null &&
+        !/^[a-f0-9]{64}$/.test(row.migration_digest)) ||
       row.agent_id !== data.agentId ||
       JSON.stringify(scope) !== row.scope ||
       scopes.has(row.scope)

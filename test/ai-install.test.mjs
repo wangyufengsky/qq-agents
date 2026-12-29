@@ -415,3 +415,55 @@ test("setup with no QQ needs no gateway, secrets or login", (t) => {
   assert.equal(cfg.agents[0].paused, false);
   assert.deepEqual(cfg.connections, []);
 });
+test("Milky setup keeps QQ disabled and doctor verifies only the authenticated HTTP identity", async (t) => {
+  const root = temp(t),
+    a = answers();
+  a.qq = {
+    gateway: "milky",
+    accountId: "10001",
+    httpUrl: "http://127.0.0.1:3010/fixture",
+    tokenEnv: "TEST_MILKY_INSTALL",
+  };
+  const c = buildConfig(a);
+  assert.equal(c.connections[0].messageIdNamespace, "milky");
+  assert.equal(c.connections[0].wsUrl, undefined);
+  assert.equal(c.connections[0].enabled, false);
+  assert.equal(c.mode, "isolated");
+  assert.equal(c.globalPaused, true);
+  assert.throws(
+    () => init({ root, answers: a, napcatConfig: root, env: {} }),
+    /CONFIG_SCHEMA_INVALID/,
+  );
+  assert.equal(fs.existsSync(path.join(root, "config.json")), false);
+  const info = init({ root, answers: a, env: {} });
+  const secret = readLocalSecrets(root).TEST_MILKY_INSTALL;
+  assert.equal(info.milkyTokenSource, "generated");
+  assert.ok(secret);
+  assert.ok(!JSON.stringify(info).includes(secret));
+  const calls = [];
+  let account = 10001;
+  const fetchImpl = async (url, options) => {
+    calls.push(url);
+    assert.equal(options.headers.authorization, "Bearer " + secret);
+    const data = url.endsWith("get_impl_info")
+      ? { impl_name: "LLBot", impl_version: "1.1.1", milky_version: "1.3" }
+      : { uin: account };
+    return Response.json({ status: "ok", retcode: 0, data });
+  };
+  const probe = async () =>
+    (
+      await runDoctor({ root, env: {}, probeBackends: false, fetchImpl })
+    ).checks.find((c) => c.id === "milky:qq-main");
+  const success = await probe();
+  assert.equal(success.status, "ok");
+  assert.match(success.detail, /LLBot 1\.1\.1, Milky 1\.3/);
+  assert.deepEqual(
+    calls,
+    ["get_impl_info", "get_login_info"].map((k) => a.qq.httpUrl + "/api/" + k),
+  );
+  account = 10002;
+  const mismatch = await probe();
+  assert.equal(mismatch.status, "fail");
+  assert.equal(mismatch.detail, "QQ_ACCOUNT_MISMATCH");
+  assert.doesNotMatch(JSON.stringify(mismatch), /NapCat|10002/);
+});

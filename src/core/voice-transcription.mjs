@@ -1,3 +1,5 @@
+import { mediaUrl, resourceTransport } from "./qq-resources.mjs";
+import { voiceRecord } from "../transport/operations.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import { allowed } from "./config.mjs";
 import { knownErrorCodes } from "./error-codes.mjs";
@@ -175,23 +177,24 @@ export class VoiceTranscription {
           maxSeconds: Math.min(a.voice.maxSeconds, policy.maxSeconds),
         },
         downloadMs = Math.min(DOWNLOAD_MS, policy.timeoutMs);
+      const source = mem.transportEvent(row, job.conversation);
       const audio = await bounded(
         r.voices.fromMessage(
           a.id,
-          {
-            id: row.id,
-            conversation: row.conversation,
-            payload: JSON.parse(row.payload),
-          },
+          source,
           0,
           limits,
           (params) =>
-            r.transports
-              .get(a.connectionId)
-              .call("get_record", params, downloadMs, {
+            voiceRecord(
+              resourceTransport(r, a.id, source),
+              params,
+              downloadMs,
+              {
                 maxBytes: Math.ceil(limits.maxBytes / 3) * 4 + 65536,
                 signal,
-              }),
+              },
+            ),
+          { getUrl: (data) => mediaUrl(r, a.id, source, data, signal), signal },
         ),
         downloadMs + 15000,
         signal,

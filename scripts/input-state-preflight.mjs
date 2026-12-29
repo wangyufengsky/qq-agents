@@ -1,3 +1,7 @@
+import {
+  gatewayPreview,
+  prepareGatewayChange,
+} from "../src/core/gateway-migration.mjs";
 import { DREAM_SCHEMA_VERSION } from "../src/dream/schema.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,6 +15,8 @@ import {
 import { validatePersistedConfig } from "../src/core/config.mjs";
 import { acquireProcessLock } from "../src/core/process-lifecycle.mjs";
 import {
+  initializeRouteEvidence,
+  baselineRequired,
   confirmInputBaseline,
   INPUT_EVENT_KINDS,
   INPUT_SCHEMA_VERSION,
@@ -24,6 +30,7 @@ const { positionals, values } = parseArgs({
   options: {
     data: { type: "string" },
     manifest: { type: "string" },
+    "target-config": { type: "string" },
     confirm: { type: "string" },
   },
 });
@@ -36,7 +43,7 @@ if (
   (action === "apply" ? !values.confirm : values.confirm)
 )
   throw Error(
-    "Usage: input-state-preflight.mjs preview --data DATA --manifest NEW_JSON | apply --data STOPPED_DATA --manifest JSON --confirm APPROVAL_JSON",
+    "Usage: input-state-preflight.mjs preview --data DATA --manifest NEW_JSON | apply --data STOPPED_DATA --manifest JSON --confirm APPROVAL_JSON [--target-config TARGET_JSON]",
   );
 
 const root = fs.realpathSync(values.data);
@@ -47,13 +54,16 @@ function hashJSON(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function configuredScopes(file) {
+function loadConfig(file) {
   let config;
   try {
     config = validatePersistedConfig(readJSON(file));
   } catch {
     throw Error("INPUT_BASELINE_CONFIG_INVALID");
   }
+  return config;
+}
+function configuredScopes(config) {
   return new Map(
     config.agents
       .filter((a) => a.connectionId)
@@ -81,15 +91,7 @@ function legacyRows(db) {
 }
 
 function needsConfirmation(db, legacy, parts) {
-  if (!parts || legacy.closed_through === null) return true;
-  const key = JSON.stringify(parts);
-  const state = db
-    .prepare("SELECT history_required FROM input_scopes WHERE scope=?")
-    .get(key);
-  return (
-    Boolean(state?.history_required) ||
-    (legacy.confirmed_scope !== null && legacy.confirmed_scope !== key)
-  );
+  return !parts || baselineRequired(db, JSON.stringify(parts), legacy);
 }
 
 function inspectHistory(db, legacy, parts, choice = 0) {
@@ -301,7 +303,11 @@ try {
   const database = path.join(selected.data, "memory.sqlite");
   if (!fs.lstatSync(database, { throwIfNoEntry: false })?.isFile())
     throw Error("INPUT_BASELINE_DATABASE_REQUIRED");
-  const scopes = configuredScopes(selected.config);
+  const config = loadConfig(selected.config);
+  const scopes = configuredScopes(config);
+  const target = values["target-config"]
+    ? loadConfig(values["target-config"])
+    : null;
   db = new DatabaseSync(database, { readOnly: action === "preview" });
   const schema = db.prepare("PRAGMA user_version").get().user_version;
   if (![INPUT_SCHEMA_VERSION, 9, 10, DREAM_SCHEMA_VERSION].includes(schema))
@@ -311,8 +317,20 @@ try {
       ? "BEGIN"
       : "PRAGMA busy_timeout=5000; BEGIN IMMEDIATE",
   );
-  const result =
-    action === "preview"
+  const switchPlan = target && gatewayPreview(db, config, target, generation);
+  // The read-only preview also works on the schema immediately preceding
+  // this adapter. Install the evidence column only under the offline lock.
+  if (action === "apply") initializeRouteEvidence(db);
+  const result = switchPlan
+    ? action === "preview"
+      ? switchPlan
+      : prepareGatewayChange(
+          db,
+          switchPlan,
+          readJSON(values.manifest),
+          readJSON(values.confirm),
+        )
+    : action === "preview"
       ? preview(db, scopes, generation)
       : apply(
           db,

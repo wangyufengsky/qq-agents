@@ -300,6 +300,20 @@ export function toolAvailable(
   unifiedDesktop = false,
 ) {
   if (conversation.startsWith("@project-work:")) return false;
+  if (
+    agent.connectionId &&
+    config?.connections?.find((c) => c.id === agent.connectionId)?.gateway ===
+      "milky" &&
+    ([
+      "qq_official_sticker_collect",
+      "qq_official_sticker_remark",
+      "qq_peer_qzone_read",
+      "qzone_read",
+      "qzone_post",
+    ].includes(name) ||
+      (name === "qq_react" && !conversation.startsWith("group:")))
+  )
+    return false;
   if (name.startsWith("workspace_")) {
     if (!agent.connectionId && /^(group|private):/.test(conversation))
       return false;

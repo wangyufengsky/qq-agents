@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Self-hosted console for multiple AI personas on QQ (NapCat/OneBot) with DSH, Codex or any OpenAI-compatible API",
+  "description": "Self-hosted console for multiple AI personas on QQ (LLBot/Milky or OneBot 11) with DSH, Codex or any OpenAI-compatible API",
   "keywords": [
     "qq",
+    "llbot",
+    "milky",
     "onebot",
     "napcat",
     "ai-agent",
@@ -65,6 +67,7 @@
     "playwright-core": "1.65.1",
     "quickjs-emscripten-core": "0.32.0",
     "saxes": "6.0.0",
+    "silk-wasm": "3.7.1",
     "ws": "8.23.0",
     "zod": "4.6.7"
   },

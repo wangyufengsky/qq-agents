@@ -77,6 +77,51 @@ function shape(value, format) {
     readingScope: "card-summary",
   };
 }
+const jsonFields = ["news", "detail_1", "detail", "music", "video"];
+
+// Project a native light-app payload to the existing card reader's input.
+// Keep visible fields and a share target, never the opaque miniapp envelope,
+// preview URL, signing parameters or an embedded app route.
+export function compactJsonCard(raw) {
+  if (typeof raw !== "string" || Buffer.byteLength(raw) > MAX) return "";
+  try {
+    const value = JSON.parse(raw);
+    depthCheck(value);
+    const project = (item) => {
+      const card = shape({ ...item, prompt: value.prompt }, "json");
+      const result = { title: card.title, summary: card.summary };
+      if (typeof item.appid === "string" && /^[\w-]{1,64}$/.test(item.appid))
+        result.appid = item.appid;
+      if (card.url) {
+        const url = publicUrl(card.url);
+        if (card.platform || url.hostname === "url.cn") {
+          // Retain the video part and numeric content locators, not tracking data.
+          const query = url.searchParams;
+          const target = new URL(url.href);
+          target.search = "";
+          target.hash = "";
+          for (const key of ["p", "link_id", "linkid", "topic_id"]) {
+            const id = query.get(key);
+            if (id && /^(?:\d{1,20}|[a-f0-9]{6,32})$/.test(id))
+              target.searchParams.set(key, id);
+          }
+          result.url = target.href;
+        }
+      }
+      return result;
+    };
+    const meta = {};
+    for (const key of jsonFields) {
+      const item = value?.meta?.[key];
+      if (item && typeof item === "object") meta[key] = project(item);
+    }
+    if (Object.keys(meta).length) return JSON.stringify({ meta });
+    return value?.appid || value?.url ? JSON.stringify(project(value)) : "{}";
+  } catch {
+    return "";
+  }
+}
+
 export function parseCards(segments) {
   if (!Array.isArray(segments)) return [];
   const out = [];
@@ -153,7 +198,7 @@ export function parseCards(segments) {
         if (!value || typeof value !== "object" || Array.isArray(value))
           throw Error("CARD_JSON_INVALID");
         let found = false;
-        for (const key of ["news", "detail_1", "detail", "music", "video"])
+        for (const key of jsonFields)
           if (meta?.[key] && typeof meta[key] === "object") {
             out.push(
               shape(

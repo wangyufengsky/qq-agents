@@ -75,7 +75,7 @@ npm start
 
 ## 接入第一个 QQ 角色
 
-1. 准备一个已登录目标 QQ 账号的 NapCat，启用 OneBot 11 的 HTTP 服务和正向 WebSocket。在管理台「连接」中添加 QQ 账号，配置地址和令牌变量名。
+1. 新接入推荐 [LLBot · Milky](docs/MILKY.md)。准备已登录的独立实例和 Milky 插件，在管理台「连接」中填写账号、HTTP 根地址和访问令牌变量名。已有 NapCat 或其他 OneBot 11 实例可以继续用原来的 HTTP 和正向 WebSocket。
 2. 添加一个 AI 后端，为角色绑定 QQ 连接和后端，启用连接，填写人格以及允许参与的群或私聊对象。
 3. 停止刚才的隔离实例，以 `npm start -- --live` 重新启动，在管理台切换到 `live`。保持暂停，检测后端并连接 QQ，核对账号和白名单后，再解除全局暂停和该角色的暂停。首页「上线清单」会指出还缺哪一步。
 
@@ -94,7 +94,7 @@ npm start
 
 | 想做的事                   | 对应指南                                                                                                                                                                                                 |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 安装、上线或排查角色不说话 | [第一个群](docs/GETTING-STARTED.md) · [Windows](docs/WINDOWS.md) · [Docker](docs/DOCKER.md) · [故障排查](docs/TROUBLESHOOTING.md)                                                                        |
+| 安装、上线或排查角色不说话 | [第一个群](docs/GETTING-STARTED.md) · [LLBot 与 Milky 接入、迁移及回退](docs/MILKY.md) · [Windows](docs/WINDOWS.md) · [Docker](docs/DOCKER.md) · [故障排查](docs/TROUBLESHOOTING.md)                     |
 | 启停、升级和恢复数据       | [本机启停](docs/LOCAL-OPERATIONS.md) · [受管启动与升级](docs/UPDATES.md) · [迁移与回退](docs/MIGRATION.md) · [后端恢复](docs/BACKEND-RECOVERY.md)                                                        |
 | 配置角色的访问范围         | [配置与默认值](docs/CONFIGURATION.md) · [共享工作区](docs/SHARED-WORKSPACE.md) · [联网策略](docs/CHAT-NETWORK-POLICY.md) · [GitHub 只读访问](docs/GITHUB-READ.md) · [受保护工作](docs/PROTECTED-WORK.md) |
 | 验证个人项目独立工作       | [项目工作验收与当前支持状态](docs/PROJECT-WORK-ACCEPTANCE.md)                                                                                                                                            |
