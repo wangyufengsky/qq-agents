@@ -197,6 +197,7 @@ export function defaultConfig() {
         },
         apps: {
           enabled: true,
+          bilibiliReader: "opencli",
           hours: {
             enabled: true,
             scope: "autonomous",
@@ -304,6 +305,7 @@ export function defaultConfig() {
         },
         apps: {
           enabled: true,
+          bilibiliReader: "opencli",
           hours: {
             enabled: true,
             scope: "autonomous",

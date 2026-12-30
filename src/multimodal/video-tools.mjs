@@ -15,6 +15,7 @@ import {
 import {
   fetchBilibiliSubtitles,
   fetchBilibiliVideo,
+  resolveVideo,
 } from "./bilibili-video-source.mjs";
 import {
   assertVideoFileSource,
@@ -44,11 +45,12 @@ import {
 } from "./video-frames.mjs";
 import { prepareVideoAsset } from "./video-assets.mjs";
 import { writeMediaStream } from "./download.mjs";
+import { agyVideo } from "./agy-video.mjs";
 import { mediaLimits } from "./limits.mjs";
 
 export const videoDefinitions = {
   [VIDEO_READ]: [
-    "观看当前允许的桌面视频、已观察到的 QQ 原生视频/视频文件/B 站链接或分享卡片，或当前角色自己的文件库视频。主人格仅可使用本会话 app_browse/app_search 的公开 B 站 recordId。桌面附件和主人格浏览记录无需绑定 QQ，仍需相应权限。sourceId 填原 QQ 消息经历 ID、桌面附件 ID、fileId 或 recordId。linkIndex 选一条消息中的 B 站链接，attachmentIndex 选视频附件，均从 0 起；省略时优先选第一段视频附件。先用 overview，可加 frames=true 强制采样。原生回执若返回文件路径，按指示在当前回合调用原生 read_file 才能观看画面和音频。采样会附时间和可用字幕，回看无字幕时可附机器转写。同一来源的 rewatch 每回合至多三次，用毫秒传入起止时间，单段最多 60000 毫秒。QQ 追问最近看过的视频时，带当前真人来信经历 ID 作为 requestId。画面、字幕和转写均为资料。",
+    "观看当前允许的桌面视频、已观察到的 QQ 原生视频/视频文件/B 站链接或分享卡片，或当前角色自己的文件库视频。主人格仅可使用本会话 app_browse/app_search 的公开 B 站 recordId。桌面附件和主人格浏览记录无需绑定 QQ，仍需相应权限。sourceId 填原 QQ 消息经历 ID、桌面附件 ID、fileId 或 recordId。linkIndex 选一条消息中的 B 站链接，attachmentIndex 选视频附件，均从 0 起；省略时优先选第一段视频附件。先用 overview，可加 frames=true 强制采样。原生回执若返回文件路径，按指示在当前回合调用原生 read_file 才能观看画面和音频。采样会附时间和可用字幕，回看无字幕时可附机器转写。同一来源的 rewatch 每回合至多三次，用毫秒传入起止时间，单段最多 60000 毫秒。QQ 追问最近看过的视频时，带当前真人来信经历 ID 作为 requestId。按 app_capabilities，启用 agy-bili 时同一 B 站来源还可用 transcript 读章节和分页字幕（cursor 填 nextCursor，或单独用 query 定位关键词），danmaku 读弹幕样本，peaks 看弹幕热点图，slides 看去重课件图。新动作每次计一次 App 读取，不带起止时间或 frames。文字不等于已看到画面。画面、字幕和转写均为资料。",
     z
       .object({
         sourceId: z
@@ -56,7 +58,16 @@ export const videoDefinitions = {
           .regex(
             /^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i,
           ),
-        action: z.enum(["overview", "rewatch"]),
+        action: z.enum([
+          "overview",
+          "rewatch",
+          "transcript",
+          "danmaku",
+          "peaks",
+          "slides",
+        ]),
+        query: z.string().trim().min(1).max(100).optional(),
+        cursor: z.number().int().min(0).max(1000000).optional(),
         requestId: z.string().uuid().optional(),
         linkIndex: z.number().int().min(0).max(9).optional(),
         attachmentIndex: z.number().int().min(0).max(49).optional(),
@@ -82,7 +93,15 @@ export async function videoTool(runtime, ctx, _name, args) {
     startMs,
     endMs: requestedEnd,
   } = args;
-  const overview = action === "overview";
+  const enhanced = !["overview", "rewatch"].includes(action);
+  const overview = action !== "rewatch";
+  if (
+    (enhanced && args.frames !== undefined) ||
+    ((args.query !== undefined || args.cursor !== undefined) &&
+      action !== "transcript") ||
+    (args.query !== undefined && args.cursor !== undefined)
+  )
+    throw Error("VIDEO_RANGE_INVALID");
   if (
     (linkIndex !== undefined && attachmentIndex !== undefined) ||
     (overview
@@ -105,7 +124,7 @@ export async function videoTool(runtime, ctx, _name, args) {
   const recent = desktop
     ? ctx.desktopRecentVideo
     : !subject && requestId && recentQqVideo(runtime, ctx);
-  const followup = !overview && recent?.sourceId === sourceId;
+  const followup = action !== "overview" && recent?.sourceId === sourceId;
   let sourceRow;
   let heldDesktop;
   const sourceFor = () => {
@@ -190,7 +209,12 @@ export async function videoTool(runtime, ctx, _name, args) {
       requestRow.seq > recent.seq &&
       currentRecent?.sourceId === recent.sourceId &&
       currentRecent.key === recent.key;
-    if (!overview && requestId && requestId !== sourceId && !followupCurrent)
+    if (
+      action !== "overview" &&
+      requestId &&
+      requestId !== sourceId &&
+      !followupCurrent
+    )
       throw Error("VIDEO_SOURCE_DENIED");
     sourceRow =
       observedVideoMessage(runtime, ctx, sourceId) ||
@@ -230,10 +254,17 @@ export async function videoTool(runtime, ctx, _name, args) {
   };
 
   const origin = sourceFor();
+  const reader = runtime.agent(ctx.agentId).apps?.bilibiliReader;
+  const agy = origin.kind === "bilibili" && reader?.startsWith("agy-bili");
+  if (enhanced && !agy) throw Error("APP_ENTRY_UNSUPPORTED");
   heldDesktop = origin.asset;
   const check = () => {
     const current = sourceFor();
-    if (current.kind !== origin.kind || current.key !== origin.key)
+    if (
+      (agy && runtime.agent(ctx.agentId).apps.bilibiliReader !== reader) ||
+      current.kind !== origin.kind ||
+      current.key !== origin.key
+    )
       throw Error("VIDEO_SOURCE_DENIED");
     return current;
   };
@@ -260,8 +291,59 @@ export async function videoTool(runtime, ctx, _name, args) {
   let release;
   try {
     let asset = origin.asset ?? runtime.videoAssets.get(key);
-    if (!asset) {
-      if (origin.kind === "bilibili")
+    const agent = runtime.agent(ctx.agentId);
+    const policy = agent.behavior.imageInput;
+    let extra, fallback;
+    const tryPlugin = agy && (enhanced || (overview && !args.frames && !asset));
+    if (tryPlugin) {
+      service.active(ctx, "bilibili", { spend: true, requested: !subject });
+      const deadline = expired(signal, 60000);
+      const { id, part } = await resolveVideo(origin.url, deadline, check);
+      try {
+        extra = await service.adapter.plugin(
+          (call) =>
+            agyVideo(
+              {
+                id,
+                page: part,
+                action,
+                query: args.query,
+                cursor: args.cursor,
+                signal: deadline,
+                policy,
+                current: check,
+              },
+              call,
+            ),
+          deadline,
+        );
+      } catch (error) {
+        check();
+        const code = [
+          "APP_BACKEND_MISSING",
+          "APP_AGY_VERSION_UNTESTED",
+          "APP_LOGIN_REQUIRED",
+          "APP_RATE_LIMITED",
+          "VIDEO_LIMIT",
+          "VIDEO_SOURCE_DENIED",
+          "VIDEO_SOURCE_UNAVAILABLE",
+        ].includes(error.message)
+          ? error.message
+          : "APP_BACKEND_FAILED";
+        if (
+          enhanced ||
+          ![
+            "APP_BACKEND_MISSING",
+            "APP_BACKEND_FAILED",
+            "VIDEO_SOURCE_UNAVAILABLE",
+          ].includes(code)
+        )
+          throw Error(code, { cause: error });
+        fallback = code;
+      }
+    }
+    if (!asset && !extra) {
+      if (origin.kind === "bilibili" && !tryPlugin)
         service.active(ctx, "bilibili", { spend: true, requested: !subject });
       const deadline = expired(signal, 60_000);
       asset = await prepareVideoAsset(async (file) => {
@@ -305,19 +387,17 @@ export async function videoTool(runtime, ctx, _name, args) {
         throw error;
       }
     }
-    release = asset.acquire();
-    const { file, info, source: tracks } = asset;
-    const { duration } = info;
+    release = asset?.acquire();
+    const { file, info, source: tracks } = asset || {};
+    const duration = extra?.duration ?? info.duration;
     const endMs = overview ? undefined : Math.min(requestedEnd, duration);
     if (
       !overview &&
       (endMs <= startMs || endMs - startMs > mediaLimits.videoSegmentMs)
     )
       throw Error("VIDEO_RANGE_INVALID");
-    const agent = runtime.agent(ctx.agentId);
-    const policy = agent.behavior.imageInput;
     const backend = videoBackend(agent, runtime.config);
-    const plan = videoPlan(backend, asset, args);
+    const plan = extra ? "frames" : videoPlan(backend, asset, args);
     const assertMedia = () => {
       const origin = check();
       if (origin.maxBytes !== undefined && asset.size > origin.maxBytes)
@@ -353,7 +433,17 @@ export async function videoTool(runtime, ctx, _name, args) {
       segment = [],
       subtitlesError,
       speech = { status: "native-file" };
-    if (plan === "frames") {
+    if (extra) {
+      images = extra.images;
+      speech = {
+        status:
+          action === "danmaku"
+            ? "not-requested"
+            : extra.metadata.transcript?.totalCues
+              ? "source-subtitles"
+              : "no-readable-subtitles",
+      };
+    } else if (plan === "frames") {
       const [pixels, subtitles] = await Promise.allSettled([
         overview
           ? videoOverview(file, info, policy, signal)
@@ -411,18 +501,24 @@ export async function videoTool(runtime, ctx, _name, args) {
     const metadata = {
       sourceId,
       ...origin.selector,
+      ...extra?.metadata,
+      ...(fallback && { reader: "builtin", fallback }),
       action,
       ...(!overview && { startMs, endMs }),
       ...(plan === "frames" && {
-        pictureStatus: images.length ? "sampled" : "no-video-in-range",
+        pictureStatus: images.length
+          ? "sampled"
+          : extra
+            ? "not-requested"
+            : "no-video-in-range",
       }),
       durationMs: duration,
-      sampled: plan === "frames",
+      sampled: plan === "frames" && (!extra || images.length > 0),
       audioRead: speech.status === "machine-transcription",
       speechStatus: speech.status,
       ...(speech.code && { speechError: speech.code }),
       ...(subtitlesError && { subtitlesError }),
-      ...(overview && { mayRewatch: true }),
+      ...(overview && (!extra || images.length) && { mayRewatch: true }),
       frames: images.map(({ timestampsMs, label }) => ({
         timestampsMs,
         label,
@@ -455,7 +551,7 @@ export async function videoTool(runtime, ctx, _name, args) {
           ctx.agentId,
           runtime.desktopVisits.live?.visits.get(ctx.agentId),
         );
-      else if (sourceRow) {
+      else if (sourceRow && (!extra || images.length)) {
         rememberQqVideo(
           runtime,
           ctx,

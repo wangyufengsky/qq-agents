@@ -2151,7 +2151,9 @@ export function createServer({
       if (req.method === "POST" && url.pathname === "/api/apps/probe") {
         const data = await readBody();
         runtime.agent(data.agentId);
-        return send(await appService(runtime).probe(data.platform));
+        return send(
+          await appService(runtime).probe(data.platform, data.agentId),
+        );
       }
       if (req.method === "PUT" && url.pathname === "/api/permissions/files") {
         const data = await readBody();

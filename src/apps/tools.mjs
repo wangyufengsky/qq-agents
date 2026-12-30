@@ -63,16 +63,26 @@ export const appDefinitions = {
     z.object({ platform: z.literal("heybox"), requestEventId }).strict(),
   ],
   app_capabilities: [
-    "发现五个平台实际入口、分页限制、权限和最近探测结果；配置不等于已经登录。未绑定 QQ 时 sharing 为 false，仍可按权限浏览。contextGate 是一般操作限制，fixedPublicReads 单独说明受保护回忆后仍可用的固定公开读取路径。App 正文与评论工具返回视频的标题/简介/评论；真正读取画面需使用已授权的 video_read。",
+    "发现五个平台实际入口、分页限制、权限和最近探测结果；配置不等于已经登录。未绑定 QQ 时 sharing 为 false，仍可按权限浏览。contextGate 是一般操作限制，fixedPublicReads 单独说明受保护回忆后仍可用的固定公开读取路径。B 站 reader 表示选用的读取器，accountLists 表示允许查看登录账号的历史、收藏和稍后再看；额外 videoActions 仍需视频权限。App 正文与评论工具返回视频的标题/简介/评论；真正读取画面需使用已授权的 video_read。",
     z.object({}).strict(),
   ],
   app_browse: [
-    "自主浏览已启用平台的推荐/关注/热门/板块。先查 app_capabilities 选真实入口；用 nextCursor 继续，返回记录可供正文读取和分享。推荐与热榜不同。",
+    "自主浏览已启用平台的推荐/关注/热门/板块。先查 app_capabilities 选真实入口；用 nextCursor 继续，返回记录可供正文读取和分享。推荐与热榜不同。按 app_capabilities 列出的 B 站入口，user 的 board 填 uploaderId；账号授权后 history 读最近观看，toview 读稍后再看，fav 不带 board 先列 folders，再以其 board 读收藏夹。账号列表属于本机登录用户，勿当作自己的经历或公开用户偏好。",
     z
       .object({
         platform,
         requestEventId,
-        entry: z.enum(["recommend", "following", "hot", "ranking", "board"]),
+        entry: z.enum([
+          "recommend",
+          "following",
+          "hot",
+          "ranking",
+          "board",
+          "user",
+          "history",
+          "toview",
+          "fav",
+        ]),
         board: z.string().min(1).max(80).optional(),
         cursor,
         limit,
@@ -80,11 +90,14 @@ export const appDefinitions = {
       .strict(),
   ],
   app_search: [
-    "在已启用平台搜索；按 nextCursor 继续，未提供游标表示后端仅支持该页或已结束。只返回实际结果，不能把摘要当全文。",
+    "在已启用平台搜索；按 nextCursor 继续，未提供游标表示后端仅支持该页或已结束。B 站 agy-bili 可用 sort 按相关度、最新、播放、弹幕或收藏排序。只返回实际结果，不能把摘要当全文。",
     z
       .object({
         platform,
         requestEventId,
+        sort: z
+          .enum(["relevance", "latest", "views", "danmaku", "favorites"])
+          .optional(),
         query: z
           .string()
           .min(1)
@@ -100,11 +113,12 @@ export const appDefinitions = {
     z.object({ recordId, cursor, limit, requestEventId }).strict(),
   ],
   app_comments: [
-    "读取自己记录对应内容的评论，评论观点不代表作者。分页能力以 nextCursor 为准。",
+    "读取自己记录对应内容的评论，评论观点不代表作者。分页能力以 nextCursor 为准。B 站 agy-bili 可按 hot 或 latest 取样并附楼中楼。",
     z
       .object({
         recordId,
         platform: platform.optional(),
+        sort: z.enum(["hot", "latest"]).optional(),
         cursor,
         limit,
         requestEventId,

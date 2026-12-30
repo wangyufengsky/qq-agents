@@ -324,6 +324,7 @@ export class CodexBackend {
       r.turnId === p.turnId &&
       !r.signal.aborted;
     let original,
+      textOnlyVideo = false,
       failed = false;
     try {
       if (
@@ -342,6 +343,9 @@ export class CodexBackend {
         throw Error("CODEX_VIDEO_CONTINUATION_PENDING");
       const args =
         typeof p.arguments === "string" ? JSON.parse(p.arguments) : p.arguments;
+      textOnlyVideo =
+        p.tool === "video_read" &&
+        ["transcript", "danmaku"].includes(args?.action);
       original = await r.callTool(p.tool, args);
     } catch (error) {
       original = error;
@@ -358,7 +362,7 @@ export class CodexBackend {
               : value,
           )
         : mcpResult(value);
-      if (p.tool === "video_read" && !output.isError) {
+      if (p.tool === "video_read" && !output.isError && !textOnlyVideo) {
         if (r.videoFrames || typeof value[mediaAccess] !== "function")
           throw Error("VIDEO_BUSY");
         pendingVideo = {

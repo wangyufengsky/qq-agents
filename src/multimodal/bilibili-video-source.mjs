@@ -41,7 +41,7 @@ export function videoLinks(row) {
   ];
 }
 
-async function resolveVideo(raw, signal, current) {
+export async function resolveVideo(raw, signal, current) {
   const initial = share(raw);
   let next = initial;
   for (let i = 0; i < 5; i++) {

@@ -3,7 +3,7 @@ import { currentPersonalDraft } from "./project-files.mjs";
 import { CREATIVE_INTENTION, DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
 export { subjectDreamOpening } from "../dream/consumption.mjs";
 import { adminCloseness, personInteraction } from "./closeness.mjs";
-import { APP_CAPABILITIES } from "../apps/adapter.mjs";
+import { APP_CAPABILITIES, browseEntries } from "../apps/adapter.mjs";
 import { APP_LEDGER, inAppHours } from "../apps/policy.mjs";
 import { githubMarker } from "../github/policy.mjs";
 import { contextProtection, trackMindRecords } from "./protected-mind.mjs";
@@ -232,7 +232,7 @@ export function subjectMaterials(runtime, ctx) {
         .filter((p) => APP_CAPABILITIES[p])
         .map((p) => ({
           platform: p,
-          entries: Object.keys(APP_CAPABILITIES[p].browse || {}),
+          entries: Object.keys(browseEntries(p, a.apps.bilibiliReader) || {}),
           search: !!APP_CAPABILITIES[p].search,
         }))
     : [];

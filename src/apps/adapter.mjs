@@ -2,6 +2,13 @@ import { spawn } from "node:child_process";
 import { buildChildEnv } from "../core/child-env.mjs";
 import { fileURLToPath } from "node:url";
 import { withBrowserLock } from "../../vendor/social-reader/browser-lock.mjs";
+import {
+  agyRead,
+  biliEntries,
+  usesAgy,
+  withAgy,
+  checkBiliJob,
+} from "./agy-bili.mjs";
 import { appInfo } from "./urls.mjs";
 export const APP_CAPABILITIES = {
   bilibili: {
@@ -57,8 +64,19 @@ export const APP_CAPABILITIES = {
     comments: "offset",
   },
 };
+export function browseEntries(platform, reader) {
+  const entries = APP_CAPABILITIES[platform]?.browse;
+  return platform === "bilibili" && reader?.startsWith("agy-bili")
+    ? {
+        ...entries,
+        ranking: { ...entries.ranking, pagination: true },
+        ...biliEntries(reader),
+      }
+    : entries;
+}
 export class AppAdapter {
-  constructor({ run, lockOptions = {} } = {}) {
+  constructor({ run, lockOptions = {}, plugin = withAgy } = {}) {
+    this.plugin = plugin;
     this.run = run || this.child;
     this.lockOptions = lockOptions;
     this.probes = new Map();
@@ -110,17 +128,26 @@ export class AppAdapter {
   }
   async perform(job, { signal } = {}) {
     appInfo(job.platform);
+    checkBiliJob(job, job.reader);
     if (
       job.operation === "browse" &&
-      !APP_CAPABILITIES[job.platform].browse[job.entry]
+      !Object.hasOwn(browseEntries(job.platform, job.reader), job.entry)
     )
       throw Error("APP_ENTRY_UNSUPPORTED");
+    const agy = usesAgy(job);
+    const key = agy ? "agy-bili" : job.platform;
     try {
-      const result = await withBrowserLock(() => this.run(job, signal), {
-        ...this.lockOptions,
-        signal,
-      });
-      this.probes.set(job.platform, {
+      const deadline = AbortSignal.timeout(60000);
+      const result = agy
+        ? await this.plugin(
+            (call) => agyRead(job, call),
+            signal ? AbortSignal.any([signal, deadline]) : deadline,
+          )
+        : await withBrowserLock(() => this.run(job, signal), {
+            ...this.lockOptions,
+            signal,
+          });
+      this.probes.set(key, {
         at: new Date().toISOString(),
         operation: job.operation,
         status: job.operation === "status" ? result.status || "checked" : "ok",
@@ -131,7 +158,7 @@ export class AppAdapter {
       const code = /^APP_[A-Z_]+$/.test(error.message)
         ? error.message
         : "APP_BACKEND_FAILED";
-      this.probes.set(job.platform, {
+      this.probes.set(key, {
         at: new Date().toISOString(),
         operation: job.operation,
         status: code,
@@ -140,11 +167,25 @@ export class AppAdapter {
       throw Error(code);
     }
   }
-  capabilities() {
+  capabilities(reader = "opencli") {
     return Object.entries(APP_CAPABILITIES).map(([platform, value]) => ({
       ...appInfo(platform),
       ...value,
-      lastProbe: this.probes.get(platform) || { status: "not-tested" },
+      ...(platform === "bilibili" && {
+        reader,
+        browse: browseEntries(platform, reader),
+        ...(reader.startsWith("agy-bili") && {
+          videoActions: ["transcript", "danmaku", "peaks", "slides"],
+          searchSort: ["relevance", "latest", "views", "danmaku", "favorites"],
+          commentSort: ["hot", "latest"],
+          accountLists: reader === "agy-bili-account",
+        }),
+      }),
+      lastProbe: this.probes.get(
+        platform === "bilibili" && reader.startsWith("agy-bili")
+          ? "agy-bili"
+          : platform,
+      ) || { status: "not-tested" },
       sharedAccountNotice:
         "同一平台账号的推荐可能受两个 AI 的浏览共同影响；本程序按主体隔离记录和意图。",
       videoUnderstanding: false,

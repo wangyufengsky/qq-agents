@@ -8,6 +8,9 @@ export const appsPolicySchema = z
   .object({
     enabled: z.boolean().default(true),
     sharing: z.boolean().default(true),
+    bilibiliReader: z
+      .enum(["opencli", "agy-bili", "agy-bili-account"])
+      .default("opencli"),
     platforms: z
       .array(z.enum(APP_NAMES))
       .max(5)
