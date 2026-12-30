@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { config, fixture, temp } from "./helpers.mjs";
 import { AppAdapter } from "../src/apps/adapter.mjs";
@@ -287,9 +287,15 @@ test("invalid part, login errors and empty result pages are distinguished", asyn
 });
 
 test("only a matching local contact sheet is delivered and its path stays inside the adapter", async (t) => {
-  const root = realpathSync(temp(t)),
-    dir = path.join(root, bvid + "_p2");
-  mkdirSync(dir);
+  const base = temp(t);
+  const home = path.join(base, "home");
+  const alias = path.join(base, "alias");
+  const link = process.platform === "win32" ? "junction" : "dir";
+  mkdirSync(home);
+  symlinkSync(home, alias, link);
+  const root = path.join(alias, ".agy-bili", "media");
+  const dir = path.join(root, bvid + "_p2");
+  mkdirSync(dir, { recursive: true });
   const bytes = execFileSync(process.env.FFMPEG_PATH || "ffmpeg", [
     "-v",
     "error",
@@ -321,13 +327,19 @@ test("only a matching local contact sheet is delivered and its path stays inside
       "slides",
       { maxImages: 1, maxBytes: 50000, maxEdge: 80 },
       new AbortController().signal,
-      root,
+      alias,
     );
   const result = await read(grid);
   assert.equal(result.type, "image");
   assert.deepEqual(result.timestampsMs, [5000, 62000]);
   assert(!JSON.stringify(result).includes(root));
   await assert.rejects(read(grid, 1), /VIDEO_SOURCE_DENIED/);
+  const other = path.join(root, bvid + "_p3");
+  symlinkSync(dir, other, link);
+  await assert.rejects(
+    read({ ...grid, path: path.join(other, path.basename(grid.path)) }, 3),
+    /VIDEO_SOURCE_DENIED/,
+  );
   await assert.rejects(
     read({ ...grid, path: path.join(root, "arbitrary.jpg") }),
     /VIDEO_SOURCE_DENIED/,

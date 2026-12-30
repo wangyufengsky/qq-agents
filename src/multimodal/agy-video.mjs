@@ -26,7 +26,7 @@ export async function sheetImage(
   mode,
   policy,
   signal,
-  root = path.join(homedir(), ".agy-bili", "media"),
+  home = homedir(),
 ) {
   const times = grid.timestamps;
   if (
@@ -50,8 +50,15 @@ export async function sheetImage(
     ).test(name)
   )
     throw Error("VIDEO_SOURCE_DENIED");
-  const file = path.join(root, id + "_p" + page, name);
-  if (grid.path !== file || (await realpath(file)) !== file)
+  // Windows can expand a short profile name. Resolve only the trusted home
+  // prefix so a redirected cache directory or a different part still fails.
+  const relative = path.join(".agy-bili", "media", id + "_p" + page, name);
+  const file = path.join(home, relative);
+  const expected = path.join(await realpath(home), relative);
+  if (
+    (grid.path !== file && grid.path !== expected) ||
+    (await realpath(file)) !== expected
+  )
     throw Error("VIDEO_SOURCE_DENIED");
   const handle = await open(file, "r");
   try {
