@@ -295,6 +295,8 @@ for (const paired of [false, true]) {
       const checkClients = async ({ call }, afterGift = false) => {
         const { value: settings } = await call("/api/config");
         assert.equal(settings.config.workspaceCreation, null);
+        for (const agent of settings.config.agents)
+          assert.equal(agent.apps.bilibiliReader, "opencli");
         await call("/api/pause", { body: { paused: false } });
         const client = randomUUID();
         const { value } = await call("/api/desktop-home/client", {

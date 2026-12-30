@@ -296,10 +296,15 @@ function safeFailure(error) {
     PROJECT_WORK_WORKSPACE_UNVERIFIED: "项目目录无法访问。请检查本机项目目录。",
     CODEX_VIDEO_CONTINUATION_PENDING:
       "End this model request now without calling another tool. The bridge will attach the requested frames in the same conversation.",
+    APP_AGY_VERSION_UNTESTED:
+      "需要本机安装 agy-bili 0.9.0。请管理员核对插件版本。",
+    APP_LOGIN_REQUIRED:
+      "请管理员在本机登录选用的读取器，不要在聊天提供登录凭据。",
+    APP_RATE_LIMITED: "平台限制请求，请稍后再试。",
     VIDEO_SOURCE_DENIED:
       "Use the current video source or the recent video reference shown in this conversation. For a QQ follow-up, supply the current human message event as requestId. If the source expired or was recalled, no frames are available.",
     VIDEO_RANGE_INVALID:
-      "For rewatch use a positive range of at most 60000 ms within durationMs.",
+      "Only rewatch takes startMs and endMs, at most 60000 ms apart. Only transcript accepts query or cursor, never both.",
     VIDEO_TURN_LIMIT:
       "Use one video source, one overview and at most three replays per turn.",
     VIDEO_DECODER_UNAVAILABLE:

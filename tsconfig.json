@@ -95,6 +95,8 @@
     "src/tools/specs.mjs",
     "scripts/privacy-scan.mjs",
     "src/apps/policy.mjs",
+    "src/apps/agy-bili.mjs",
+    "src/multimodal/agy-video.mjs",
     "src/core/child-env.mjs",
     "src/core/windows-process.mjs",
     "src/home/desktop-body-protocol.mjs",

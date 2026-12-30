@@ -12,6 +12,18 @@ const appLabels = {
 };
 const appWords = {
   following: "关注流",
+  history: "最近观看",
+  toview: "稍后再看",
+  fav: "收藏夹",
+  user: "UP 主投稿",
+  "watch-history": "账号最近观看",
+  "watch-later": "账号稍后再看",
+  favorites: "账号收藏",
+  "favorite-folders": "收藏夹目录",
+  "uploader-videos": "UP 主投稿",
+  APP_AGY_VERSION_UNTESTED: "需要 agy-bili 0.9.0",
+  APP_RATE_LIMITED: "平台限制请求",
+  APP_BACKEND_MISSING: "未找到读取器",
   hot: "热门",
   ranking: "排行榜",
   recommend: "推荐",
@@ -141,6 +153,9 @@ function appPolicySummary(p, reads) {
     reads === undefined
       ? `每天最多读 ${p.maxReadsPerDay} 次`
       : `24 小时内已读 ${reads}/${p.maxReadsPerDay}`,
+    p.bilibiliReader === "agy-bili-account" && p.platforms.includes("bilibili")
+      ? "B 站账号列表可见"
+      : "",
     p.sharing ? "" : "不提出分享",
   ]
     .filter(Boolean)
@@ -195,7 +210,7 @@ const appSite = (p) =>
     )
     .join(
       "",
-    )}</dd><dt>搜索</dt><dd>${esc(appWord(p.search))}</dd><dt>评论</dt><dd>${esc(appWord(p.comments))}</dd><dt>最近检查</dt><dd data-app-checked="${esc(p.platform)}">${esc(appChecked(p.lastProbe))}</dd></dl><div class="app-site-actions"><a href="${esc(p.loginUrl)}" target="_blank" rel="noreferrer noopener">打开登录网址</a><button type="button" data-app-probe="${esc(p.platform)}">检查登录</button></div></details>`;
+    )}</dd><dt>搜索</dt><dd>${esc(appWord(p.search))}</dd><dt>评论</dt><dd>${esc(appWord(p.comments))}</dd><dt>最近检查</dt><dd data-app-checked="${esc(p.platform)}">${esc(appChecked(p.lastProbe))}</dd></dl><div class="app-site-actions">${p.reader?.startsWith("agy-bili") ? '<span class="hint">在运行服务的账号下执行 agy-bili login 扫码，检查的是插件登录。</span>' : `<a href="${esc(p.loginUrl)}" target="_blank" rel="noreferrer noopener">打开登录网址</a>`}<button type="button" data-app-probe="${esc(p.platform)}">检查登录</button></div></details>`;
 const appChip = (text, cls = "") =>
   `<span class="app-chip${cls ? " " + cls : ""}">${esc(text)}</span>`;
 // Every history row has one shape: platform, title cut to one line, time;
@@ -255,6 +270,12 @@ function renderApps() {
    '<p class="hint">在已连接 OpenCLI 的 Chrome 内完成登录或扫码，不要在聊天中发送密码或 Cookie；登录检查只返回状态。同一平台账号的推荐可能受两个 AI 的共同浏览影响。</p><div id="app-platforms"><p class="hint">正在读取…</p></div>',
    { summary: '<span id="app-login-summary">正在读取…</span>' },
  )}`;
+  const reader = document.createElement("div");
+  reader.innerHTML = `<h3>B 站读取方式</h3><label>本角色使用<select name="bilibiliReader"><option value="opencli">OpenCLI（浏览器）</option><option value="agy-bili">agy-bili（不开放账号列表）</option><option value="agy-bili-account">agy-bili（含账号列表）</option></select></label><p class="hint">插件需在服务所在电脑安装 agy-bili 0.9.0，运行 agy-bili login 扫码。选用插件的角色共享默认登录账号和插件缓存，字幕和画面可能在本机保留。完整关注动态、图文正文和页面截图仍使用 OpenCLI 浏览器登录。</p><p class="hint">选「含账号列表」后，该角色可在聊天和空闲时查看登录账号的最近观看、收藏夹和稍后再看。读到的视频可进入角色记忆、模型上下文和浏览记录，按原有分享权限分享链接。关闭后不再读取新列表，已有记录保留。角色不能替你点赞、评论或修改收藏。</p>`;
+  reader.querySelector("select").value = p.bilibiliReader ?? "opencli";
+  $("#app-policy .app-picks").after(reader);
+  $('#content [data-fold="apps-platforms"] .hint').textContent =
+    "OpenCLI 使用已连接的 Chrome，agy-bili 使用独立扫码登录。登录检查只返回所选读取器的状态。不要在聊天中发送密码或 Cookie。";
   $("#app-policy").onsubmit = (e) => {
     e.preventDefault();
     action(async () => {
@@ -268,6 +289,7 @@ function renderApps() {
             ...p,
             enabled: d.has("enabled"),
             sharing: d.has("sharing"),
+            bilibiliReader: d.get("bilibiliReader") || p.bilibiliReader,
             platforms: Object.keys(appLabels).filter((id) =>
               d.has("platform-" + id),
             ),

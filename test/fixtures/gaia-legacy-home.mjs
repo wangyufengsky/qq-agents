@@ -69,6 +69,7 @@ export async function createLegacyHomeFixture({
   };
   for (const a of settings.agents) {
     // Keep this configuration within the frozen source schema.
+    delete a.apps.bilibiliReader;
     delete a.workDailyLimit;
     delete a.subject.staminaTier;
     delete a.subject.staminaRules;

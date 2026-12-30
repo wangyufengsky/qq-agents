@@ -47,7 +47,7 @@
 
 ## 第三方平台读取
 
-“浏览与分享”和旧读取工具会访问第三方平台的内容：B 站、知乎、小红书、贴吧通过本机安装的 OpenCLI 读取（`src/apps/opencli-runner.mjs`），小黑盒的接口请求使用移植自 heybox-cli 的签名（`vendor/heybox/signature.mjs`），搜索则读取其官网页面；`vendor/social-reader` 是沿用旧项目的读取模块，其中的 `social_search`、`social_read`、`social_comments`、`social_status` 工具绕过平台权限、预算和来源记录，目前不会提供给任何角色。
+“浏览与分享”和旧读取工具会访问第三方平台的内容：B 站可按角色[选用 agy-bili](CONFIGURATION.md#b-站读取方式)，默认与知乎、小红书、贴吧通过本机安装的 OpenCLI 读取（`src/apps/opencli-runner.mjs`），小黑盒的接口请求使用移植自 heybox-cli 的签名（`vendor/heybox/signature.mjs`），搜索则读取其官网页面；`vendor/social-reader` 是沿用旧项目的读取模块，其中的 `social_search`、`social_read`、`social_comments`、`social_status` 工具绕过平台权限、预算和来源记录，目前不会提供给任何角色。
 
 - **默认开启。** 新角色的 `apps.enabled`、`apps.sharing` 默认都是 `true`，`apps.platforms` 默认包含所有支持的平台；可在“浏览与分享”里关闭或调整平台。已有显式设置保持不变，平台服务和登录状态仍需自行配置。
 - **使用者自行遵守平台条款。** 开启前请确认相关平台的服务条款和账号使用规则是否允许这种读取；登录哪个账号、读取频率和每日预算由管理员决定，相应责任也由使用者承担。

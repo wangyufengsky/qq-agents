@@ -28,6 +28,10 @@ function page({ storage = new Map(), replies = {} } = {}) {
     style: {},
     classList: { add() {}, remove() {}, toggle() {} },
     addEventListener() {},
+    querySelector: $,
+    after(node) {
+      this.afterNode = node;
+    },
     querySelectorAll: () => [],
     insertAdjacentHTML(where, html) {
       this.innerHTML =
@@ -40,6 +44,7 @@ function page({ storage = new Map(), replies = {} } = {}) {
   };
   const sandbox = vm.createContext({
     document: {
+      createElement: element,
       querySelector: $,
       querySelectorAll: () => [],
       addEventListener() {},
@@ -467,6 +472,10 @@ test("saving browse settings sends the same policy as before, from the same fiel
     "dedupeDays",
   ])
     assert.match(html, new RegExp(`name="${name}"`), name);
+  const reader = p.$("#app-policy .app-picks").afterNode;
+  assert.match(reader.innerHTML, /name="bilibiliReader"/);
+  assert.match(reader.innerHTML, /最近观看、收藏夹和稍后再看/);
+  assert.equal(reader.querySelector("select").value, "opencli");
   // Times are picked, counts carry their unit and range.
   assert.match(html, /<input name="start" value="09:00" type="time" required>/);
   assert.match(
@@ -484,6 +493,7 @@ test("saving browse settings sends the same policy as before, from the same fiel
       enabled: "on",
       "platform-bilibili": "on",
       "platform-tieba": "on",
+      bilibiliReader: "agy-bili-account",
       hoursEnabled: "on",
       hoursAll: "on",
       start: "08:30",
@@ -508,6 +518,7 @@ test("saving browse settings sends the same policy as before, from the same fiel
         enabled: true,
         sharing: false,
         platforms: ["bilibili", "tieba"],
+        bilibiliReader: "agy-bili-account",
         maxReadsPerTurn: 4,
         maxReadsPerDay: 50,
         maxSharesPerDay: 2,

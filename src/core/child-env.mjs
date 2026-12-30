@@ -77,6 +77,7 @@ const components = {
   },
   "native-qq": { network: true, desktop: true },
   // OpenCLI drives the administrator's logged-in browser through its bridge.
+  "agy-bili": { network: true },
   "app-reader": {
     network: true,
     desktop: true,

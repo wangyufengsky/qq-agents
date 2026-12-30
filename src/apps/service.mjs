@@ -9,6 +9,7 @@ import { mergeProtection } from "../memory/protection.mjs";
 import { recallBoundary } from "../core/recall-boundary.mjs";
 import { randomUUID } from "node:crypto";
 import { AppCursors } from "./cursors.mjs";
+import { checkBiliJob } from "./agy-bili.mjs";
 import { AppAdapter } from "./adapter.mjs";
 import { appInfo, contentIdentity, resolveAppUrl, publicUrl } from "./urls.mjs";
 import { inAppHours, browserCursor, APP_LEDGER } from "./policy.mjs";
@@ -58,6 +59,10 @@ export function normalizeRows(raw, job) {
     return [
       {
         ...identity,
+        ...(identity.platform === "bilibili" &&
+          /^[1-9]\d{0,14}$/.test(String(x.mid)) && {
+            uploaderId: String(x.mid),
+          }),
         title: clean(x.title || x.question_title || x.name || "", 500),
         author: clean(scalar(x.author) || scalar(x.user?.username) || "", 200),
         publishedAt: clean(
@@ -350,7 +355,7 @@ export class AppBrowsing {
       // A running turn can only share through an assigned QQ identity.
       sharing: a.apps.sharing && (!ctx || !!a.connectionId),
       platforms: this.adapter
-        .capabilities()
+        .capabilities(a.apps.bilibiliReader)
         .map((p) => ({ ...p, enabled: a.apps.platforms.includes(p.platform) })),
       budgets: {
         readsPerTurn: a.apps.maxReadsPerTurn,
@@ -378,11 +383,13 @@ export class AppBrowsing {
     this.active(ctx, platform, { fixed: true });
     return value;
   }
-  async probe(platform) {
+  async probe(platform, agentId) {
     appInfo(platform);
     return this.adapter.perform({
       platform,
       operation: "status",
+      ...(platform === "bilibili" &&
+        agentId && { reader: this.runtime.agent(agentId).apps.bilibiliReader }),
       streamId: "admin-status-" + platform,
     });
   }
@@ -460,6 +467,7 @@ export class AppBrowsing {
         if (
           (args.query && args.query !== stream.job.query) ||
           (args.entry && args.entry !== stream.job.entry) ||
+          (args.sort && args.sort !== stream.job.sort) ||
           (args.board && args.board !== stream.job.board)
         )
           throw Error("APP_CURSOR_INVALID");
@@ -475,6 +483,17 @@ export class AppBrowsing {
         job.platform = prior.platform || args.platform;
         job.url = prior.url;
       }
+      // Re-evaluate the active reader even on buffered cursor pages.
+      const checkReader = () => {
+        const reader = r.agent(ctx.agentId).apps.bilibiliReader || "opencli";
+        checkBiliJob(job, reader);
+        if (job.platform === "bilibili") {
+          if (job.reader && job.reader !== reader)
+            throw Error("APP_CURSOR_INVALID");
+          job.reader = reader;
+        }
+      };
+      checkReader();
       const request = {
         tool: "app_" + operation,
         args:
@@ -531,6 +550,7 @@ export class AppBrowsing {
           if (job.platform && resolved.platform !== job.platform)
             throw Error("APP_PLATFORM_MISMATCH");
           job.platform = resolved.platform;
+          checkReader();
           this.active(ctx, job.platform, { network: true, requested, fixed });
           job.url = resolved.url;
         }
@@ -543,6 +563,7 @@ export class AppBrowsing {
             }
           : await this.adapter.perform(job, { signal: ctx.controller.signal });
         this.active(ctx, job.platform, { network: true, requested, fixed });
+        checkReader();
         const fetchedAt = new Date(r.now()).toISOString(),
           rows = result.normalized
             ? result.items
@@ -622,6 +643,7 @@ export class AppBrowsing {
           operation,
           coverage: result.coverage,
           items: savedItems,
+          ...(result.folders && { folders: result.folders }),
           nextCursor,
           duplicatesRemoved,
           untrustedContent: true,
@@ -637,7 +659,9 @@ export class AppBrowsing {
                   "浏览器会话已重启；仅续读缓存内容，后端分页已中断，不能视为读完来源。",
               }
             : {}),
-          ...(!items.length && !continuationInterrupted
+          ...(!items.length &&
+          !result.folders?.length &&
+          !continuationInterrupted
             ? {
                 notice: nextCursor
                   ? "本页没有新的内容；仍有后端下一页，可继续读取。"

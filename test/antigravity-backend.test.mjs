@@ -402,6 +402,8 @@ test("ACP video entry validates requests and commits audio-only results without 
     tools: toolSpecs(["board_read", "video_read"]),
     async callTool(name, args) {
       fixture.calls.push({ name, args });
+      if (args.action === "transcript")
+        return { content: [{ type: "text", text: "章节字幕" }] };
       if (args.startMs === 2200) return audioOnly;
       if (args.startMs === 100) return frame;
       throw Error("VIDEO_SOURCE_DENIED");
@@ -447,7 +449,12 @@ test("ACP video entry validates requests and commits audio-only results without 
     assert.deepEqual(tools[1].inputSchema.properties.action.enum, [
       "overview",
       "rewatch",
+      "transcript",
+      "danmaku",
+      "peaks",
+      "slides",
     ]);
+    assert.equal(tools[1].inputSchema.properties.query.type, "string");
     const args = {
       action: "rewatch",
       sourceId: "00000000-0000-4000-8000-000000000241",
@@ -479,6 +486,14 @@ test("ACP video entry validates requests and commits audio-only results without 
     assert.deepEqual(committed, [
       { receipt: "audio", text: audioOnly.content[0].text },
     ]);
+    const query = {
+      sourceId: args.sourceId,
+      action: "transcript",
+      query: "章节",
+    };
+    const text = await (await call("video_read", query)).json();
+    assert.equal(text.content[0].text, "章节字幕");
+    assert.deepEqual(fixture.calls.at(-1), { name: "video_read", args: query });
   } finally {
     child.emitFrames(
       ...successfulFrames("00000000-0000-4000-8000-000000000240"),
