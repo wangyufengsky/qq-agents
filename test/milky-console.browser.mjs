@@ -95,6 +95,18 @@ try {
   assert.equal(runtime.config.globalPaused, true);
   assert.equal(runtime.gatewayRoutes.manual("qq-1"), false);
   const primary = runtime.transports.get("qq-1");
+  let online = false;
+  primary.configureSatori = (options) => {
+    primary.satori = options
+      ? {
+          status: { verified: false },
+          loginState: { online, checkedAt: Date.now() },
+          async checkLogin() {
+            this.loginState = { online, checkedAt: Date.now() };
+          },
+        }
+      : undefined;
+  };
   await page.setViewportSize({ width: 375, height: 800 });
   await edit.click();
   await field("satoriEnabled").check();
@@ -107,6 +119,41 @@ try {
     port: 5601,
     tokenEnv: "QQ_TEST_SUPPLEMENT_A",
   });
+  const card = page
+    .locator(".link-card")
+    .filter({ has: button("check-login") });
+  await card.getByText("QQ 离线", { exact: true }).waitFor();
+  assert.ok(await card.evaluate((e) => e.scrollWidth <= e.clientWidth + 2));
+  let restarts = 0;
+  runtime.connectionRecovery.login.manager = {
+    bound: () => true,
+    async restart(c, current, dispatched) {
+      assert.equal(c.id, "qq-1");
+      assert.ok(current());
+      dispatched();
+      restarts++;
+      return true;
+    },
+  };
+  await button("check-login").click();
+  await page
+    .getByText(/持续离线时自动恢复此实例/)
+    .first()
+    .waitFor();
+  page.once("dialog", (dialog) => dialog.accept());
+  await button("reconnect").click();
+  await page
+    .getByText(/已请求重启该实例，等待登录/)
+    .first()
+    .waitFor();
+  assert.equal(restarts, 1);
+  assert.ok(runtime.transports.get("qq-0").connected);
+  assert.ok(runtime.transports.get("qq-2").connected);
+  online = true;
+  await button("check-login").click();
+  await card.getByText("QQ 在线", { exact: true }).waitFor();
+  assert.ok(await button("reconnect").isEnabled());
+  assert.equal(runtime.transports.get("qq-1"), primary);
   await edit.click();
   assert.equal(await field("satoriPort").inputValue(), "5601");
   assert.equal(

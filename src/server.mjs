@@ -2695,6 +2695,15 @@ export function createServer({
             ),
           );
         }
+        if (["check", "reconnect"].includes(data.action)) {
+          if (!allowLive || runtime.config.mode !== "live")
+            throw Error("ISOLATED_MODE");
+          return send(
+            await runtime.trackWork(
+              runtime.connectionRecovery.login.run(data.id, data.action),
+            ),
+          );
+        }
         if (!["connect", "disconnect"].includes(data.action))
           throw Error("INVALID_ACTION");
         if (data.action === "connect") {

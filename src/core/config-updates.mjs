@@ -184,8 +184,10 @@ export async function commitConfig(runtime, next, revision) {
     for (const c of saved.connections) {
       if (c.gateway !== "milky" || connectionIds.has(c.id)) continue;
       const old = before.connections.find((row) => row.id === c.id);
-      if (!isDeepStrictEqual(old?.satori, c.satori))
+      if (!isDeepStrictEqual(old?.satori, c.satori)) {
+        runtime.connectionRecovery.login.states.delete(c.id);
         runtime.transports.get(c.id)?.configureSatori?.(c.satori);
+      }
     }
     runtime.projectWork.recheck();
     try {

@@ -580,7 +580,11 @@ function homeRoleCard(a) {
     ...(account
       ? [
           account.accountId || account.label,
-          !account?.enabled ? "已停用" : c?.connected ? "已连接" : "未连接",
+          !account?.enabled
+            ? "已停用"
+            : c?.connected
+              ? loginLabel(c)
+              : "未连接",
           `白名单 ${allowedGroupIds(a).length} 个群 · ${a.allow.users.length} 位私聊对象`,
         ]
       : ["未绑定 QQ"]),
@@ -1154,8 +1158,10 @@ function allowedGroupIds(a) {
 }
 function settingsMarkup() {
   const paused = config.agents.filter((a) => a.paused).length,
-    linked = status.connections.filter((c) => c.connected).length;
-  const facts = `<dl class="link-meta settings-meta">${linkRow("运行模式", status.mode === "isolated" ? "隔离模式（不连接 QQ，也不运行模型）" : "运行模式")}${linkRow("角色", `${config.agents.length} 个${paused ? `，其中 ${paused} 个单独暂停` : ""}`)}${linkRow("QQ 连接", `${linked}/${config.connections.length} 个已连接`)}</dl>`;
+    linked = status.connections.filter((c) => c.connected).length,
+    monitored = status.connections.filter((c) => c.login),
+    online = monitored.filter((c) => c.login.online === true).length;
+  const facts = `<dl class="link-meta settings-meta">${linkRow("运行模式", status.mode === "isolated" ? "隔离模式（不连接 QQ，也不运行模型）" : "运行模式")}${linkRow("角色", `${config.agents.length} 个${paused ? `，其中 ${paused} 个单独暂停` : ""}`)}${linkRow(monitored.length ? "QQ 事件通道" : "QQ 连接", `${linked}/${config.connections.length} 个已连接`)}${monitored.length ? linkRow("QQ 登录检测", `${online}/${monitored.length} 个确认在线`) : ""}</dl>`;
   const control = `<section class="card settings-control"><div class="row"><h2>参与控制</h2>${tag(status.globalPaused ? "全局暂停中" : "全局允许参与", status.globalPaused ? "warn" : "live")}</div>${facts}<p>启动时总是全局暂停。解除全局暂停不会自动解除角色暂停，也不会连接 QQ。</p><p>当前：${status.globalPaused ? "全局暂停中" : "全局允许参与"}。全局暂停与恢复统一使用页面右上角的「${status.globalPaused ? "全局恢复" : "全部暂停"}」按钮。</p>${disabledHints(disabledReason([[status.globalPaused && status.mode === "isolated", "isolatedResume"]]))}</section>`;
   const full = fold(
     "settings-config",
@@ -1213,6 +1219,8 @@ const blockerLabels = {
   QUIET_HOURS: "静默时段",
   CONNECTION_DISABLED: "QQ 连接已停用",
   QQ_NOT_CONNECTED: "QQ 未连接",
+  QQ_OFFLINE: "QQ 登录已离线",
+  QQ_LOGIN_UNKNOWN: "QQ 登录状态待核实",
 };
 const blockersMarkup = (s) => {
   if (!s) return "";
@@ -1424,6 +1432,39 @@ const deploymentLabels = {
   native: "原生 NapCat",
   docker: "Docker NapCat",
 };
+function loginLabel(s) {
+  if (!s.login) return "已连接";
+  return s.login.online === true
+    ? "QQ 在线"
+    : s.login.online === false
+      ? "QQ 离线"
+      : "登录状态未知";
+}
+function loginHint(s, auto) {
+  const login = s?.login;
+  if (!s?.connected || !login) return "";
+  if (login.busy) return "正在核对 QQ 登录状态…";
+  if (login.error)
+    return (
+      {
+        LLBOT_MANAGER_DENIED: "管理器拒绝访问，请核对专用管理密码后重启桥接。",
+        LLBOT_MANAGER_UNAVAILABLE:
+          "无法确认管理器操作结果，请检查 LLBot 实例。",
+        QQ_ACCOUNT_MISMATCH: "管理器账号不匹配，已停止恢复。请核对实例。",
+      }[login.error] || "请核对 LLBot 登录和本机恢复配置。"
+    );
+  if (login.online === null)
+    return "登录尚未核实。请检查 LLBot 和 Satori，检测失败不会触发实例重启。";
+  if (!login.online && login.restartedAt)
+    return "已请求重启该实例，等待登录。若仍离线，请在 LLBot 检查是否需要扫码。";
+  if (!login.managed)
+    return login.online
+      ? "只检测登录，未绑定实例恢复。"
+      : "请在 LLBot 恢复登录。当前只能重连事件通道。";
+  return auto
+    ? "持续离线时自动恢复此实例，断线消息不补录。"
+    : "自动恢复已关闭，可单独重连此实例。";
+}
 function connectionCard(c) {
   const s = status.connections.find((s) => s.id === c.id);
   const off = disabledReason([
@@ -1431,7 +1472,9 @@ function connectionCard(c) {
     [!c.enabled, "connectionDisabled"],
   ]);
   const state = s?.connected
-    ? tag(c.gateway === "milky" ? "已接管" : "已连接", "live")
+    ? s.login
+      ? tag(loginLabel(s), s.login.online === true ? "live" : "warn")
+      : tag(c.gateway === "milky" ? "已接管" : "已连接", "live")
     : c.enabled
       ? tag("未连接", "off")
       : tag("未启用");
@@ -1468,12 +1511,18 @@ function connectionCard(c) {
     ? s.routeState === "QQ_OFFLINE"
       ? "QQ 已离线，请在 LLBot 登录后手动连接。"
       : "请确认原实例已停止、目标登录归属正确，再手动连接。"
-    : s?.error || "连接前核对实际登录账号，不匹配时拒绝接入。";
+    : loginHint(s, c.recovery?.autoReconnect !== false) ||
+      s?.error ||
+      "连接前核对实际登录账号，不匹配时拒绝接入。";
+  const controls =
+    s?.connected && s.login
+      ? `<div><button data-do="check-login" data-id="${esc(c.id)}" ${disabledAttr(off || (s.login.busy ? "正在检查登录" : ""))}>检查登录</button><button class="ghost" data-do="reconnect" data-id="${esc(c.id)}" ${disabledAttr(off || (s.login.busy ? "正在检查登录" : ""))}>单独重连</button></div>`
+      : "";
   const reconnect =
     c.recovery?.autoReconnect === false
       ? "关闭"
       : `开启 · 最多 ${c.recovery?.maxAttempts ?? 8} 次`;
-  return `<article class="card link-card">${linkHead("link", c.label, c.id, state)}<dl class="link-meta">${linkRow("QQ 账号", c.accountId, "mono")}${linkRow("部署方式", deploymentLabels[c.deployment] || c.deployment)}${linkRow(milky ? "Milky HTTP" : "OneBot HTTP", c.httpUrl, "mono")}${milky ? linkRow("事件通道", s?.connected ? "WebSocket 已连" : "未连接") : linkRow("WebSocket", c.wsUrl, "mono")}${linkRow("自动重连", reconnect)}</dl><div class="link-notes">${linkNote(actionHint, !!s?.error || s?.manualConnectRequired)}${linkNote(recoveryText(s?.recovery, milky ? "LLBot" : "NapCat"), ["retrying", "reconnecting", "exhausted"].includes(s?.recovery?.state))}</div>${details}<div class="card-actions link-actions"><div><button data-do="edit-connection" data-id="${esc(c.id)}">${icon("settings", "sm")}编辑</button><button class="ghost" data-do="connect" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.connected ? "断开 QQ" : "连接 QQ"}</button>${milky ? `<button class="ghost" data-do="observe-connection" data-id="${esc(c.id)}" ${status.mode === "isolated" ? "disabled" : ""}>仅观察</button>` : ""}${c.deployment !== "external" ? `<button class="ghost" data-do="process" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.process?.managed ? "停止 QQ 进程" : "启动 QQ 进程"}</button>` : ""}</div></div>${disabledHints(off)}</article>`;
+  return `<article class="card link-card">${linkHead("link", c.label, c.id, state)}<dl class="link-meta">${linkRow("QQ 账号", c.accountId, "mono")}${linkRow("部署方式", deploymentLabels[c.deployment] || c.deployment)}${linkRow(milky ? "Milky HTTP" : "OneBot HTTP", c.httpUrl, "mono")}${milky ? linkRow("事件通道", s?.connected ? "WebSocket 已连" : "未连接") : linkRow("WebSocket", c.wsUrl, "mono")}${s?.login ? linkRow("登录检查", s.login.checkedAt ? at(s.login.checkedAt) : "等待检查") : ""}${linkRow(s?.login ? "通道自动重连" : "自动重连", reconnect)}</dl><div class="link-notes">${linkNote(actionHint, !!s?.error || s?.manualConnectRequired || (s?.login && (s.login.online !== true || s.login.error)))}${linkNote(recoveryText(s?.recovery, milky ? "LLBot" : "NapCat"), ["retrying", "reconnecting", "exhausted"].includes(s?.recovery?.state))}</div>${details}<div class="card-actions link-actions">${controls}<div><button data-do="edit-connection" data-id="${esc(c.id)}">${icon("settings", "sm")}编辑</button><button class="ghost" data-do="connect" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.connected ? "断开 QQ" : "连接 QQ"}</button>${milky ? `<button class="ghost" data-do="observe-connection" data-id="${esc(c.id)}" ${status.mode === "isolated" ? "disabled" : ""}>仅观察</button>` : ""}${c.deployment !== "external" ? `<button class="ghost" data-do="process" data-id="${esc(c.id)}" ${disabledAttr(off)}>${s?.process?.managed ? "停止 QQ 进程" : "启动 QQ 进程"}</button>` : ""}</div></div>${disabledHints(off)}</article>`;
 }
 const backendBusy = new Set();
 const backendLabels = {
@@ -1893,6 +1942,36 @@ async function operate(kind, id) {
     const result = await api("/api/connection", { action: "observe", id });
     notice(
       `仅观察完成。${result.implementation} ${result.implementationVersion} · Milky ${result.protocolVersion}，账号匹配，事件通道已验证并关闭。未归档消息，未验证投递。`,
+    );
+    return;
+  }
+  if (kind === "check-login" || kind === "reconnect") {
+    const reconnect = kind === "reconnect";
+    const row = status.connections.find((x) => x.id === id);
+    if (
+      reconnect &&
+      !confirm(
+        `单独重连「${find("connections", id)?.label || id}」？${row?.login?.managed ? "若确认 QQ 离线，将重启绑定的 LLBot 实例，可能需要扫码。" : "未配置实例恢复，QQ 离线时请在 LLBot 登录。"}否则仅重建本条事件通道。断线消息不会补录。`,
+      )
+    )
+      return;
+    const result = await api("/api/connection", {
+      id,
+      action: reconnect ? "reconnect" : "check",
+    });
+    await load();
+    notice(
+      result.cancelled
+        ? "连接状态已变化，请重新检查。"
+        : result.restarted
+          ? "已请求重启该实例，正在等待登录。"
+          : result.reconnected
+            ? "事件通道已重连，登录状态见连接卡片。"
+            : result.online === true
+              ? "QQ 在线"
+              : result.online === false
+                ? "QQ 离线，未重启实例。"
+                : "暂时无法核实 QQ 登录。",
     );
     return;
   }

@@ -36,6 +36,13 @@ const step = (id, done, blocking, extra = {}) => ({
   ...extra,
 });
 
+/** @param {any} c @param {any} status */
+export function loginBlocker(c, status) {
+  if (!c?.satori || !status?.connected || status.login?.online === true)
+    return null;
+  return status.login?.online === false ? "QQ_OFFLINE" : "QQ_LOGIN_UNKNOWN";
+}
+
 function agentSteps(config, status, a) {
   const c = config.connections.find((x) => x.id === a.connectionId),
     cs = status.connections?.find((x) => x.id === a.connectionId),
@@ -58,13 +65,18 @@ function agentSteps(config, status, a) {
             },
           ),
           step("connection-enabled", c?.enabled, true, ids),
-          step("connection-connected", cs?.connected, true, {
-            ...ids,
-            detail: {
-              error: cs?.error || null,
-              recovery: cs?.recovery?.state || null,
+          step(
+            "connection-connected",
+            cs?.connected && !loginBlocker(c, cs),
+            true,
+            {
+              ...ids,
+              detail: {
+                error: cs?.error || loginBlocker(c, cs),
+                recovery: cs?.recovery?.state || null,
+              },
             },
-          }),
+          ),
           step(
             "whitelist",
             allowedGroups(a, config).length + a.allow.users.length > 0,

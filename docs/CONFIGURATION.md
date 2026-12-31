@@ -34,6 +34,8 @@
 
 同机 Milky 连接可选填 `connections[].satori`，包含 `port`（1024–65535）和独立的 `tokenEnv`。默认省略，启用后可按原权限恢复 QQ 空间读写、官方表情收藏和私聊输入提示。单独保存补充接口设置不重连 Milky。详见[设置与回退](MILKY.md#可选的-satori-补充能力)。
 
+同机 Milky 和 Satori 连接可在管理台检查 QQ 登录、单独重连。`connections[].recovery.autoReconnect` 同时控制唤醒后自动恢复。重启离线 LLBot 实例还需管理员在安装数据目录单独绑定，默认未授权。详见[检查登录与单独重连](MILKY.md#检查登录与单独重连)。
+
 ## 共享工作区
 
 在顶层配置 `sharedWorkspaces`（默认空数组 `[]`）中登记要分享给角色共同创作的本机目录。每个工作区独立配置 `id`、`name`、`description`、`root`、`enabled`、`roles`（留空表示全部角色共享）、`scopes`（默认 `["subject", "desktop", "world", "qq"]`）、`allowDelete`（默认 `false`）、`allowImportAsset`（默认 `true`）、`maxFileBytes`（默认 2 MiB，上限 20 MiB）以及 `git`（默认关闭，支持 `allowCommit`、`allowPushAndPr`、`branchPrefix`、`baseBranch`、`remote`、`auth`、`tokenEnv`、`useRoleApps`、`allowPeerReview`、`autoSyncBase` 与 `roleWorktrees`）。

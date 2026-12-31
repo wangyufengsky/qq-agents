@@ -192,6 +192,16 @@ test("runtime settings put participation first and fold the full config and migr
   assert(page.indexOf("settings-config") < page.indexOf("settings-migrate"));
 });
 
+test("settings count verified logins separately from connected sockets", async (t) => {
+  const c = await consolePage(t, fixture(t));
+  c.run(
+    'tab="settings";status.connections.forEach((s,i)=>s.login={online:[true,false,null][i]});render();',
+  );
+  const page = c.node("#content").innerHTML;
+  assert.ok(page.includes('<dt>QQ 事件通道</dt><dd title="3/3 个已连接">'));
+  assert.ok(page.includes('<dt>QQ 登录检测</dt><dd title="1/3 个确认在线">'));
+});
+
 function activityScripts() {
   const nodes = new Map();
   const node = (s) => {

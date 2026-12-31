@@ -637,3 +637,33 @@ test("cancelling a slow UID lookup suppresses typing and leaves normal delivery 
     ).messageId,
   );
 });
+
+test("Satori distinguishes offline, unreachable and account mismatch despite a live socket", async (t) => {
+  let result = { platform: "ntqq", status: 0, user: { id: "10001" } };
+  const f = await setup(
+    t,
+    ({ method }) => (method === "login.get" ? result : undefined),
+    enabled(),
+  );
+  const login = () => f.runtime.status().connections[0].login;
+  assert.equal(f.channel.connected, true);
+  assert.equal(login().online, false);
+  assert.ok(login().checkedAt);
+  for (const response of [
+    new Response("private", { status: 503 }),
+    { platform: "ntqq", status: 0, user: { id: "10002" } },
+    { platform: "ntqq", status: 2, user: { id: "10001" } },
+  ]) {
+    result = response;
+    await f.channel.satori.checkLogin();
+    assert.equal(login().online, null);
+  }
+  result = { platform: "ntqq", status: 1, user: { id: "10001" } };
+  await Promise.all([
+    f.channel.satori.checkLogin(),
+    f.channel.satori.checkLogin(),
+  ]);
+  assert.equal(login().online, true);
+  assert.equal(f.attempts("login.get").length, 5);
+  assert.equal(f.channel.connected, true);
+});
