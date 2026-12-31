@@ -67,20 +67,36 @@ function onboardingStep(s, r, liveReady) {
         : `实例${cName}未启用，无法连接。请在实例编辑中勾选“启用”。`,
       s.done || !c ? "" : doFix("edit-connection", c.id, "编辑实例"),
     ],
-    "connection-connected": () => [
-      "连接 QQ",
-      s.done
-        ? `实例${cName}已连接。`
-        : `实例${cName}尚未连接${s.detail?.error ? "（" + esc(s.detail.error) + "）" : ""}。连接前会核对实际登录账号。`,
-      s.done || !c
-        ? ""
-        : doFix(
-            "connect",
-            c.id,
+    "connection-connected": () =>
+      c &&
+      (s.detail?.error === "QQ_OFFLINE" ||
+        s.detail?.error === "QQ_LOGIN_UNKNOWN") &&
+      status.connections?.some(
+        (item) => item.id === c.id && item.connected && item.login,
+      )
+        ? [
+            "核实 QQ 登录",
+            s.detail.error === "QQ_OFFLINE"
+              ? "QQ 已离线，请在连接页核对恢复状态。"
+              : "事件通道已连，QQ 登录状态尚未核实。",
+            doFix("check-login", c.id, "检查登录"),
+          ]
+        : [
             "连接 QQ",
-            liveReady && c.enabled ? "" : "disabled title='请先完成前面的步骤'",
-          ),
-    ],
+            s.done
+              ? `实例${cName}已连接。`
+              : `实例${cName}尚未连接${s.detail?.error ? "（" + esc(s.detail.error) + "）" : ""}。连接前会核对实际登录账号。`,
+            s.done || !c
+              ? ""
+              : doFix(
+                  "connect",
+                  c.id,
+                  "连接 QQ",
+                  liveReady && c.enabled
+                    ? ""
+                    : "disabled title='请先完成前面的步骤'",
+                ),
+          ],
     whitelist: () => [
       "设置群聊或私聊白名单",
       s.done

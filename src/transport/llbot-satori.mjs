@@ -33,6 +33,8 @@ export function createSatori(accountId, { port, tokenEnv }, fetchImpl) {
   const lifetime = new AbortController();
   /** @type {{verified:boolean, error:string|null}} */
   const status = { verified: false, error: null };
+  /** @type {{online:boolean|null, checkedAt:number|null}} */
+  const loginState = { online: null, checkedAt: null };
 
   /** @param {string} route @param {unknown} body
    * @param {{signal?:AbortSignal, write?:boolean, maxBytes?:number}} [opts] */
@@ -109,18 +111,25 @@ export function createSatori(accountId, { port, tokenEnv }, fetchImpl) {
   }
 
   async function checkLogin() {
-    status.verified = false;
+    // Keep a transport error distinct from an explicit offline response.
+    let online = null;
     try {
       const login = await request("login.get", {});
       if (login?.platform !== "ntqq" || login.user?.id !== accountId)
         status.error = "SATORI_ACCOUNT_MISMATCH";
-      else if (login.status !== 1) status.error = "SATORI_UNAVAILABLE";
-      else status.verified = true;
+      else if (login.status === 1) online = true;
+      else {
+        if (login.status === 0) online = false;
+        status.error = "SATORI_UNAVAILABLE";
+      }
     } catch {
       status.error ??= "SATORI_UNAVAILABLE";
     }
+    status.verified = online === true;
+    loginState.online = online;
+    loginState.checkedAt = Date.now();
   }
-  // Share the initial read-only check. Retry a failed login on demand only.
+  // Share one probe between the connection monitor and tool readiness.
   /** @type {Promise<void>|undefined} */
   let checking;
   const check = () =>
@@ -179,6 +188,8 @@ export function createSatori(accountId, { port, tokenEnv }, fetchImpl) {
 
   return {
     status,
+    loginState,
+    checkLogin: check,
     close: () => lifetime.abort(),
     /** @param {{limit:number,signal?:AbortSignal,validate?:()=>void}} args */
     qzoneRecent: (args) => recent(accountId, args),

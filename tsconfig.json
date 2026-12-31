@@ -37,6 +37,8 @@
     "src/transport/milky-events.mjs",
     "src/transport/milky-content.mjs",
     "src/transport/llbot-satori.mjs",
+    "src/transport/llbot-manager.mjs",
+    "src/core/qq-login.mjs",
     "src/core/board.mjs",
     "src/core/peer-qzone-protection.mjs",
     "src/core/disclosure-reads.mjs",

@@ -1,6 +1,7 @@
 // Only explicit startup requests and established channels may retry.
 // Recovery never replays sends or backfills missed messages.
 import { knownErrorCodes } from "./error-codes.mjs";
+import { QQLoginMonitor } from "./qq-login.mjs";
 import { OutageNotice } from "./outage-notice.mjs";
 
 const LOST = new Set([
@@ -29,6 +30,7 @@ export class ConnectionRecovery {
   constructor(runtime) {
     this.runtime = runtime;
     this.states = new Map();
+    this.login = new QQLoginMonitor(runtime);
     this.outage = new OutageNotice(runtime);
   }
   // A slow or unreachable optional channel cannot hold the global pause.
@@ -104,6 +106,7 @@ export class ConnectionRecovery {
     this.runtime.trackJob(job, "connection:" + id);
   }
   disarm(id) {
+    this.login.states.delete(id);
     this.states.delete(id);
     this.runtime.connectionFaults.delete(id);
   }
@@ -159,10 +162,38 @@ export class ConnectionRecovery {
   tick() {
     const r = this.runtime;
     if (r.closed || r.configChanging || r.config.mode !== "live") return;
+    const wake = this.login.tick();
     for (const [id, s] of this.states) {
+      // Brief background wakes can exhaust a socket retry budget while the
+      // network is still asleep. Never rearm a disarmed or held account.
+      if (
+        wake &&
+        s.state === "exhausted" &&
+        !FATAL.has(s.error) &&
+        !FATAL.has(s.attemptError)
+      ) {
+        const c = r.config.connections.find((c) => c.id === id);
+        if (
+          c?.satori &&
+          c.enabled &&
+          c.recovery.autoReconnect &&
+          !r.gatewayRoutes.manual(id)
+        ) {
+          Object.assign(s, {
+            state: "retrying",
+            attempts: 0,
+            nextRetryAt: r.now() + 5000,
+          });
+        }
+      }
       if (s.state !== "retrying" || r.now() < s.nextRetryAt) continue;
       const c = r.config.connections.find((c) => c.id === id);
-      if (!c?.enabled || !c.recovery.autoReconnect) {
+      // A manual instance restart also requests its socket back, even if
+      // regular automatic reconnection is off. Disarm still removes the state.
+      if (
+        !c?.enabled ||
+        (!c.recovery.autoReconnect && !(s.manualRestartUntil > r.now()))
+      ) {
         Object.assign(s, { state: "stopped", nextRetryAt: null });
         continue;
       }
