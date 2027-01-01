@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 取消未决投递对新消息的拦截
+### 取消未决投递对新消息的拦截（[#659](https://github.com/wangyufengsky/qq-agents/pull/659)）
 
 移除 `pending`/`unknown` QQ 投递会拦住后续新消息（`QQ_DRAFT_DELIVERY_UNRESOLVED`）的跨消息锁；此前即使超过 60 秒等待期，非人类消息触发的回合（如同伴互动、主动意图、定时任务或内部提示）仍可能被旧的 `unknown` 回执长期阻塞。结果未知的草稿也不再占用 `maxOpenDraftsPerConversation` 新草稿容量，但仍在待处理列表、投递账本、`qq_delivery_status` 与管理台「待核对发送」中保留以便核对。同一 `requestId` 的幂等防重发、在途发送串行化、后端回合恢复围栏（`RECOVERY_DELIVERY_BLOCKED`）和同一生成图片的防重发校验保持不变；无需修改配置或迁移数据库。
 
