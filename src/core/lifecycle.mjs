@@ -108,16 +108,11 @@ function dropRepeats(handoff, history, materials, schedule) {
     );
 }
 function draftPrompt(runtime, ctx, compact) {
-  const page = draftHints(runtime, ctx);
-  const active = page.items.filter(({ items }) =>
-    items.some(
-      ({ status }) => status === "unsubmitted" || status === "pending",
-    ),
-  );
-  if (!active.length) return "";
+  const page = draftHints(runtime, ctx, 10, { activeOnly: true });
+  if (!page.items.length) return "";
   return compact
-    ? `本聊天待处理草稿（qq_draft 查看）：${JSON.stringify(active.map(({ draftId, version, items }) => ({ draftId, version, status: items.map((item) => item.status) })))}`
-    : `本聊天待处理草稿（用 qq_draft 处理）：${JSON.stringify({ items: active, nextOffset: page.nextOffset })}`;
+    ? `本聊天待处理草稿（qq_draft 查看）：${JSON.stringify(page.items.map(({ draftId, version, items }) => ({ draftId, version, status: items.map((item) => item.status) })))}`
+    : `本聊天待处理草稿（用 qq_draft 处理）：${JSON.stringify({ items: page.items, ...(page.nextOffset !== null ? { hasMore: true } : {}) })}`;
 }
 export class ContextLifecycle {
   constructor(runtime) {

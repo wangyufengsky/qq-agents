@@ -154,10 +154,13 @@ export class QQDraftStore {
     return { ...projectGroup(row), items: this.#items(id) };
   }
 
-  /** @param {DraftScope} scope @param {{offset?:number,limit?:number,includeSettled?:boolean}} [options] */
-  list(scope, { offset = 0, limit = 10, includeSettled = false } = {}) {
+  /** @param {DraftScope} scope @param {{offset?:number,limit?:number,includeSettled?:boolean,activeOnly?:boolean}} [options] */
+  list(
+    scope,
+    { offset = 0, limit = 10, includeSettled = false, activeOnly = false } = {},
+  ) {
     const args = scopeArgs(scope);
-    const filter = includeSettled ? "" : openDraft;
+    const filter = includeSettled ? "" : activeOnly ? capacityDraft : openDraft;
     const rows = this.db
       .prepare(
         `SELECT * FROM qq_drafts g WHERE ${scopeSQL}

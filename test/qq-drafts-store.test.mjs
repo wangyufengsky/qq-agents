@@ -498,3 +498,33 @@ test("scoped creation reuse never aliases another scope's actual attempt IDs", (
     scope.conversation,
   );
 });
+
+test("activeOnly filters out unknown-only drafts before pagination without hiding them from default list", (t) => {
+  const f = setup(t);
+  const older = f.drafts.stage(scope, args("older-active")).draft;
+  const newerIds = [];
+  for (let i = 0; i < 11; i++) {
+    f.advance(10);
+    const id = `unknown-${i}`;
+    const draft = f.drafts.stage(scope, {
+      toolName: "qq_send",
+      requestId: id,
+      items: [{ requestId: id, input: { text: "旧账 " + i } }],
+      value: {},
+    }).draft;
+    reserve(f, draft, 0, draft.items[0].requestId);
+    f.memory.completeDelivery(draft.items[0].requestId, "unknown");
+    newerIds.push(draft.id);
+  }
+  const activePage = f.drafts.list(scope, { limit: 10, activeOnly: true });
+  assert.deepEqual(
+    activePage.items.map((d) => d.id),
+    [older.id],
+  );
+  assert.equal(activePage.nextOffset, null);
+
+  const defaultPage = f.drafts.list(scope, { limit: 10 });
+  assert.equal(defaultPage.items.length, 10);
+  assert.equal(defaultPage.nextOffset, 10);
+  assert.ok(defaultPage.items.every((d) => newerIds.includes(d.id)));
+});

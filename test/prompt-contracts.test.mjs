@@ -654,3 +654,57 @@ test("unknown-only drafts stay out of per-turn draft hints and unchanged peers/p
   await runtime.wake("agent-0", scope.conversation);
   assert.match(prompts[4], /当前聊天策略[^\n]*普通群聊/);
 });
+
+test("newer unknown-only drafts do not shadow older unsubmitted drafts in prompt hints", async (t) => {
+  const cfg = config(1);
+  cfg.agents[0].contextPolicy.capacityTokens = 65536;
+  const prompts = [];
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run: async (p) => {
+      prompts.push(p.prompt);
+      p.saveSession({ id: "pagination-fixture", backend: "fixture" });
+    },
+  });
+  const mem = store.bind("agent-0");
+  const scope = {
+    agentId: "agent-0",
+    connectionId: "qq-0",
+    accountId: "10000",
+    conversation: "group:20000",
+  };
+  let now = Date.parse("2030-04-08T09:00:00Z");
+  runtime.drafts.clock = () => now;
+  const older = runtime.drafts.stage(scope, {
+    toolName: "qq_send",
+    requestId: "older-unsubmitted",
+    items: [{ requestId: "older-unsubmitted", input: { text: "待发草稿" } }],
+    value: {},
+  }).draft;
+  const unknownIds = [];
+  for (let i = 0; i < 11; i++) {
+    now += 1000;
+    const id = `newer-unknown-${i}`;
+    const draft = runtime.drafts.stage(scope, {
+      toolName: "qq_send",
+      requestId: id,
+      items: [{ requestId: id, input: { text: "旧账 " + i } }],
+      value: {},
+    }).draft;
+    const itemId = draft.items[0].requestId;
+    store.transaction(() => {
+      mem.reserveDelivery(itemId, scope.conversation, [{ type: "text" }]);
+      runtime.drafts.bindDelivery(
+        scope,
+        { id: draft.id, revision: 1, position: 0 },
+        itemId,
+      );
+      mem.completeDelivery(itemId, "unknown");
+    });
+    unknownIds.push(draft.id);
+  }
+  await runtime.wake("agent-0", scope.conversation);
+  assert.ok(prompts[0].includes(older.id));
+  assert.ok(!prompts[0].includes("hasMore"));
+  for (const id of unknownIds) assert.ok(!prompts[0].includes(id));
+});
