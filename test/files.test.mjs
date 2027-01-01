@@ -320,7 +320,7 @@ test("unknown/rejected file sends are not retried and count against limits", asy
       fileId: file.fileId,
       requestId: "later",
     }),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
+    /REPLY_BURST_LIMIT/,
   );
 });
 

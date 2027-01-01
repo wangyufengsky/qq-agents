@@ -59,7 +59,6 @@ export function timedDeliveryFailure(error) {
     code === "TONE_REVIEW_SUGGESTED"
   )
     return "review-required";
-  if (code === "QQ_DRAFT_DELIVERY_UNRESOLVED") return "unresolved-delivery";
   if (
     code === "DELIVERY_UNKNOWN" ||
     code === "DELIVERY_ALREADY_ATTEMPTED_UNKNOWN" ||

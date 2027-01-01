@@ -220,10 +220,7 @@ test("concurrent sends reserve the same burst; failed and unknown attempts consu
       /DELIVERY_(FAILED|UNKNOWN)/,
     );
     await assert.rejects(send(f, ctx, "failure-" + i), /ALREADY_ATTEMPTED/);
-    await assert.rejects(
-      send(f, ctx, "replacement-" + i),
-      i === 0 ? /REPLY_BURST_LIMIT/ : /QQ_DRAFT_DELIVERY_UNRESOLVED/,
-    );
+    await assert.rejects(send(f, ctx, "replacement-" + i), /REPLY_BURST_LIMIT/);
     assert.equal(
       f.store.bind(ctx.agentId).state(ctx.conversation).replyBatchSends,
       1,

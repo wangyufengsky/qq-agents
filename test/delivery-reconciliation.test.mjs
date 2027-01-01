@@ -17,12 +17,9 @@ async function unknownSend(runtime, requestId, text = "晚上八点见") {
 test("unknown receipts are listed with their attempted text", async (t) => {
   const { runtime, store } = fixture(t);
   await unknownSend(runtime, "u-1");
-  await assert.rejects(
-    runtime.send(context(runtime), { requestId: "ok-1", text: "fine" }),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
-  );
+  await runtime.send(context(runtime), { requestId: "ok-1", text: "fine" });
   await runtime.send(context(runtime, "agent-0", "group:20001"), {
-    requestId: "ok-1",
+    requestId: "ok-2",
     text: "fine",
   });
   const mem = store.bind("agent-0");
@@ -220,8 +217,13 @@ test("unbinding QQ preserves pending and unknown receipts without replay on rebi
     assert.equal(transport.sent.length, sent);
   }
   await assert.rejects(
-    runtime.send(context(runtime), { requestId: "another", text: "test" }),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
+    runtime.send(context(runtime), {
+      requestId: "u-binding",
+      text: "晚上八点见",
+    }),
+    /DELIVERY_ALREADY_ATTEMPTED_UNKNOWN/,
   );
   assert.equal(transport.sent.length, sent);
+  await runtime.send(context(runtime), { requestId: "another", text: "test" });
+  assert.equal(transport.sent.length, sent + 1);
 });

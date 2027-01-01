@@ -6,6 +6,10 @@
 
 ## 未发布
 
+### 取消未决投递对新消息的拦截（[#659](https://github.com/wangyufengsky/qq-agents/pull/659)）
+
+移除 `pending`/`unknown` QQ 投递会拦住后续新消息（`QQ_DRAFT_DELIVERY_UNRESOLVED`）的跨消息锁；此前即使超过 60 秒等待期，非人类消息触发的回合（如同伴互动、主动意图、定时任务或内部提示）仍可能被旧的 `unknown` 回执长期阻塞。结果未知的草稿也不再占用 `maxOpenDraftsPerConversation` 新草稿容量，但仍在待处理列表、投递账本、`qq_delivery_status` 与管理台「待核对发送」中保留以便核对。同一 `requestId` 的幂等防重发、在途发送串行化、后端回合恢复围栏（`RECOVERY_DELIVERY_BLOCKED`）和同一生成图片的防重发校验保持不变；无需修改配置或迁移数据库。
+
 ### QQ 登录检测与单独重连（[#658](https://github.com/wangyufengsky/qq-agents/pull/658)）
 
 同机 Milky 和 Satori 线路在管理台分开显示 QQ 登录与事件通道状态，支持立即检查、单独重连和电脑唤醒后的恢复。可在安装目录单独授权 LLBot 实例恢复，持续离线且账号核对一致时只重启对应实例。默认不授予管理权限，不改变暂停状态，不补录或重发断线消息。已有配置无需迁移，授权步骤见[检查登录与单独重连](docs/MILKY.md#检查登录与单独重连)。
