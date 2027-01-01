@@ -84,19 +84,17 @@ for (const scope of ["@subject", "group:20000", "private:30000"]) {
       const latest = f.prompts.at(-1);
       assert.equal(latest.instructions, instructions);
       assert.doesNotMatch(latest.instructions, /同伴新名字|新别名|10002/);
+      const expectedPeers = JSON.stringify(
+        identityAnchors(
+          next,
+          next.agents.find((a) => a.id === "agent-0"),
+        ).peers,
+      );
       const roster = latest.prompt
         .split("\n")
         .find((line) => line.startsWith("当前同伴配置"));
-      assert(
-        roster.includes(
-          JSON.stringify(
-            identityAnchors(
-              next,
-              next.agents.find((a) => a.id === "agent-0"),
-            ).peers,
-          ),
-        ),
-      );
+      if (roster) assert(roster.includes(expectedPeers));
+      else assert.equal(change, changes[3]);
     }
     assert.equal(f.creates(), 1);
   });
@@ -284,6 +282,8 @@ test("private-like group policy changes update turn context while reusing the lo
       f.prompts.at(-1).prompt,
       enabled ? /当前聊天策略[^\n]*私聊模式群/ : /当前聊天策略[^\n]*普通群聊/,
     );
+    await f.runtime.wake("agent-0", scope);
+    assert.doesNotMatch(f.prompts.at(-1).prompt, /当前聊天策略|当前同伴配置/);
   }
   assert.equal(f.creates(), 1);
   assert.equal(f.memory.identity.list("session_history").length, 0);

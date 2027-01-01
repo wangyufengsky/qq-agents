@@ -148,11 +148,16 @@ function draftSummary(draft) {
   };
 }
 
-export function draftHints(runtime, ctx, limit = 10) {
+export function draftHints(
+  runtime,
+  ctx,
+  limit = 10,
+  { activeOnly = false } = {},
+) {
   const scope = draftScope(runtime, ctx);
   const agent = runtime.agent(ctx.agentId);
   const boundary = recallBoundary(runtime, ctx);
-  const entries = runtime.drafts.list(scope, { limit });
+  const entries = runtime.drafts.list(scope, { limit, activeOnly });
   return {
     items: entries.items
       .filter(
@@ -167,7 +172,7 @@ export function draftHints(runtime, ctx, limit = 10) {
 }
 
 function otherDrafts(runtime, ctx, currentId) {
-  return draftHints(runtime, ctx, 4)
+  return draftHints(runtime, ctx, 4, { activeOnly: true })
     .items.filter(
       ({ draftId, items }) =>
         draftId !== currentId &&
@@ -359,7 +364,11 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
     });
   } catch (error) {
     if (error.message === "DRAFT_LIMIT_REACHED")
-      attachDraftFailure(error, undefined, draftHints(runtime, ctx, 16).items);
+      attachDraftFailure(
+        error,
+        undefined,
+        draftHints(runtime, ctx, 16, { activeOnly: true }).items,
+      );
     throw error;
   }
   const { draft, created, superseded } = staged;

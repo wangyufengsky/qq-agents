@@ -34,7 +34,7 @@ export function elsewhereLine(elsewhere) {
       ? "社区经历的时间是你本人得知这件事的时间。"
       : "",
   ].join("");
-  return `别处近况（程序统计的索引，不是完整原文；要用时按 continuation 回查。items 是你和本轮这些人在别处的来往。${worldHints}fromPrivate 是对方私聊里的事，不要在群里提起内容，除非对方先提。yourWords 是你自己最近在别的群或桌面说过的话：to 只按明确的 @ 和引用判断，unclear 表示没有明确对象，不要替自己猜；truncated 的摘录只是开头，涉及答应、承诺或结论时先回查上下文再认账；otherPrivate 只告诉你在别人私聊里也说过话，内容不在这里。其他会话的经历由你结合场合判断怎么用）：${JSON.stringify(
+  return `别处近况（索引非原文，按 continuation 回查；fromPrivate 勿在群里主动提；yourWords 的 unclear 无明确对象，truncated 涉及承诺先回查${worldHints}）：${JSON.stringify(
     {
       ...(withThem
         ? {

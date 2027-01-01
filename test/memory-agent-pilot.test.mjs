@@ -683,7 +683,7 @@ test("late recall follows the original chat through capacity retirement without 
   );
   const continued = prompts.at(-1).prompt;
   assert.match(continued, /待核对读书会的最终集合安排/);
-  assert.match(continued, /最近一次投递：\{"status":"sent"/);
+  assert.doesNotMatch(continued, /最近一次投递：/);
   assert.match(continued, /"confirmedReply".*我先按北门回复/);
   assert.match(continued, /记忆消息（框架内部通知）/);
   assert.match(continued, /读书会已从北门改到东门/);

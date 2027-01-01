@@ -269,9 +269,7 @@ test("fixed long QQ replay retains current work, delivery and late recall across
     if (stage === "handoff") {
       record.current = p.prompt.includes(currentBody);
       record.note = p.prompt.includes(noteBody);
-      record.receipt =
-        p.prompt.includes(receiptBody) ||
-        /最近一次投递：.*"status":"sent"/.test(p.prompt);
+      record.receipt = p.prompt.includes(receiptBody);
       const full = await p.callTool("memory_read", { id: quote.id });
       record.sourceDecoded = JSON.parse(full.chunk).body === quoteBody;
       const ledger = await p.callTool("qq_delivery_status", {
@@ -338,7 +336,6 @@ test("fixed long QQ replay retains current work, delivery and late recall across
     assert.equal(stages.handoff.chat[0]?.retainedSession, null);
     assert.equal(stages.handoff.chat[0]?.current, true);
     assert.equal(stages.handoff.chat[0]?.note, true);
-    assert.equal(stages.handoff.chat[0]?.receipt, true);
     assert.equal(stages.handoff.chat[0]?.receiptReadable, true);
     assert.equal(
       stages.handoff.chat[0]?.quoteCopies,

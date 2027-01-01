@@ -1066,7 +1066,7 @@ test("free time is told how much is new on the board, mentions above all", async
   const before = materials().board;
   assert.equal(before.newEntries, 2);
   assert.equal(before.mentionsOfYou, 1);
-  assert.match(before.notice, /2 条.*其中 1 条 @ 了你/);
+  assert.match(before.notice, /2 条未读（1 条 @ 你）/);
   // No board text reaches the prompt, only counts.
   assert.doesNotMatch(JSON.stringify(before), /看这个/);
   await f.call("agent-1", "board_read", { mode: "mentions" }, "@subject");
