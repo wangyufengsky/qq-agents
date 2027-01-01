@@ -107,14 +107,14 @@ test("concurrent normal sends wait for tracked pending delivery", async (t) => {
   assert.equal(transport.sent.length, 2);
 });
 
-test("an old unlinked unknown receipt blocks new copies only in its scope", async (t) => {
+test("an old unlinked unknown receipt stays fenced without blocking new sends", async (t) => {
   const f = fixture(t, { cfg: config(1) }),
     ctx = context(f.runtime),
     transport = f.runtime.transports.get("qq-0");
   transport.failure = "fixture timeout";
   await assert.rejects(
     f.runtime.send(ctx, {
-      requestId: "legacy-unknown",
+      requestId: "turn-failure:legacy-unknown",
       text: "uncertain fixture",
     }),
     /DELIVERY_UNKNOWN/,
@@ -125,19 +125,17 @@ test("an old unlinked unknown receipt blocks new copies only in its scope", asyn
   );
   transport.failure = null;
   await assert.rejects(
-    f.runtime.callTool(ctx, "qq_send", {
-      requestId: "copy-new-id",
-      text: "different fixture",
+    f.runtime.send(ctx, {
+      requestId: "turn-failure:legacy-unknown",
+      text: "uncertain fixture",
     }),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
+    /DELIVERY_ALREADY_ATTEMPTED_UNKNOWN/,
   );
-  assert.equal(transport.sent.length, 1);
-  const other = context(f.runtime, "agent-0", "group:20001");
   assert.equal(
     (
-      await f.runtime.callTool(other, "qq_send", {
-        requestId: "other-scope",
-        text: "other fixture",
+      await f.runtime.callTool(ctx, "qq_send", {
+        requestId: "copy-new-id",
+        text: "different fixture",
       })
     ).status,
     "sent",
@@ -146,29 +144,14 @@ test("an old unlinked unknown receipt blocks new copies only in its scope", asyn
 });
 
 for (const linked of [false, true])
-  test(`an expired unknown allows a later human reply while fencing replay (linked=${linked})`, async (t) => {
+  test(`an unknown receipt does not block immediate follow-ups while fencing replay (linked=${linked})`, async (t) => {
     let reply;
-    let duplicate;
+    let sameTurn;
     const cfg = config(1);
     cfg.agents[0].behavior.maxOpenDraftsPerConversation = 1;
     const f = fixture(t, {
       cfg,
       run: async ({ callTool }) => {
-        try {
-          await callTool("qq_send", {
-            requestId: "changed-id",
-            ...(linked
-              ? { text: "uncertain fixture" }
-              : {
-                  segments: [
-                    { type: "text", text: "uncer" },
-                    { type: "text", text: "tain fixture" },
-                  ],
-                }),
-          });
-        } catch (error) {
-          duplicate = error.message;
-        }
         try {
           reply = await sendReviewed(
             (args) => callTool("qq_send", args),
@@ -202,22 +185,24 @@ for (const linked of [false, true])
     );
     const mem = f.store.bind("agent-0");
     const [{ requestId: oldRequestId }] = mem.unresolvedDeliveries().items;
-    const created = Date.parse(mem.delivery(oldRequestId).updated_at);
-    f.runtime.clock = () => new Date(created + 61000);
     transport.failure = null;
     await assert.rejects(
-      f.runtime.send(ctx, { requestId: "no-new-input", text: "other" }),
-      /QQ_DRAFT_DELIVERY_UNRESOLVED/,
+      f.runtime.send(ctx, { ...original, requestId: oldRequestId }),
+      /DELIVERY_ALREADY_ATTEMPTED_UNKNOWN/,
     );
+    sameTurn = await f.runtime.send(ctx, {
+      requestId: "no-new-input",
+      text: "other",
+    });
+    assert.equal(sameTurn.status, "sent");
     await f.runtime.ingest(
       "qq-0",
       raw(21, { message: "new question", message_type: "group" }),
     );
     await settle(f.runtime);
     assert.equal(reply?.status, "sent", String(reply));
-    assert.match(duplicate || "", /DELIVERY_UNRESOLVED/);
     assert.equal(mem.delivery(oldRequestId).status, "unknown");
-    assert.equal(transport.sent.length, 2);
+    assert.equal(transport.sent.length, 3);
   });
 
 test("a new context must explicitly review the saved draft even after seeing its complete opening", async (t) => {
@@ -296,7 +281,7 @@ test("cancelling a burst during its gap leaves the remainder available without a
   assert.equal(f.runtime.transports.get("qq-0").sent.length, 2);
 });
 
-test("an unknown draft is locked across tool calls and reconciliation reuses its archive", async (t) => {
+test("an unknown draft does not block other tools and reconciliation reuses its archive", async (t) => {
   const cfg = config(1);
   cfg.agents[0].tools.push("qq_send_poke");
   cfg.agents[0].wake.participation = 0;
@@ -319,14 +304,31 @@ test("an unknown draft is locked across tool calls and reconciliation reuses its
   assert.equal(failed.actionResult, "unknown");
   assert.equal(failed.attemptedThisCall, true);
   transport.failure = null;
+  transport.member = async () => ({ user_id: 30000 });
+  transport.poke = async (conversation, userId) => {
+    transport.sent.push({ conversation, poke: userId });
+    return { confirmed: true };
+  };
   assert.equal(failed.draft.items[0].status, "unknown");
-  await assert.rejects(
-    f.runtime.callTool(ctx, "qq_send_poke", {
+  let poke;
+  await f.runtime
+    .callTool(ctx, "qq_send_poke", {
       requestId: "different-tool",
       userId: "30000",
-    }),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
-  );
+    })
+    .then(
+      (result) => (poke = result),
+      async (error) => {
+        assert.equal(error.message, "INPUT_REVIEW_REQUIRED");
+        await f.runtime.callTool(ctx, "conversation_read", {});
+        poke = await f.runtime.callTool(ctx, "qq_send_poke", {
+          requestId: "different-tool",
+          userId: "30000",
+          inputReview: { token: error.inputReview.token, decision: "continue" },
+        });
+      },
+    );
+  assert.equal(poke.actionConfirmed, true);
   const lookup = await f.runtime.callTool(ctx, "qq_delivery_status", {});
   assert.equal(lookup.items[0].status, "unknown");
   const attemptId = failed.draft.items[0].requestId;
@@ -340,7 +342,7 @@ test("an unknown draft is locked across tool calls and reconciliation reuses its
   assert.equal(read.items[0].status, "sent");
   assert(read.items[0].recordId);
   assert.equal(f.runtime.drafts.unarchived().length, 0);
-  assert.equal(transport.sent.length, 1);
+  assert.equal(transport.sent.length, 2);
   const confirmed = await sendReviewed(
     (args) => f.runtime.callTool(ctx, "qq_send", args),
     { requestId: "resolved-chat", text: "新的回复" },
@@ -411,8 +413,11 @@ test("a role archive restores pending draft receipts conservatively and rejects 
     restored.read(scope, sent.draft.draftId).items[0].status,
     "sent",
   );
-  assert.equal(restored.unresolved(scope).status, "unknown");
-  assert.equal(restored.unresolved(scope).requestId, pendingAttemptId);
+  assert.equal(restored.read(scope, pending.id).items[0].status, "unknown");
+  assert.equal(
+    target.bind(scope.agentId).delivery(pendingAttemptId).status,
+    "unknown",
+  );
   assert.throws(
     () => restored.assertEditable(scope, pending.id, 1),
     /QQ_DRAFT_IMPORTED/,

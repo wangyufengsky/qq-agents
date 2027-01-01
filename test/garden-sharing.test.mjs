@@ -554,14 +554,15 @@ test("a text-only backend retains the card media and cannot resend an unconfirme
   await Promise.allSettled(runtime.work);
   transport.failure = null;
   await assert.rejects(
-    send("card-retry-with-a-different-id", "换一条说明"),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
-  );
-  await assert.rejects(
     send("card-unknown", "第一次分享"),
     /DELIVERY_ALREADY_ATTEMPTED_UNKNOWN/,
   );
   assert.equal(transport.sent.length, 1);
+  assert.equal(
+    (await send("card-retry-with-a-different-id", "换一条说明")).status,
+    "sent",
+  );
+  assert.equal(transport.sent.length, 2);
 });
 
 test("a subject can acknowledge only its own observed digest without swallowing later facts", async (t) => {

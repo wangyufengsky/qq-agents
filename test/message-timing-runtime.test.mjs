@@ -506,8 +506,9 @@ test("replaying a historical unresolved burst records a lock without another sen
   assert.deepEqual(replay.deliveries, []);
 });
 
-test("an unconfirmed OneBot submission stays unknown in timing analysis", async (t) => {
+test("an unconfirmed OneBot submission stays unknown without blocking the next turn", async (t) => {
   let calls = 0;
+  let second;
   const f = setup(t, {
     run: async (p) => {
       p.onInputSubmitted();
@@ -517,28 +518,26 @@ test("an unconfirmed OneBot submission stays unknown in timing analysis", async 
           /DELIVERY_UNKNOWN/,
         );
       } else {
-        await assert.rejects(
-          p.callTool("qq_send", fixtureSend("timing-new-fixture")),
-          /QQ_DRAFT_DELIVERY_UNRESOLVED/,
-        );
+        second = await p.callTool("qq_send", fixtureSend("timing-new-fixture"));
       }
     },
   });
   f.transport.failure = "ONEBOT_UNREACHABLE";
   await f.runtime.ingest("qq-0", raw(1));
   await settle(f.runtime);
+  f.transport.failure = null;
   await f.runtime.ingest("qq-0", raw(2));
   await settle(f.runtime);
+  assert.equal(second?.status, "sent");
   const snapshot = f.timing.snapshot();
-  const [sample, blocked] = snapshot.samples;
-  assert.equal(blocked.outcome, "unresolved-delivery");
-  assert.deepEqual(blocked.deliveries, []);
+  const [sample, next] = snapshot.samples;
+  assert.equal(next.outcome, "confirmed");
   assert.equal(sample.outcome, "unknown");
   assert.equal(sample.deliveries[0].outcome, "unknown");
   assert.equal(sample.deliveries[0].marks.ledgerConfirmed, undefined);
   assert.equal(
     analyzeMessageTiming(snapshot).overall.firstConfirmationSamples,
-    0,
+    1,
   );
   const memory = f.runtime.memory.bind("agent-0");
   const [unconfirmed] = memory.unresolvedDeliveries().items;

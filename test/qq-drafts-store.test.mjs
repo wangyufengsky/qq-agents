@@ -166,19 +166,26 @@ test("a rolled-back reservation cannot leave either a delivery or a draft link",
   );
   assert.equal(f.memory.delivery(requestId), undefined);
   assert.equal(f.drafts.read(scope, draft.id).items[0].status, "unsubmitted");
-  assert.equal(f.drafts.unresolved(scope), undefined);
 });
 
-test("unknown lock follows the ledger across process restarts, expiry and other scopes", (t) => {
+test("unknown receipts survive restarts and expiry without blocking new drafts", (t) => {
   const file = path.join(temp(t), "memory.sqlite");
   const f = setup(t, file);
   const { draft } = f.drafts.stage(scope, args());
   const link = draft.items[0].requestId;
   reserve(f, draft, 0, link);
-  assert.equal(f.drafts.unresolved(scope).status, "pending");
+  assert.equal(f.drafts.read(scope, draft.id).items[0].status, "pending");
+  assert.throws(
+    () =>
+      f.drafts.stage(scope, { ...args("during-pending"), maxOpenDrafts: 1 }),
+    /DRAFT_LIMIT_REACHED/,
+  );
   f.store.interruptDeliveries();
   const recovered = setup(t, file);
-  assert.equal(recovered.drafts.unresolved(scope).status, "unknown");
+  assert.equal(
+    recovered.drafts.read(scope, draft.id).items[0].status,
+    "unknown",
+  );
   const same = recovered.drafts.stage(scope, args());
   assert.equal(same.created, false);
   assert.equal(same.draft.items[0].status, "unknown");
@@ -188,15 +195,24 @@ test("unknown lock follows the ledger across process restarts, expiry and other 
     { ...scope, connectionId: "qq-1" },
     { ...scope, agentId: "agent-1" },
   ]) {
-    assert.equal(recovered.drafts.unresolved(other), undefined);
     assert.throws(
       () => recovered.drafts.read(other, draft.id),
       /QQ_DRAFT_NOT_FOUND/,
     );
   }
+  const replacement = recovered.drafts.stage(scope, {
+    ...args("different-id"),
+    maxOpenDrafts: 2,
+  });
+  assert.equal(replacement.created, true);
+  // Draft still has unsubmitted items 1 and 2, so it occupies 1 slot until expired.
   assert.throws(
-    () => recovered.drafts.stage(scope, args("different-id")),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
+    () =>
+      recovered.drafts.stage(scope, {
+        ...args("blocked-by-unsubmitted"),
+        maxOpenDrafts: 1,
+      }),
+    /DRAFT_LIMIT_REACHED/,
   );
   recovered.advance(DRAFT_LIFETIME_MS);
   assert.deepEqual(
@@ -208,14 +224,32 @@ test("unknown lock follows the ledger across process restarts, expiry and other 
     /QQ_DRAFT_EXPIRED/,
   );
   assert.equal(recovered.drafts.list(scope).items[0].id, draft.id);
-  assert.throws(
-    () => recovered.drafts.stage(scope, args("still-unresolved")),
-    /QQ_DRAFT_DELIVERY_UNRESOLVED/,
+  // Once only unknown remains, it no longer consumes capacity for new drafts.
+  const fresh = recovered.drafts.stage(scope, {
+    toolName: "qq_send",
+    requestId: "still-unresolved",
+    items: [{ requestId: "still-unresolved", input: { text: "新稿" } }],
+    value: {},
+    maxOpenDrafts: 1,
+  });
+  assert.equal(fresh.created, true);
+  reserve(recovered, fresh.draft, 0, fresh.draft.items[0].requestId);
+  recovered.memory.completeDelivery(fresh.draft.items[0].requestId, "unknown");
+  assert.equal(
+    recovered.drafts.stage(scope, {
+      toolName: "qq_send",
+      requestId: "after-single-unknown",
+      items: [{ requestId: "after-single-unknown", input: { text: "再发" } }],
+      value: {},
+      maxOpenDrafts: 1,
+    }).created,
+    true,
   );
   recovered.memory.reconcileDelivery(link, "failed");
-  assert.equal(recovered.drafts.unresolved(scope), undefined);
-  assert.equal(recovered.drafts.list(scope).items.length, 0);
-  assert.equal(recovered.drafts.stage(scope, args("fresh-id")).created, true);
+  assert.equal(
+    recovered.drafts.list(scope).items.some((d) => d.id === draft.id),
+    false,
+  );
 });
 
 test("a confirmation marker survives before local archiving and never regresses to unknown", (t) => {
@@ -239,7 +273,6 @@ test("a confirmation marker survives before local archiving and never regresses 
   assert.equal(archival.requestId, link);
   assert.deepEqual(archival.confirmation, confirmation);
   assert.equal(recovered.drafts.read(scope, draft.id).items[0].status, "sent");
-  assert.equal(recovered.drafts.unresolved(scope), undefined);
   recovered.store.transaction(() => {
     const record = recovered.memory.append({
       dedupe: "send:" + link + ":sent",

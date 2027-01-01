@@ -373,8 +373,6 @@ function safeFailure(error) {
       "The chat has reached its open draft limit. Review the visible drafts or discard an unsubmitted draft before creating another.",
     QQ_DRAFT_SUPERSEDED:
       "This creation request refers to an older version of the draft. Read the current draft for the revised content and exact receipts.",
-    QQ_DRAFT_DELIVERY_UNRESOLVED:
-      "A prior delivery in this chat is pending or unknown. Use qq_delivery_status with verifyRequestId to check an actual receipt in this chat. After 60 seconds a later human message can receive a separate reply. Leave the original draft and content untouched until the receipt is resolved.",
     QQ_DRAFT_CONTINUE_REQUIRED:
       "Use qq_draft to read, revise, prepare, or discard the saved version. Continue requires the token from a ready preparation. Repeating the original send call only returns the existing status.",
     MILKY_FRIEND_REQUIRED:

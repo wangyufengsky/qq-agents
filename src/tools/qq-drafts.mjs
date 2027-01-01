@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { deliveryContentKey } from "../transport/delivery-content.mjs";
 import { mergeProtection } from "../memory/protection.mjs";
 import {
   assertDraftTool,
@@ -16,7 +15,6 @@ import {
   draftCheckpointIntent,
   draftReviewBinding,
   draftScope,
-  deliveryGuard,
   releaseDraftExecution,
   repairDeliveryCheckpoint,
   replayDraftExecution,
@@ -284,18 +282,6 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
       doNotReplay: true,
     };
   }
-  const pending =
-    !prior && runtime.drafts.unresolved(scope, deliveryGuard(runtime, ctx));
-  if (pending?.status === "pending") {
-    const chain = runtime.delivery.conversations.get(
-      scope.connectionId + "|" + ctx.conversation,
-    );
-    if (chain) await chain.catch(() => {});
-    assertDraftTool(runtime, ctx, toolName);
-    prior = runtime.drafts.find(scope, toolName, requestId);
-    legacyReceipt =
-      !prior && !burst && scopedLegacyDelivery(runtime, ctx, scope, requestId);
-  }
   const legacyDeliveries =
     !prior && burst ? recordedLegacy(runtime, ctx, scope, items) : undefined;
   if (legacyReceipt) {
@@ -358,17 +344,6 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
   }
   let staged;
   try {
-    const guard = deliveryGuard(runtime, ctx);
-    if (!prior && guard.freshInputSeq)
-      for (const { input } of items) {
-        const { mediaId, replyTo, atUserId, audioId, fileId } = input;
-        const contentKey =
-          mediaId || replyTo || atUserId || audioId || fileId
-            ? null
-            : deliveryContentKey(qqMessage(input).segments);
-        if (runtime.drafts.unresolved(scope, { ...guard, mediaId, contentKey }))
-          throw Error("QQ_DRAFT_DELIVERY_UNRESOLVED");
-      }
     staged = runtime.drafts.stage(scope, {
       requestId,
       toolName,
@@ -380,16 +355,11 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
         readThroughSeq: readThroughSeq ?? null,
       },
       maxOpenDrafts: a.behavior.maxOpenDraftsPerConversation,
-      deliveryGuard: guard,
       value,
     });
   } catch (error) {
     if (error.message === "DRAFT_LIMIT_REACHED")
       attachDraftFailure(error, undefined, draftHints(runtime, ctx, 16).items);
-    if (error.message === "QQ_DRAFT_DELIVERY_UNRESOLVED")
-      for (const item of items)
-        if (item.input.mediaId)
-          runtime.generatedImages.assertDelivery(ctx, item.input.mediaId);
     throw error;
   }
   const { draft, created, superseded } = staged;
@@ -494,7 +464,6 @@ function blockedReason(code) {
       return "POLICY_CHANGED";
     case "UNSEEN_WATERMARK":
       return "READ_GAP";
-    case "QQ_DRAFT_DELIVERY_UNRESOLVED":
     case "RECOVERY_DELIVERY_BLOCKED":
       return "DELIVERY_UNRESOLVED";
     case "QQ_DRAFT_REVISION_CONFLICT":
@@ -518,14 +487,7 @@ function assertPreparable(runtime, ctx, scope, draft) {
     )
   )
     throw Error("QQ_DRAFT_REVISION_CONFLICT");
-  if (
-    ctx.recoveryDeliveryBlocked ||
-    runtime.drafts.unresolved(scope, {
-      ...deliveryGuard(runtime, ctx),
-      draftId: draft.id,
-    })
-  )
-    throw Error("QQ_DRAFT_DELIVERY_UNRESOLVED");
+  if (ctx.recoveryDeliveryBlocked) throw Error("RECOVERY_DELIVERY_BLOCKED");
   if (!draft.items.some(({ status }) => status === "unsubmitted"))
     throw Error("QQ_DRAFT_SETTLED");
   // Evaluate disclosure on a temporary evidence set. Only real output or

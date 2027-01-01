@@ -2,9 +2,7 @@ import {
   contextCognitions,
   recordCognitionContext,
 } from "../dream/influence.mjs";
-import { createHash } from "node:crypto";
 import { deliveryOutcome } from "../transport/delivery-outcome.mjs";
-import { deliveryContentKey } from "../transport/delivery-content.mjs";
 import { assertHomeSceneMedia } from "../home/scene-media.mjs";
 import { assertNoSocialDisclosure } from "./social-protection.mjs";
 import {
@@ -17,7 +15,6 @@ import {
   applyDeliveryCheckpoint,
   bindSubmission,
   draftScope,
-  deliveryGuard,
   recoverDraftArchives,
 } from "./draft-delivery.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
@@ -418,11 +415,6 @@ export class DeliveryService {
       if (ctx.sendCount !== ctx.memoryFollowup.priorSends)
         throw Error("REPLY_BURST_LIMIT");
     }
-    this.assertDraftDelivery(
-      ctx,
-      { intent, metadata, submission },
-      contactFreeAction,
-    );
     if (metadata.mediaId) {
       assertHomeSceneMedia(
         runtime,
@@ -433,25 +425,6 @@ export class DeliveryService {
       runtime.generatedImages.assertDelivery(ctx, metadata.mediaId, requestId);
     }
     return { a, mem, proactive, requestId, contactFreeAction };
-  }
-  assertDraftDelivery(ctx, operation, contactFreeAction) {
-    if (contactFreeAction) return;
-    const { runtime } = this;
-    const { intent, metadata, submission } = operation;
-    const guard = deliveryGuard(runtime, ctx);
-    if (
-      runtime.drafts.unresolved(draftScope(runtime, ctx), {
-        ...guard,
-        draftId: submission?.execution.draft.id,
-        payloadHash:
-          guard.freshInputSeq && !metadata?.mediaId
-            ? createHash("sha256").update(JSON.stringify(intent)).digest("hex")
-            : undefined,
-        contentKey: guard.freshInputSeq ? deliveryContentKey(intent) : null,
-        mediaId: metadata?.mediaId,
-      })
-    )
-      throw Error("QQ_DRAFT_DELIVERY_UNRESOLVED");
   }
   checkSendPolicy(ctx, operation, { a, mem, proactive }) {
     const { actionBudget, validate } = operation;
@@ -578,9 +551,6 @@ export class DeliveryService {
     const reservedEpoch = ctx.inputEpoch;
     let inputReview, submitted;
     mem.store.transaction(() => {
-      // Intake writes and reservation share this database. Keep the last input
-      // check inside its write transaction, with no await before gateway submission.
-      this.assertDraftDelivery(ctx, operation, contactFreeAction);
       const sendTimes = reserveSendBudget(
         mem,
         a.behavior,
