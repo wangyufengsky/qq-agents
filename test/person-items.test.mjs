@@ -29,7 +29,9 @@ const count = (text, part) => text.split(part).length - 1;
 const itemsIn = (prompt) => {
   const part = prompt
     .split("\n\n")
-    .find((p) => p.startsWith("你和这些人之间还没了结的事"));
+    .find(
+      (p) => p.startsWith("相处记录（") || p.startsWith("相处记录有更新（"),
+    );
   return part ? JSON.parse(part.slice(part.indexOf("{"))) : null;
 };
 const turnsOf = (m) =>
@@ -285,9 +287,7 @@ test("open items reach a chat when the person comes up, once per revision, bound
   assert.equal(first.items[0].fromPrivate, true);
   assert.equal("fromPrivate" in first.items[1], false);
   // After the cards, closest to the reply.
-  assert(
-    prompts[0].lastIndexOf("还没了结的事") > prompts[0].indexOf("新增消息"),
-  );
+  assert(prompts[0].lastIndexOf("相处记录（") > prompts[0].indexOf("新增消息"));
   assert.deepEqual(
     turnsOf(m)[0].personItems.map((x) => x.revision),
     [1, 1],

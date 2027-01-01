@@ -6,6 +6,13 @@
 
 ## 未发布
 
+### 精简新会话开场、每轮增量与稳定层提示
+
+- 移除开场提示中的 `待核对投递` / `最近一次投递` 注入（保留 `qq_delivery_status` 按需查询）；每轮 `本聊天待处理草稿` 仅列出仍包含 `unsubmitted` 或 `pending` 条目的草稿，避免历史 `unknown` 旧账反复占用上下文。
+- 聊天启用 `conversation_read` 时不再每轮注入最多 30 条 `processingPending` 清单；有旧输入缺口时统一提示按 `readGap` 续页。
+- `turnEnvironmentForTurn` 对 `当前同伴配置` 与 `当前聊天策略` 按会话状态去重（新会话及变化时发出，未提交回合自动回滚），时间合并为单行，并移除与工具定义重复的每轮样板说明。
+- 新增 `subjectHandoff()` 精简 `@subject` 新会话交接（保留完整 `session_history` 归档），同时压缩 `elsewhereLine`、`chatFloor`、`subjectMaterials` 与常规场景 `stableInstructions` 中的重复教学文案。本次稳定层变化会让既有模型会话在下一轮自然回合按契约优雅交接一次；无需修改配置或迁移数据库，已有记忆、日记、人物卡和 Self 全部保留。
+
 ### 取消未决投递对新消息的拦截（[#659](https://github.com/wangyufengsky/qq-agents/pull/659)）
 
 移除 `pending`/`unknown` QQ 投递会拦住后续新消息（`QQ_DRAFT_DELIVERY_UNRESOLVED`）的跨消息锁；此前即使超过 60 秒等待期，非人类消息触发的回合（如同伴互动、主动意图、定时任务或内部提示）仍可能被旧的 `unknown` 回执长期阻塞。结果未知的草稿也不再占用 `maxOpenDraftsPerConversation` 新草稿容量，但仍在待处理列表、投递账本、`qq_delivery_status` 与管理台「待核对发送」中保留以便核对。同一 `requestId` 的幂等防重发、在途发送串行化、后端回合恢复围栏（`RECOVERY_DELIVERY_BLOCKED`）和同一生成图片的防重发校验保持不变；无需修改配置或迁移数据库。

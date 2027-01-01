@@ -128,7 +128,7 @@ test("a card reaches a model session once per revision, when its person speaks",
   assert.equal(openingCard.impression, "说话很直的老朋友");
   assert.equal("revision" in openingCard, false);
   assert.equal("updatedAt" in openingCard, false);
-  assert.match(prompts[0], /person_notes 按 personId 回查，更新前先读当前版本/);
+  assert.match(prompts[0], /person_notes 回查/);
   const fullCard = await f.runtime.callTool(
     context(f.runtime),
     "person_notes",

@@ -142,7 +142,10 @@ test("free time lists an intent once, with its history, instead of again under s
     materials = JSON.parse(prompt.split("空闲时间素材：")[1]);
   const listed = handoff.intents.find((i) => i.id === intent.id);
   assert(Array.isArray(listed.history));
-  assert(!handoff.recentContacts.some((i) => i.id === intent.id));
+  assert.equal(handoff.deliveries, undefined);
+  assert.equal(handoff.notes, undefined);
+  assert.equal(handoff.subjectState?.policy, undefined);
+  assert(!handoff.recentContacts?.some((i) => i.id === intent.id));
   assert(!materials.shares.some((i) => i.id === intent.id));
 });
 
@@ -207,7 +210,15 @@ test("a restarted group prompt presents an explicitly quoted old message once", 
   assert.equal(quoted.inReplay, true);
   assert.match(prompt, /未完成：核对最终尺寸后再固定展板/);
   assert.ok(prompt.includes(note.id));
-  assert.ok(prompt.includes("fixture-unresolved"));
+  assert.ok(!prompt.includes("fixture-unresolved"));
+  const ledger = await runtime.callTool(
+    context(runtime),
+    "qq_delivery_status",
+    {},
+  );
+  assert.ok(
+    ledger.items.some(({ requestId }) => requestId === "fixture-unresolved"),
+  );
   assert.equal(count(prompt, followUp), 1);
   assert.ok(prompt.includes(latest.id));
   assert.equal(memory.state(scope).readThroughSeq, source.seq);

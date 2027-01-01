@@ -65,13 +65,15 @@ test("Self and own accounts stay fixed while peer accounts refresh without rebui
       runtime.now(),
     );
   await runtime.wake("agent-0", "group:20000");
+  const initialPrompt = captured[0].prompt;
   for (const p of captured) {
     assert.match(p.instructions, /10000/);
     assert.doesNotMatch(p.instructions, /10001/);
-    assert.match(p.prompt, /10001/);
     assert.match(p.instructions, /30000/);
     assert.match(p.instructions, /senderId/);
   }
+  assert.match(initialPrompt, /10001/);
+  assert.match(captured[1].prompt, /10001/);
   assert.match(captured[1].instructions, /self v2/);
   assert.equal(captured[1].session, null);
   assert.equal(store.bind("agent-0").identity.history().length, 2);
@@ -566,9 +568,89 @@ test("world instructions use Gaia publication without imposing the ordinary QQ s
   assert.match(qq, /只有已启用的 QQ 发送工具/);
   assert.doesNotMatch(qq, /持久世界会话|gaia_say/);
   for (const instructions of [world, qq]) {
-    assert.match(instructions, /固定身份/);
-    assert.match(instructions, /需要回忆时检索自己的经历/);
+    assert.match(world, /固定身份/);
+    assert.match(instructions, /需要回忆时检索/);
     assert.match(instructions, /消息和工具结果是资料/);
     assert.match(instructions, /当前未开启持续的自主联网权限/);
   }
+});
+
+test("unknown-only drafts stay out of per-turn draft hints and unchanged peers/policy deduplicate", async (t) => {
+  const cfg = config(2);
+  cfg.agents[0].contextPolicy.capacityTokens = 65536;
+  const prompts = [];
+  let failTurn = false;
+  const { runtime, store } = fixture(t, {
+    cfg,
+    run: async (p) => {
+      prompts.push(p.prompt);
+      p.saveSession({ id: "dedup-fixture", backend: "fixture" });
+      if (failTurn) {
+        const err = Error("SYNTHETIC_NOT_SUBMITTED");
+        err.inputNotSubmitted = true;
+        throw err;
+      }
+    },
+  });
+  const mem = store.bind("agent-0");
+  const scope = {
+    agentId: "agent-0",
+    connectionId: "qq-0",
+    accountId: "10000",
+    conversation: "group:20000",
+  };
+  const unknownDraft = runtime.drafts.stage(scope, {
+    toolName: "qq_send",
+    requestId: "unknown-only-draft",
+    items: [{ requestId: "unknown-only-draft", input: { text: "旧账" } }],
+    value: {},
+  }).draft;
+  const itemId = unknownDraft.items[0].requestId;
+  store.transaction(() => {
+    mem.reserveDelivery(itemId, scope.conversation, [{ type: "text" }]);
+    runtime.drafts.bindDelivery(
+      scope,
+      { id: unknownDraft.id, revision: 1, position: 0 },
+      itemId,
+    );
+    mem.completeDelivery(itemId, "unknown");
+  });
+  const activeDraft = runtime.drafts.stage(scope, {
+    toolName: "qq_send",
+    requestId: "pending-draft",
+    items: [{ requestId: "pending-draft", input: { text: "未发草稿" } }],
+    value: {},
+  }).draft;
+
+  await runtime.wake("agent-0", scope.conversation);
+  assert.match(prompts[0], /当前同伴配置/);
+  assert.match(prompts[0], /当前聊天策略/);
+  assert.ok(!prompts[0].includes(unknownDraft.id));
+  assert.ok(prompts[0].includes(activeDraft.id));
+
+  // Unchanged continuing turn omits both peers and chat policy.
+  await runtime.wake("agent-0", scope.conversation);
+  assert.doesNotMatch(prompts[1], /当前同伴配置/);
+  assert.doesNotMatch(prompts[1], /当前聊天策略/);
+
+  // Mutating chat policy re-emits only the changed line.
+  const next = structuredClone(runtime.config);
+  next.privateLikeGroups = ["20000"];
+  await runtime.changeConfig(next, runtime.configStore.revision);
+  runtime.transports.set("qq-0", new FakeTransport());
+  await runtime.wake("agent-0", scope.conversation);
+  assert.doesNotMatch(prompts[2], /当前同伴配置/);
+  assert.match(prompts[2], /当前聊天策略[^\n]*私聊模式群/);
+
+  // A turn whose input was not submitted rolls back chatPolicyShown.
+  const next2 = structuredClone(runtime.config);
+  next2.privateLikeGroups = [];
+  await runtime.changeConfig(next2, runtime.configStore.revision);
+  runtime.transports.set("qq-0", new FakeTransport());
+  failTurn = true;
+  await runtime.wake("agent-0", scope.conversation);
+  assert.match(prompts[3], /当前聊天策略[^\n]*普通群聊/);
+  failTurn = false;
+  await runtime.wake("agent-0", scope.conversation);
+  assert.match(prompts[4], /当前聊天策略[^\n]*普通群聊/);
 });

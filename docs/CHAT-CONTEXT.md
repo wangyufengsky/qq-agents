@@ -12,7 +12,9 @@
 
 合并提交仍要求启用 `qq_mark_read`，不能借发送工具绕过已读工具的关闭；已选主动意图的发送仍使用独立已读工具，避免意图账本重写请求编号后绑定错误检查点。带检查点的成功回执返回 `readCheckpoint.applied`；`false` 表示消息已确认发送，但检查点因暂停、权限、输入版本变化或写入失败尚未应用，不应重新发送。在新回合补写前，先完整读到原水位。新请求按真实投递编号保存冻结的输入版本。本机只可修复原请求已冻结的水位。逻辑导入不会恢复此资格。旧账本只有历史水位而无版本证据时，保留已发送回执并报告 `legacy_unverified`。如需推进，请重新阅读并使用 `qq_mark_read`。
 
-开场不再列最近 20 条成功投递或 `summaryOnly` 序号。未解决的 `pending`/`unknown` 独立列出，不能被更新的成功记录覆盖。`qq_delivery_status` 查询当前角色、当前聊天的账本，默认仅查未解决结果，按 `nextOffset` 续查。`unresolvedOnly=false` 可查看其他结果。查询时会对当前群的未知投递发起有界核对，最近更新的回执见 `latest`。传入 `verifyRequestId` 可指定实际投递编号，结论见 `verification`。已有 Codex 会话可继续用原工具参数触发核对。工具只接收投递编号，角色不能指定其他聊天、提交自己的判定或触发重发。已有 `qq_send` 权限的聊天自动获得此工具。
+开场不再列最近 20 条成功投递、`summaryOnly` 序号、`待核对投递` 或 `最近一次投递`；需要核对时按需调用 `qq_delivery_status`。`qq_delivery_status` 查询当前角色、当前聊天的账本，默认仅查未解决结果，按 `nextOffset` 续查。`unresolvedOnly=false` 可查看其他结果。查询时会对当前群的未知投递发起有界核对，最近更新的回执见 `latest`。传入 `verifyRequestId` 可指定实际投递编号，结论见 `verification`。已有 Codex 会话可继续用原工具参数触发核对。工具只接收投递编号，角色不能指定其他聊天、提交自己的判定或触发重发。已有 `qq_send` 权限的聊天自动获得此工具。
+
+开场与每轮 `本聊天待处理草稿` 仅列出仍包含 `unsubmitted` 或 `pending` 条目的草稿；只剩历史 `unknown` 的草稿不再每轮重复注入，仍可用 `qq_draft` 查看或按账本核对。当聊天允许 `conversation_read` 时，不再每轮注入最多 30 条 `processingPending` 清单，有缺口时改由 `readGap` 提示按需续页。
 
 ## 发送前审阅
 

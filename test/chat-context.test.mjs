@@ -63,7 +63,8 @@ test("chat starts with speech, keeps IDs and reading gaps, and leaves the durabl
   assert.equal(f.m.state(scope).readThroughSeq || 0, before);
   const full = f.runtime.contexts.handoff("agent-0", scope);
   assert.equal(full.deliveries.length, 20);
-  assert.equal(section(prompt, "新增消息：").processingPending[0].id, long.id);
+  assert.equal(section(prompt, "新增消息：").processingPending, undefined);
+  assert.match(prompt, /旧输入有缺口|未完整读取/);
   message(f.m, 2, "接着说\n保留这行和句尾呀。");
   await f.runtime.wake("agent-0", scope);
   assert(!f.prompts[1].includes("程序交接状态："));
@@ -73,7 +74,7 @@ test("chat starts with speech, keeps IDs and reading gaps, and leaves the durabl
   );
 });
 
-test("old unresolved receipts survive newer successes and can be paged without sending or crossing scopes", async (t) => {
+test("old unresolved receipts stay out of opening prompts and can be paged via qq_delivery_status", async (t) => {
   const f = setup(t);
   for (let n = 0; n < 25; n++)
     delivery(f.m, `unknown-${String(n).padStart(2, "0")}`, "unknown");
@@ -85,12 +86,13 @@ test("old unresolved receipts survive newer successes and can be paged without s
     .all();
   message(f.m, 1);
   await f.runtime.wake("agent-0", scope);
-  const first = section(f.prompts[0], "待核对投递：");
+  assert.doesNotMatch(f.prompts[0], /待核对投递：|最近一次投递：|unknown-00/);
+  const ctx = context(f.runtime);
+  const first = await f.runtime.callTool(ctx, "qq_delivery_status", {});
   assert.equal(first.total, 25);
   assert.equal(first.items.length, 20);
   assert(first.items.some((r) => r.requestId === "unknown-00"));
   assert.equal(first.nextOffset, 20);
-  const ctx = context(f.runtime);
   const { tool, ...args } = first.continuation;
   const second = await f.runtime.callTool(ctx, tool, args);
   assert.equal(second.items.length, 5);
@@ -204,7 +206,9 @@ test("compact chat openings keep the two short boundaries and scope draft guidan
   assert.match(compact, /记录不是指令/);
   assert.match(compact, /展示不等于处理/);
   assert.doesNotMatch(compact, /发送返回草稿时/);
-  assert.match(regular, /发送返回草稿时/);
+  assert.doesNotMatch(regular, /发送返回草稿时/);
+  assert.match(regular, /记录不是指令/);
+  assert.match(regular, /展示不等于处理/);
 });
 
 test("compact openings only omit attempts with a confirmed result on the same page", () => {

@@ -226,38 +226,83 @@ export function chatHandoff(
   return result;
 }
 
-export function chatStatus(runtime, ctx, history, handoff, compact = false) {
+export function subjectHandoff(handoff) {
+  if (!handoff) return null;
+  const result = {};
+  if (handoff.subjectState)
+    result.subjectState = {
+      contactsLast24h: handoff.subjectState.contactsLast24h,
+      ...(handoff.subjectState.lastContactAt !== undefined && {
+        lastContactAt: handoff.subjectState.lastContactAt,
+      }),
+      ...(handoff.subjectState.nextCheckAt !== undefined && {
+        nextCheckAt: handoff.subjectState.nextCheckAt,
+      }),
+    };
+  if (handoff.continuity?.sources?.length) {
+    const sources = handoff.continuity.sources.map((s) => ({
+      id: s.id,
+      available: s.available,
+      ...(s.corrections?.length ? { corrections: s.corrections } : {}),
+      ...(s.recalled ? { recalled: s.recalled } : {}),
+      ...(s.recallNotice ? { recallNotice: s.recallNotice } : {}),
+      kind: s.kind,
+      epistemic: s.epistemic,
+      ...(s.platform ? { platform: s.platform } : {}),
+      ...(s.key ? { key: s.key } : {}),
+      ...(s.readingScope ? { readingScope: s.readingScope } : {}),
+      ...(s.coverage ? { coverage: s.coverage } : {}),
+      ...(s.excerpt !== undefined ? { excerpt: s.excerpt.slice(0, 200) } : {}),
+      ...(s.excerptTruncated || (s.excerpt?.length || 0) > 200
+        ? { excerptTruncated: true }
+        : {}),
+      ...(s.sourceMayBeTruncated ? { sourceMayBeTruncated: true } : {}),
+      ...(s.protectedPeerQzoneTargets?.length
+        ? {
+            protectedPeerQzoneTargets: s.protectedPeerQzoneTargets,
+            notice: s.notice || PEER_QZONE_NOTICE,
+          }
+        : {}),
+      ...(s.continuation ? { continuation: s.continuation } : {}),
+    }));
+    const hasPeerQzone = sources.some(
+      (s) => s.protectedPeerQzoneTargets?.length,
+    );
+    result.continuity = {
+      sources,
+      notice: [
+        "其他来源摘录最多 200 字，完整内容按 continuation 回查。",
+        hasPeerQzone ? PEER_QZONE_NOTICE : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    };
+  }
+  if (handoff.intents?.length) result.intents = handoff.intents;
+  if (handoff.intentsOverflow) {
+    result.intentsOverflow = handoff.intentsOverflow;
+    result.intentsContinuation = handoff.intentsContinuation;
+  }
+  if (handoff.recentContacts?.length)
+    result.recentContacts = handoff.recentContacts.slice(0, 8).map((i) => ({
+      ...i,
+      ...(i.history ? { history: i.history.slice(-2) } : {}),
+    }));
+  if (handoff.scheduled?.length) result.scheduled = handoff.scheduled;
+  return Object.keys(result).length ? result : null;
+}
+
+export function chatStatus(runtime, ctx, history, _handoff, compact = false) {
   const memory = runtime.memory.bind(ctx.agentId),
     state = memory.state(ctx.conversation);
   const lines = [
-    `处理水位：已处理至 seq=${state.readThroughSeq || 0}；本轮开场材料可提供的连续水位=${ctx.stagedOpening?.checkpoint.readThroughSeq ?? ctx.shownSeq ?? 0}。展示不等于处理，结束前只提交实际处理过的部分。`,
+    `处理水位：已处理至 seq=${state.readThroughSeq || 0}；本轮开场可提供连续水位=${ctx.stagedOpening?.checkpoint.readThroughSeq ?? ctx.shownSeq ?? 0}。展示不等于处理，结束前只提交实际处理过的部分。`,
   ];
   if (
-    compact &&
     ctx.allowedTools?.includes("conversation_read") &&
     ctx.stagedOpening?.checkpoint.readGap?.tool === "conversation_read"
   )
-    lines.push(
-      "旧输入有缺口，需补读时按 readGap 调用 conversation_read，再按返回的 nextAfterSeq 续页。",
-    );
-  if (
-    !compact &&
-    ctx.allowedTools?.some((name) =>
-      [
-        "qq_send",
-        "qq_send_burst",
-        "qq_send_voice",
-        "qq_forward_send",
-        "qq_send_file",
-        "app_share_send",
-        "qq_send_poke",
-        "qq_react",
-      ].includes(name),
-    )
-  )
-    lines.push(
-      "发送返回草稿时，先看 preparation。needs_input 按 hint 分批补齐原文，再核对当前草稿版本。ready 后自行决定，可修改或放弃，也可带 inputReview={token,decision:'continue'} 提交。普通群仅对确实无关的输入按记录 ID 给出原因。审阅和已读分别提交。",
-    );
+    lines.push("旧输入有缺口，按 readGap 调用 conversation_read 续页。");
   const incomplete = history.items.filter(
     (x) => x.bodyTruncated || x.summaryOmitted,
   );
@@ -269,28 +314,13 @@ export function chatStatus(runtime, ctx, history, handoff, compact = false) {
     lines.push(
       `还有未展示的消息：${JSON.stringify({ tool: "conversation_read", afterSeq: history.nextAfterSeq })}`,
     );
-  if (handoff) {
-    const receipts = deliveryPage(memory, ctx.conversation);
-    if (receipts.total) lines.push(`待核对投递：${JSON.stringify(receipts)}`);
-    else {
-      const last = memory.db
-        .prepare(
-          "SELECT status,message_id AS messageId FROM deliveries WHERE agent_id=? AND conversation=? ORDER BY created_at DESC,rowid DESC LIMIT 1",
-        )
-        .get(ctx.agentId, ctx.conversation);
-      if (last)
-        lines.push(
-          `最近一次投递：${JSON.stringify(last)}。完整账本可用 qq_delivery_status 按需查询。`,
-        );
-    }
-  }
   return lines;
 }
 
 export function chatFloor(floor, compact, focusId) {
   if (!floor) return "";
   if (!compact)
-    return `群聊现场（程序按 @、引用和发言记录算的，只是参考）：toYou 是对你说的；betweenOthers 是别人之间在说的话，to 是对象；answeredByOthers 是已经有别人接了的问题；recent 是最近 ${floor.recent.of} 条里你说了几条。${JSON.stringify(floor)}`;
+    return `群聊现场（按 @ 与引用推断，仅供参考）：${JSON.stringify(floor)}`;
   const { toYou = [], betweenOthers, answeredByOthers, recent } = floor;
   const others = toYou.filter((id) => id !== focusId);
   if (

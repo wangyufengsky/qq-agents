@@ -264,7 +264,7 @@ test("administrator and authorized subject turns share care and harvest with sta
           tools.find((tool) => tool.name === "garden_act").description,
           /桌面小窝关闭时/,
         );
-        assert.match(prompt, /可以先用 garden_read/);
+        assert.match(prompt, /可用 garden_read/);
         const state = await callTool("garden_read", {});
         assert.equal(state.turnRemaining, 2);
         assert.equal(state.ledger, undefined);
