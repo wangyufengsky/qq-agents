@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 按版本阶段归档历史更新日志
+### 按版本阶段归档历史更新日志（[#667](https://github.com/wangyufengsky/qq-agents/pull/667)）
 
 - 将 `0.7.1` 及更早的历史版本记录按阶段归档至 [`docs/history/CHANGELOG-0.6-0.7.md`](docs/history/CHANGELOG-0.6-0.7.md) 与 [`docs/history/CHANGELOG-0.2-0.5.md`](docs/history/CHANGELOG-0.2-0.5.md)，并重写归档文件内的相对文档链接。
 - 根目录 `CHANGELOG.md` 保留「未发布」及 `0.8.0` 及之后版本，底部新增「历史版本归档」索引；同步在 `README.md` 文档索引中增加历史更新入口。
