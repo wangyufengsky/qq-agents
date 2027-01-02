@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 为核心提示、聊天接续、投递、草稿与配置模块启用 TypeScript 静态检查
+### 为核心提示、聊天接续、投递、草稿与配置模块启用 TypeScript 静态检查（[#664](https://github.com/wangyufengsky/qq-agents/pull/664)）
 
 - 为 `src/core/prompts.mjs`、`src/core/chat-context.mjs`、`src/core/chat-recall.mjs`、`src/core/context-handoff.mjs`、`src/core/subject-materials.mjs`、`src/core/send-budget.mjs`、`src/core/outbound-policy.mjs`、`src/core/delivery.mjs`、`src/tools/qq-drafts.mjs` 和 `src/core/config.mjs` 这 10 个核心链路模块补充 `// @ts-check` 与 JSDoc 类型标注，并纳入 `tsconfig.json` `include`。
 - 同步将 `tsconfig.json` 的 `target` 升至 `ES2024`（匹配 Node.js 24+ 内置的 `Promise.withResolvers()`），并修正 `src/core/draft-delivery.mjs` 中 `draftReviewBinding()` 的可选参数 JSDoc 标注。
