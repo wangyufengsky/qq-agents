@@ -6,6 +6,12 @@
 
 ## 未发布
 
+### 补齐 Gaia、小窝、梦境、共享工作区与多模态子系统文档入口（[#665](https://github.com/wangyufengsky/qq-agents/pull/665)）
+
+- 在 `AGENTS.md` 的「项目入口与模块」与「按任务找入口」表中补齐 `src/gaia/`、`src/home/`（含 `desktop/home/`）、`src/dream/`、`src/workspace/` 与 `src/multimodal/` 五大子系统及对应设计/操作指南链接。
+- 同步更新 `docs/ARCHITECTURE.md` 中的 `backendId` 支持列表（补充 OpenCode 2 / Claude Code ACP 与 Antigravity CLI），并增补梦境长期认知、共享工作区与多模态边界小节。
+- 纯文档改动，不影响运行时代码、配置、数据库结构或既有模型会话。
+
 ### 为核心提示、聊天接续、投递、草稿与配置模块启用 TypeScript 静态检查（[#664](https://github.com/wangyufengsky/qq-agents/pull/664)）
 
 - 为 `src/core/prompts.mjs`、`src/core/chat-context.mjs`、`src/core/chat-recall.mjs`、`src/core/context-handoff.mjs`、`src/core/subject-materials.mjs`、`src/core/send-budget.mjs`、`src/core/outbound-policy.mjs`、`src/core/delivery.mjs`、`src/tools/qq-drafts.mjs` 和 `src/core/config.mjs` 这 10 个核心链路模块补充 `// @ts-check` 与 JSDoc 类型标注，并纳入 `tsconfig.json` `include`。
