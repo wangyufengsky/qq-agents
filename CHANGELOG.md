@@ -6,6 +6,11 @@
 
 ## 未发布
 
+### 连续模式 `@subject` 空闲素材与补充块按会话增量去重
+
+- 新增 `projectSubjectMaterials()`（`src/core/subject-materials.mjs`）：连续模式 `@subject` 会话在续轮仅发送实际发生变化的素材分区（`lastLogs` 仅发本会话未展示过的新日志，`openNotes` 与 `reach.targets` 对未变条目做 `{ unchanged: true }` 紧凑投影，`explore` 在配置未变且仅动态余量变化时输出紧凑字段，所有未变分区整块省略并标注 `unchangedOmitted: true`，分区结清变空时显式发送一次空值）；新模型会话与 `sessionMode="fresh"` 保持全量输出，来源污染追踪（`trackMindRecords` / `disclosureTaint`）与 `desktop_role_mail` 可引用来源不变。
+- `ContextLifecycle.prepare()` 与 `subjectDreamOpening()` 同步对连续 `@subject` 会话中已展示的花园礼物、未变化的共同活动与同一认知梦境的 `awakeningSummary` 去重；未成功提交到后端的回合自动回滚全部展示标记。升级无需修改配置或迁移数据库，也不会触发既有模型会话退休。
+
 ### 向后兼容的工具 Schema 扩展保留既有模型会话（[#662](https://github.com/wangyufengsky/qq-agents/pull/662)）
 
 - 扩展 `src/backends/session-contract.mjs` 的 `compatibleSchema()`：在保留闭合对象可选字段新增的基础上，支持数组元素 schema 递归兼容、枚举选项追加（含 `const` 扩为 `enum`），以及 `anyOf` 与两两不相交判别式 `oneOf` 联合工具（如 `gaia_act`、`workspace_*`、`qq_draft`、`story_circle` 等）的新动作分支和分支内可选字段新增；工具增删、必填项增删、旧参数或旧分支移除、非判别重叠 `oneOf`、未闭合对象以及类型/约束变化仍按原契约安全退休交接。

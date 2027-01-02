@@ -501,3 +501,105 @@ test("world recall keeps delegated lookups, unknown contexts and tool grants unc
     /TOOL_DISABLED/,
   );
 });
+
+test("continuous subject session deduplicates unchanged awakeningSummary and re-emits when a new dream commits", async (t) => {
+  let source;
+  let currentContent = "第一版夜间认知。";
+  const cfg = enabled();
+  cfg.agents[0].contextPolicy.capacityTokens = 131072;
+  const f = fixture(t, {
+    cfg,
+    run(p) {
+      return p.callTool("dream_cognition_submit", {
+        schemaVersion: 1,
+        operations: [
+          {
+            op: "ADD",
+            scopeId: "global",
+            category: "preference",
+            subjectKey: currentContent.startsWith("第一版")
+              ? "user:30000:habit"
+              : "user:30000:habit-2",
+            evidenceIds: [source.id],
+            importance: 0.7,
+            confidence: 0.8,
+            content: currentContent,
+            epistemicStatus: "reported",
+            reason: "明确自述。",
+          },
+        ],
+        awakeningSummary: "",
+        noChangesReason: null,
+      });
+    },
+  });
+  let clock = f.runtime.now();
+  f.runtime.clock = () => new Date(clock);
+  source = f.store.bind(role).append({
+    dedupe: "cont-dream-ev-1",
+    conversation: "private:30000",
+    kind: "message.received",
+    body: currentContent,
+    senderId: "30000",
+  });
+  const dreamBackend = f.runtime.backendFactory;
+  assert.equal(
+    (await f.runtime.dreams.run(role, { mode: "nap" })).status,
+    "COMMITTED",
+  );
+
+  const received = [];
+  let failSubmit = false;
+  const contSubjectBackend = () => ({
+    async run(p) {
+      await p.beforeInputSubmitted?.();
+      p.saveSession({ id: "cont-subj-dream", backend: "fixture" });
+      const full = p.prompt + (p.appendPrompt?.() || "");
+      received.push(full);
+      if (failSubmit) {
+        const err = Error("SYNTHETIC_NOT_SUBMITTED");
+        err.inputNotSubmitted = true;
+        throw err;
+      }
+      p.onInputSubmitted?.();
+    },
+    close() {},
+  });
+
+  f.runtime.backendFactory = contSubjectBackend;
+  // Turn 1 fails before submission -> awakeningSummary must NOT be marked shown yet.
+  failSubmit = true;
+  await f.runtime.wake(role, "@subject");
+  assert.match(received[0], /第一版夜间认知/);
+
+  // Turn 2 succeeds -> shows it once and commits subjectAwakeningShown.
+  failSubmit = false;
+  clock += 60000;
+  await f.runtime.wake(role, "@subject");
+  assert.match(received[1], /第一版夜间认知/);
+
+  // Turn 3 in the same continuous session -> unchanged awakeningSummary is omitted.
+  clock += 60000;
+  await f.runtime.wake(role, "@subject");
+  assert.doesNotMatch(received[2], /第一版夜间认知|recentDream/);
+
+  // A new committed dream updates cognition -> Turn 4 in the same session emits the new summary.
+  clock += 60000;
+  currentContent = "第二版更新认知。";
+  source = f.store.bind(role).append({
+    dedupe: "cont-dream-ev-2",
+    conversation: "private:30000",
+    kind: "message.received",
+    body: currentContent,
+    senderId: "30000",
+  });
+  f.runtime.backendFactory = dreamBackend;
+  assert.equal(
+    (await f.runtime.dreams.run(role, { mode: "nap" })).status,
+    "COMMITTED",
+  );
+  f.runtime.backendFactory = contSubjectBackend;
+  clock += 60000;
+  await f.runtime.wake(role, "@subject");
+  assert.match(received[3], /第二版更新认知/);
+});
