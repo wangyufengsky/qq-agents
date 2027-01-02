@@ -1,3 +1,4 @@
+// @ts-check
 import { RECALL_NOTICE_BODY, messageWithdrawal } from "../memory/recalls.mjs";
 import { chatHistory } from "./chat-context.mjs";
 import { recallBoundary } from "./recall-boundary.mjs";
@@ -9,6 +10,14 @@ const KINDS =
 
 // Historical speech is a separate, read-only projection. Never call seen() or
 // observeInput() for it: replay cannot grant authority or advance watermarks.
+/**
+ * @param {any} runtime
+ * @param {any} ctx
+ * @param {any} history
+ * @param {any} handoff
+ * @param {number} throughSeq
+ * @param {((entry: any) => boolean) | undefined} [correctionAllowed]
+ */
 export function chatRecall(
   runtime,
   ctx,
@@ -27,8 +36,9 @@ export function chatRecall(
       `SELECT * FROM events WHERE agent_id=? AND conversation=? AND seq<=? AND kind IN ${KINDS} ORDER BY seq DESC LIMIT 41`,
     )
     .all(ctx.agentId, ctx.conversation, throughSeq);
-  const shown = new Set(history.items.map((x) => x.id));
+  const shown = new Set(history.items.map((/** @type {any} */ x) => x.id));
   const sourceIds = new Set();
+  /** @type {Record<string, any>} */
   const result = {
     items: [],
     quoted: [],
@@ -44,6 +54,7 @@ export function chatRecall(
       "历史回放，不是新来信，不改变处理水位。items 按本聊天账本顺序连续选取；quoted 是明确引用的较早消息；earlier 中本轮未完成笔记关联的来源可展开，其余起始线索只留时间与回查入口，不代表仍与当前话题有关。继续旧任务且条件不全时先回查，不凭省略内容猜测。",
   };
   const withdrawals = new Map();
+  /** @param {any} row */
   function withdrawal(row) {
     if (!withdrawals.has(row.id))
       withdrawals.set(row.id, messageWithdrawal(memory.db, row));
@@ -64,6 +75,7 @@ export function chatRecall(
         }
       : null;
   }
+  /** @param {any} row */
   const project = (row) =>
     withdrawal(row) ??
     chatHistory(
@@ -76,8 +88,10 @@ export function chatRecall(
       },
       correctionAllowed,
     ).items[0];
+  /** @param {any} row */
   const available = (row) =>
     row && boundary.allowed(memory.event(row, ctx.conversation, true));
+  /** @param {string} key @param {any} item */
   function add(key, item, budget = MAX_CHARS - 300, prepend = false) {
     const items = prepend ? [item, ...result[key]] : [...result[key], item];
     if (JSON.stringify({ ...result, [key]: items }).length > budget)
@@ -89,6 +103,7 @@ export function chatRecall(
     }
     return true;
   }
+  /** @param {any} row */
   function reference(row) {
     return (
       withdrawal(row) ?? {
@@ -123,7 +138,7 @@ export function chatRecall(
   const candidates = [
     ...history.items
       .filter(
-        (x) =>
+        (/** @type {any} */ x) =>
           !x.summaryOmitted &&
           !x.bodyTruncated &&
           [
@@ -132,12 +147,15 @@ export function chatRecall(
             "legacy.message-observation",
           ].includes(x.type),
       )
-      .map((x) => read.get(ctx.agentId, ctx.conversation, x.id)),
+      .map((/** @type {any} */ x) =>
+        read.get(ctx.agentId, ctx.conversation, x.id),
+      ),
     selectedRows[0],
   ].filter((row) => row && !withdrawal(row));
   const quoteRequests = candidates.flatMap((row) =>
     references(row).replies.map((messageId) => ({ row, messageId })),
   );
+  /** @param {any} row */
   function deferQuote(row) {
     result.quotesOmitted++;
     result.quoteContinuation ||= {
@@ -176,7 +194,9 @@ export function chatRecall(
   const anchors = (
     memory.state(ctx.conversation).continuity?.anchors || []
   ).slice(0, 4);
-  const noted = new Set((handoff.notes || []).flatMap((n) => n.evidence || []));
+  const noted = new Set(
+    (handoff.notes || []).flatMap((/** @type {any} */ n) => n.evidence || []),
+  );
   for (const id of anchors) {
     if (shown.has(id)) continue;
     const row = read.get(ctx.agentId, ctx.conversation, id);
@@ -189,7 +209,8 @@ export function chatRecall(
       corrections: memory.corrections
         .annotation("event", id)
         .corrections?.filter(
-          (entry) => !correctionAllowed || correctionAllowed(entry),
+          (/** @type {any} */ entry) =>
+            !correctionAllowed || correctionAllowed(entry),
         ),
       continuation: { tool: "memory_read", id, offset: 0 },
     };

@@ -1,3 +1,4 @@
+// @ts-check
 import { rhythmEnvironment } from "./rhythm.mjs";
 import { replyPeers } from "./peer-replies.mjs";
 import { qqAccountId, isPrivateLikeGroup } from "./config.mjs";
@@ -8,7 +9,9 @@ import { describeInstant } from "../../vendor/scheduler/time.js";
 const UPCOMING_SHOWN = 3;
 
 // Identity belongs to configuration. Self describes the person, not the transport.
+/** @param {any} config @param {any} agent */
 export function identityAnchors(config, agent, normalize = true) {
+  /** @param {any} a */
   const account = (a) => ({
     agentId: a.id,
     name: a.name,
@@ -20,10 +23,19 @@ export function identityAnchors(config, agent, normalize = true) {
     administrators: normalize
       ? [...new Set(agent.ownerIds)].sort()
       : agent.ownerIds,
-    peers: config.agents.filter((a) => a.id !== agent.id).map(account),
+    peers: config.agents
+      .filter((/** @type {any} */ a) => a.id !== agent.id)
+      .map(account),
   };
 }
 
+/**
+ * @param {any} agent
+ * @param {any} self
+ * @param {boolean} [subject]
+ * @param {any} [anchors]
+ * @param {any} [options]
+ */
 export function stableInstructions(
   agent,
   self,
@@ -173,6 +185,13 @@ export function stableInstructions(
     .join("\n\n");
 }
 
+/**
+ * @param {any} runtime
+ * @param {any} agent
+ * @param {any} ctx
+ * @param {string} backendType
+ * @param {{ fresh?: boolean, peersShown?: string | null, chatPolicyShown?: string | null }} [options]
+ */
 export function turnEnvironmentForTurn(
   runtime,
   agent,
@@ -236,6 +255,13 @@ export function turnEnvironmentForTurn(
   };
 }
 
+/**
+ * @param {any} runtime
+ * @param {any} agent
+ * @param {any} ctx
+ * @param {string} backendType
+ * @param {{ fresh?: boolean, peersShown?: string | null, chatPolicyShown?: string | null }} [options]
+ */
 export function turnEnvironment(runtime, agent, ctx, backendType, options) {
   return turnEnvironmentForTurn(runtime, agent, ctx, backendType, options).text;
 }
@@ -243,6 +269,12 @@ export function turnEnvironment(runtime, agent, ctx, backendType, options) {
 // A chat session is told its coming timed tasks once, and again only after the
 // list changes: a task added, removed or rescheduled. A run only moves a task
 // to its next time, so the scheduled turn itself repeats nothing.
+/**
+ * @param {any} memory
+ * @param {string} conversation
+ * @param {any[]} upcoming
+ * @param {{ fresh?: boolean, timezone?: string }} options
+ */
 export function scheduleForTurn(memory, conversation, upcoming, options) {
   const seen = options.fresh
     ? null

@@ -1,3 +1,4 @@
+// @ts-check
 import { desktopHomePolicy } from "../home/desktop-home-policy.mjs";
 import { homePolicySchema } from "../home/policy.mjs";
 import { gamePolicy, agentGamePolicy } from "../games/framework/policy.mjs";
@@ -66,6 +67,7 @@ const loopback = z.string().refine((s) => {
   }
 }, "Loopback URL required");
 const loopbackHosts = ["127.0.0.1", "localhost", "[::1]"];
+/** @param {string | undefined} value */
 function loopbackPort(value) {
   if (!value) return undefined;
   const url = new URL(value);
@@ -78,6 +80,7 @@ function loopbackPort(value) {
 // single-label Docker service name, host.docker.internal, an RFC 1918 IPv4
 // address or an IPv6 unique-local address. Link-local (cloud metadata),
 // CGNAT and public addresses are never private here.
+/** @param {string} hostname */
 export function privateNetworkHost(hostname) {
   const h = String(hostname).toLowerCase();
   if (loopbackHosts.includes(h) || h === "host.docker.internal") return true;
@@ -107,7 +110,9 @@ const onebotUrl = z.string().refine((s) => {
     return false;
   }
 }, "http:// or ws:// URL without credentials, query or hash required");
+/** @param {any} c @param {any} ctx */
 function gatewayFields(c, ctx) {
+  /** @param {string} key @param {string} message */
   const invalid = (key, message) =>
     ctx.addIssue({ code: "custom", path: [key], message });
   if (c.gateway === "milky") {
@@ -211,6 +216,7 @@ const conversationAgentFields = {
   tools: z.array(z.enum(TOOL_NAMES)).max(TOOL_NAMES.length).optional(),
   delegatesTo: z.array(z.literal("memory")).max(1).optional(),
 };
+/** @param {number} min @param {number} max @param {number} value */
 const dreamNumber = (min, max, value) =>
   z.number().int().min(min).max(max).default(value);
 const dreamModel = {
@@ -583,7 +589,11 @@ export const configSchema = z
             if (!validAcpModel(backend)) invalid("model");
           }
           if (backend.dshMode !== "cli") return;
-          for (const key of ["command", "model", "provider"]) {
+          for (const key of /** @type {const} */ ([
+            "command",
+            "model",
+            "provider",
+          ])) {
             if (!backend[key].trim())
               ctx.addIssue({
                 code: "custom",
@@ -669,14 +679,14 @@ export const configSchema = z
         .refine(
           (backend) =>
             backend.type === "openai" ||
-            [
+            /** @type {const} */ ([
               "apiKeyEnv",
               "contextWindow",
               "maxToolRounds",
               "requestTimeoutMs",
               "vision",
               "sendEffort",
-            ].every((k) => backend[k] === undefined),
+            ]).every((k) => backend[k] === undefined),
           "These settings apply to an OpenAI-compatible backend",
         ),
     ),
@@ -824,8 +834,10 @@ const retiredHomeTools = new Set([
   "home_exchange_close",
   "home_social_process",
 ]);
+/** @param {any} input */
 function withoutRetiredConfig(input) {
   if (!Array.isArray(input?.agents)) return input;
+  /** @type {any} */
   const normalized = { ...input };
   if (
     input.homeSocial &&
@@ -849,13 +861,13 @@ function withoutRetiredConfig(input) {
     normalized.homeSocial = archive;
   }
   if (Array.isArray(input.backends))
-    normalized.backends = input.backends.map((backend) => {
+    normalized.backends = input.backends.map((/** @type {any} */ backend) => {
       if (!backend || typeof backend !== "object" || Array.isArray(backend))
         return backend;
       const { socialProfile, ...current } = backend;
       return current;
     });
-  normalized.agents = input.agents.map((row) => {
+  normalized.agents = input.agents.map((/** @type {any} */ row) => {
     if (!row || typeof row !== "object" || Array.isArray(row)) return row;
     const { slang, workRequesterIds, ...agent } = row;
     if (agent.connectionId == null) {
@@ -866,7 +878,7 @@ function withoutRetiredConfig(input) {
     }
     if (Array.isArray(agent.tools))
       agent.tools = agent.tools.filter(
-        (name) =>
+        (/** @type {any} */ name) =>
           !retiredHomeTools.has(name) &&
           (typeof name !== "string" || !name.startsWith("slang_")),
       );
@@ -893,7 +905,7 @@ function withoutRetiredConfig(input) {
           agent.functionalAgents[key] = {
             ...functional[key],
             tools: functional[key].tools.filter(
-              (name) => !retiredHomeTools.has(name),
+              (/** @type {any} */ name) => !retiredHomeTools.has(name),
             ),
           };
     }
@@ -903,10 +915,14 @@ function withoutRetiredConfig(input) {
 }
 // Context, memory and local rooms can have a role without a QQ account.
 // QQ actions still require the strict runtime connection lookup.
+/** @param {any} config @param {any} agent */
 export function qqAccountId(config, agent) {
-  return config.connections.find((c) => c.id === agent.connectionId)?.accountId;
+  return config.connections.find(
+    (/** @type {any} */ c) => c.id === agent.connectionId,
+  )?.accountId;
 }
 
+/** @param {any} input */
 export function validateConfig(input) {
   const c = configSchema.parse(withoutRetiredConfig(input));
   for (const rows of [c.connections, c.backends, c.agents, c.sharedWorkspaces])
@@ -1034,6 +1050,7 @@ export function validateConfig(input) {
     throw Error("QQ_IDENTITY_ALREADY_BOUND");
   return c;
 }
+/** @param {string} file @param {any} value */
 export function atomicJSON(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = file + "." + randomUUID() + ".tmp";
@@ -1046,8 +1063,10 @@ export function atomicJSON(file, value) {
     if (fs.existsSync(temp)) fs.unlinkSync(temp);
   }
 }
+/** @param {any} value */
 const configRevision = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
+/** @param {any} input */
 export function validatePersistedConfig(input) {
   const legacy = input?.gaia;
   if (
@@ -1072,6 +1091,7 @@ export function validatePersistedConfig(input) {
   return validateConfig(input);
 }
 
+/** @param {string} text */
 export function parsePersistedConfig(text) {
   let input;
   try {
@@ -1116,6 +1136,7 @@ export function parsePersistedConfig(text) {
     throw Error("CONFIG_SCHEMA_INVALID", { cause });
   }
 }
+/** @param {string} file */
 function readConfig(file) {
   let text;
   try {
@@ -1126,6 +1147,7 @@ function readConfig(file) {
   return parsePersistedConfig(text);
 }
 export class ConfigStore {
+  /** @param {string} file @param {any} initial */
   constructor(file, initial) {
     this.file = file;
     const loaded = fs.existsSync(file)
@@ -1137,6 +1159,7 @@ export class ConfigStore {
     this.revision = configRevision(this.value);
     if (!fs.existsSync(file)) atomicJSON(file, this.value);
   }
+  /** @param {any} next @param {string} revision */
   save(next, revision) {
     if (revision !== this.revision) throw Error("CONFIG_CONFLICT");
     const c = validateConfig(next);
@@ -1150,8 +1173,9 @@ export class ConfigStore {
     return this.value;
   }
 }
+/** @param {any} agent */
 export function inSilence(agent, date = new Date()) {
-  return agent.silence.some((s) => {
+  return agent.silence.some((/** @type {any} */ s) => {
     const p = Object.fromEntries(
       new Intl.DateTimeFormat("en-US", {
         timeZone: s.timezone,

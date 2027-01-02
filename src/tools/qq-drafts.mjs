@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { mergeProtection } from "../memory/protection.mjs";
@@ -114,6 +115,7 @@ export const draftDefinitions = {
   ],
 };
 
+/** @param {any} draft */
 function draftSummary(draft) {
   return {
     draftId: draft.id,
@@ -128,15 +130,17 @@ function draftSummary(draft) {
         }
       : {}),
     items: draft.items.map(
-      ({
-        position: index,
-        revision,
-        status,
-        requestId,
-        deliveryRequestId,
-        messageId,
-        recordId,
-      }) => ({
+      (
+        /** @type {any} */ {
+          position: index,
+          revision,
+          status,
+          requestId,
+          deliveryRequestId,
+          messageId,
+          recordId,
+        },
+      ) => ({
         index,
         version: revision,
         status,
@@ -148,6 +152,12 @@ function draftSummary(draft) {
   };
 }
 
+/**
+ * @param {any} runtime
+ * @param {any} ctx
+ * @param {number} [limit]
+ * @param {{ activeOnly?: boolean }} [options]
+ */
 export function draftHints(
   runtime,
   ctx,
@@ -161,27 +171,31 @@ export function draftHints(
   return {
     items: entries.items
       .filter(
-        ({ toolName, value }) =>
+        (/** @type {any} */ { toolName, value }) =>
           canUseDraftTool(agent, toolName) &&
           (!ctx.allowedTools || ctx.allowedTools.includes(toolName)) &&
           boundary.allowed(value),
       )
-      .map(({ id }) => draftSummary(runtime.drafts.read(scope, id))),
+      .map((/** @type {any} */ { id }) =>
+        draftSummary(runtime.drafts.read(scope, id)),
+      ),
     nextOffset: entries.nextOffset,
   };
 }
 
+/** @param {any} runtime @param {any} ctx @param {string} [currentId] */
 function otherDrafts(runtime, ctx, currentId) {
   return draftHints(runtime, ctx, 4, { activeOnly: true })
     .items.filter(
-      ({ draftId, items }) =>
+      (/** @type {any} */ { draftId, items }) =>
         draftId !== currentId &&
-        items.some(({ status }) => status === "unsubmitted"),
+        items.some((/** @type {any} */ { status }) => status === "unsubmitted"),
     )
     .slice(0, 2)
-    .map(({ draftId, version }) => ({ draftId, version }));
+    .map((/** @type {any} */ { draftId, version }) => ({ draftId, version }));
 }
 
+/** @param {any} runtime @param {any} ctx @param {any} scope @param {string} requestId */
 function scopedLegacyDelivery(runtime, ctx, scope, requestId) {
   const mem = runtime.memory.bind(scope.agentId);
   const row = mem.delivery(requestId);
@@ -206,6 +220,7 @@ function scopedLegacyDelivery(runtime, ctx, scope, requestId) {
   return row;
 }
 
+/** @param {any} runtime @param {any} ctx @param {any} scope @param {any[]} items */
 function recordedLegacy(runtime, ctx, scope, items) {
   const found = new Set();
   for (const item of items) {
@@ -223,6 +238,7 @@ function recordedLegacy(runtime, ctx, scope, items) {
   return found;
 }
 
+/** @param {any} ctx @param {any} draft */
 function currentFollowupDraft(ctx, draft) {
   const origin = draft.value.origin;
   return (
@@ -232,6 +248,7 @@ function currentFollowupDraft(ctx, draft) {
   );
 }
 
+/** @param {any} runtime @param {any} ctx @param {string} toolName @param {any} args */
 export async function sendDraftTool(runtime, ctx, toolName, args) {
   const a = assertDraftTool(runtime, ctx, toolName);
   const scope = draftScope(runtime, ctx);
@@ -249,7 +266,8 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
       checkpointIntent = draftCheckpointIntent(runtime, ctx, readThroughSeq);
     } catch (error) {
       const others = otherDrafts(runtime, ctx);
-      if (others.length) attachDraftFailure(error, undefined, others);
+      if (others.length)
+        attachDraftFailure(/** @type {object} */ (error), undefined, others);
       throw error;
     }
   }
@@ -257,17 +275,20 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
   if (!prior && burst && messages.length > a.behavior.burstMax)
     throw Error("BURST_LIMIT");
   const inputs = burst
-    ? messages.map((message) =>
+    ? messages.map((/** @type {any} */ message) =>
         typeof message === "string" ? { text: message } : message,
       )
     : [input];
-  const items = inputs.map((part, index) => ({
-    requestId: burst ? requestId + ":" + index : requestId,
-    input:
-      prior && (prior.creation_version != null || prior.tool_name !== toolName)
-        ? part
-        : validateDraftInput(runtime, ctx, scope, toolName, part),
-  }));
+  const items = inputs.map(
+    (/** @type {any} */ part, /** @type {number} */ index) => ({
+      requestId: burst ? requestId + ":" + index : requestId,
+      input:
+        prior &&
+        (prior.creation_version != null || prior.tool_name !== toolName)
+          ? part
+          : validateDraftInput(runtime, ctx, scope, toolName, part),
+    }),
+  );
   try {
     if (!prior) {
       runtime.subject.beforeDelivery(ctx);
@@ -329,7 +350,7 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
         count: basis.items.length,
         items: basis.items.slice(0, 30),
       },
-      sources: items.flatMap(({ input }) =>
+      sources: items.flatMap((/** @type {any} */ { input }) =>
         input.replyEventId ? [{ eventId: input.replyEventId }] : [],
       ),
       ...(checkpointIntent ? { checkpointIntent } : {}),
@@ -363,7 +384,7 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
       value,
     });
   } catch (error) {
-    if (error.message === "DRAFT_LIMIT_REACHED")
+    if (error instanceof Error && error.message === "DRAFT_LIMIT_REACHED")
       attachDraftFailure(
         error,
         undefined,
@@ -413,6 +434,7 @@ export async function sendDraftTool(runtime, ctx, toolName, args) {
   return runDraft(runtime, ctx, scope, draft, binding, grant);
 }
 
+/** @param {any} runtime @param {any} ctx @param {string} toolName @param {any} args @param {any} [options] */
 function deliverItem(runtime, ctx, toolName, args, options) {
   if (toolName === "qq_send_voice")
     return sendVoice(runtime, ctx, args, options);
@@ -423,21 +445,26 @@ function deliverItem(runtime, ctx, toolName, args, options) {
   });
 }
 
+/** @param {any} draft @param {boolean} [duplicate] */
 function currentOutcome(draft, duplicate = false) {
   const summary = draftSummary(draft);
   const receipts = summary.items
-    .filter((item) => item.status === "sent")
-    .map(({ requestId, messageId, recordId }) => ({
+    .filter((/** @type {any} */ item) => item.status === "sent")
+    .map((/** @type {any} */ { requestId, messageId, recordId }) => ({
       status: "sent",
       requestId,
       messageId: messageId ?? null,
       ...(recordId ? { recordId } : {}),
       ...(duplicate ? { duplicate: true } : {}),
     }));
-  const status = summary.items.every((item) => item.status === "sent")
+  const status = summary.items.every(
+    (/** @type {any} */ item) => item.status === "sent",
+  )
     ? "sent"
     : "stopped";
-  const statuses = new Set(summary.items.map((item) => item.status));
+  const statuses = new Set(
+    summary.items.map((/** @type {any} */ item) => item.status),
+  );
   return {
     status,
     actionResult: statuses.has("unknown")
@@ -454,11 +481,14 @@ function currentOutcome(draft, duplicate = false) {
     attemptedThisCall: false,
     draft: summary,
     receipts,
-    remaining: summary.items.filter(({ status }) => status === "unsubmitted"),
+    remaining: summary.items.filter(
+      (/** @type {any} */ { status }) => status === "unsubmitted",
+    ),
     ...(status !== "sent" ? { doNotReplay: true } : {}),
   };
 }
 
+/** @param {string} code */
 function blockedReason(code) {
   switch (code) {
     case "AGENT_PAUSED_OR_EXPIRED":
@@ -482,6 +512,7 @@ function blockedReason(code) {
   }
 }
 
+/** @param {any} runtime @param {any} ctx @param {any} scope @param {any} draft */
 function assertPreparable(runtime, ctx, scope, draft) {
   assertDraftTool(runtime, ctx, draft.toolName);
   assertDraftIdle(runtime, draft.id);
@@ -492,12 +523,17 @@ function assertPreparable(runtime, ctx, scope, draft) {
   );
   if (
     current.items.some(
-      ({ status }, index) => status !== draft.items[index].status,
+      (/** @type {any} */ { status }, /** @type {number} */ index) =>
+        status !== draft.items[index].status,
     )
   )
     throw Error("QQ_DRAFT_REVISION_CONFLICT");
   if (ctx.recoveryDeliveryBlocked) throw Error("RECOVERY_DELIVERY_BLOCKED");
-  if (!draft.items.some(({ status }) => status === "unsubmitted"))
+  if (
+    !draft.items.some(
+      (/** @type {any} */ { status }) => status === "unsubmitted",
+    )
+  )
     throw Error("QQ_DRAFT_SETTLED");
   // Evaluate disclosure on a temporary evidence set. Only real output or
   // submission should write the turn's durable disclosure provenance.
@@ -517,6 +553,13 @@ function assertPreparable(runtime, ctx, scope, draft) {
   runtime.assertDisclosure(evidence);
 }
 
+/**
+ * @param {any} runtime
+ * @param {any} ctx
+ * @param {any} scope
+ * @param {any} draft
+ * @param {{ readThroughSeq?: number, binding?: any, reason?: any, outcome?: any, revisionApplied?: boolean, expectedVersion?: number, checkpointFailure?: any, draftRefs?: any[] }} [options]
+ */
 function prepareSavedDraft(
   runtime,
   ctx,
@@ -570,6 +613,7 @@ function prepareSavedDraft(
     );
     assertDraftCheckpoint(runtime, ctx, binding.checkpoint);
   } catch (error) {
+    /** @type {any} */
     const { code, hint, readCheckpoint } = safeToolFailure(error);
     return {
       ...result,
@@ -595,6 +639,16 @@ function prepareSavedDraft(
   });
 }
 
+/**
+ * @param {any} runtime
+ * @param {any} ctx
+ * @param {any} scope
+ * @param {any} draft
+ * @param {any} binding
+ * @param {any} grant
+ * @param {boolean} [explicit]
+ * @returns {Promise<any>}
+ */
 async function runDraft(
   runtime,
   ctx,
@@ -605,6 +659,7 @@ async function runDraft(
   explicit = false,
 ) {
   trackMindRecords(runtime, ctx, [draft.value], "qq-draft");
+  /** @type {any} */
   const execution = claimDraftExecution(
     runtime,
     ctx,
@@ -628,10 +683,11 @@ async function runDraft(
         attemptedThisCall: execution.reserved,
       };
     } else {
-      attachDraftFailure(error, facts.draft);
+      attachDraftFailure(/** @type {object} */ (error), facts.draft);
       const failedIndex = execution.failedIndex;
       if (!explicit && draft.toolName !== "qq_send_burst" && status !== "sent")
         throw error;
+      /** @type {any} */
       const failure = safeToolFailure(error);
       result =
         status === "sent"
@@ -671,6 +727,7 @@ async function runDraft(
   return result;
 }
 
+/** @param {any} runtime @param {any} ctx @param {any} scope @param {any} draft @param {any} execution */
 async function deliverDraft(runtime, ctx, scope, draft, execution) {
   const burst = draft.toolName === "qq_send_burst";
   const receipts = [];
@@ -714,6 +771,7 @@ async function deliverDraft(runtime, ctx, scope, draft, execution) {
   };
 }
 
+/** @param {any} runtime @param {any} ctx @param {string} _toolName @param {any} args */
 export async function draftTool(runtime, ctx, _toolName, args) {
   const scope = draftScope(runtime, ctx);
   const boundary = recallBoundary(runtime, ctx);
@@ -726,12 +784,14 @@ export async function draftTool(runtime, ctx, _toolName, args) {
       ...page,
       items: page.items
         .filter(
-          ({ toolName, value }) =>
+          (/** @type {any} */ { toolName, value }) =>
             canUseDraftTool(runtime.agent(ctx.agentId), toolName) &&
             (!ctx.allowedTools || ctx.allowedTools.includes(toolName)) &&
             boundary.allowed(value),
         )
-        .map(({ id }) => draftSummary(runtime.drafts.read(scope, id))),
+        .map((/** @type {any} */ { id }) =>
+          draftSummary(runtime.drafts.read(scope, id)),
+        ),
     };
   }
   const draft = runtime.drafts.read(scope, args.draftId);
@@ -744,7 +804,9 @@ export async function draftTool(runtime, ctx, _toolName, args) {
     const item =
       draft.items[
         args.position ??
-          draft.items.findIndex(({ status }) => status === "unsubmitted")
+          draft.items.findIndex(
+            (/** @type {any} */ { status }) => status === "unsubmitted",
+          )
       ] ?? draft.items[0];
     if (args.position !== undefined && !draft.items[args.position])
       throw Error("QQ_DRAFT_INVALID");

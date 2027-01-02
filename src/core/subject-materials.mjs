@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from "node:crypto";
 import { listCreativeIntentions } from "../memory/creative-intentions.mjs";
 import { currentPersonalDraft } from "./project-files.mjs";
@@ -18,11 +19,13 @@ const NOTE_CHARS = 120;
 const OPEN_NOTES = 8;
 const OWED = 8;
 
+/** @param {string} text @param {number} max */
 const clip = (text, max) => {
   const chars = Array.from(text);
   return chars.length > max ? chars.slice(0, max).join("") + "…" : text;
 };
 
+/** @param {{ summary: string, next?: string }} entry */
 export function subjectLogDraftText({ summary, next }) {
   return next ? `${summary}\n下一步：${next}` : summary;
 }
@@ -30,6 +33,13 @@ export function subjectLogDraftText({ summary, next }) {
 // Enough of a private target's own card to decide whether to reach out; the
 // chat it hands off to shows the whole card. Cards hold no protected material,
 // and reading one here does not count as that chat having seen it.
+/**
+ * @param {any} memory
+ * @param {string} target
+ * @param {number} now
+ * @param {string} accountId
+ * @param {(record: any) => boolean} allowed
+ */
 function cardBrief(memory, target, now, accountId, allowed) {
   const id = /^private:(\d+)$/.exec(target)?.[1];
   const card = id && memory.identity.personCard(id);
@@ -48,6 +58,7 @@ function cardBrief(memory, target, now, accountId, allowed) {
 
 // Enough of a chat's open note to remember it and pick it up from there. The
 // evidence IDs are what an intent can cite: a note ID is not evidence.
+/** @param {any} note */
 const noteBrief = (note) => ({
   ...(note.corrections ? { corrections: note.corrections } : {}),
   id: note.id,
@@ -62,6 +73,7 @@ const noteBrief = (note) => ({
 
 // A promise still owed, with how the agent addresses that person. Like cards,
 // items hold no protected material.
+/** @param {any} memory @param {any} item @param {(record: any) => boolean} allowed */
 function owedBrief(memory, item, allowed) {
   const card = memory.identity.personCard(item.personId);
   const call = card && allowed(card) && card.call;
@@ -79,6 +91,7 @@ function owedBrief(memory, item, allowed) {
 
 // Where each of the agent's own projects stands, enough to take the next
 // step: the last two steps, what it made, what is next and what is in the way.
+/** @param {any} p @param {any} intention @param {any} currentDraft */
 const projectBrief = (p, intention, currentDraft) => ({
   id: p.id,
   title: p.title,
@@ -89,7 +102,7 @@ const projectBrief = (p, intention, currentDraft) => ({
     ...(currentDraft ? { currentDraft } : {}),
   }),
   since: new Date(p.createdAt).toISOString(),
-  lastSteps: p.steps.slice(0, 2).map((s) => ({
+  lastSteps: p.steps.slice(0, 2).map((/** @type {any} */ s) => ({
     at: new Date(s.at).toISOString(),
     did: clip(s.did, NOTE_CHARS),
   })),
@@ -103,6 +116,7 @@ const projectBrief = (p, intention, currentDraft) => ({
 // what chats left open, who it may reach out to, where it can explore with how
 // much budget left, and how earlier shares went. Only AI-authored titles,
 // notes, counts and times are included, never chat text.
+/** @param {any} runtime @param {any} ctx */
 export function subjectMaterials(runtime, ctx) {
   const a = runtime.agent(ctx.agentId),
     m = runtime.memory.bind(a.id),
@@ -121,14 +135,14 @@ export function subjectMaterials(runtime, ctx) {
         "SELECT id,observed_at AS at,payload FROM events WHERE agent_id=? AND conversation=? AND kind='subject.log' ORDER BY seq DESC LIMIT 3",
       )
       .all(a.id, SUBJECT)
-      .map((row) => {
+      .map((/** @type {any} */ row) => {
         const p = JSON.parse(row.payload);
         return {
           id: row.id,
           at: row.at,
           did: p.did,
           summary: p.summary,
-          found: (p.found || []).map((f) => f.title),
+          found: (p.found || []).map((/** @type {any} */ f) => f.title),
           next: p.next || "",
           ...(p.restReason ? { restReason: p.restReason } : {}),
           protectedPeerQzoneTargets: p.protectedPeerQzoneTargets,
@@ -160,24 +174,29 @@ export function subjectMaterials(runtime, ctx) {
         "SELECT id,title,updated_at AS updatedAt FROM diaries WHERE agent_id=? ORDER BY updated_at DESC LIMIT 3",
       )
       .all(a.id)
-      .map((x) => ({ ...x, ...m.corrections.annotation("diary", x.id) })),
+      .map((/** @type {any} */ x) => ({
+        ...x,
+        ...m.corrections.annotation("diary", x.id),
+      })),
   );
   // Protected notes are left out before the limit, so they take no place.
   const owed = m.identity.openPersonItems("promise").filter(boundary.allowed);
   const creative = listCreativeIntentions(m);
   const byProject = new Map(
     creative
-      .filter((item) => item.projectId)
-      .map((item) => [item.projectId, item]),
+      .filter((/** @type {any} */ item) => item.projectId)
+      .map((/** @type {any} */ item) => [item.projectId, item]),
   );
-  const ownProjects = m.identity.projects().filter((p) => !p.activity),
+  const ownProjects = m.identity
+      .projects()
+      .filter((/** @type {any} */ p) => !p.activity),
     active = ownProjects.filter(
-      (p) =>
+      (/** @type {any} */ p) =>
         p.status === "active" &&
         (!byProject.has(p.id) || byProject.get(p.id).status === "active"),
     ),
     paused = ownProjects.filter(
-      (p) => p.status === "paused" && !byProject.has(p.id),
+      (/** @type {any} */ p) => p.status === "paused" && !byProject.has(p.id),
     );
   const allNotes = m.identity.openNotes(),
     visibleNotes = boundary.rows(allNotes),
@@ -185,7 +204,7 @@ export function subjectMaterials(runtime, ctx) {
   const shares = boundary
     .rows(m.identity.list("intentions"))
     .slice(0, 5)
-    .map((i) => ({
+    .map((/** @type {any} */ i) => ({
       id: i.id,
       topic: i.topic,
       target: i.target,
@@ -196,8 +215,11 @@ export function subjectMaterials(runtime, ctx) {
       protectedOperations: i.protectedOperations,
     }));
   const subject = m.state(SUBJECT),
-    contactsToday = (subject.contacts || []).filter((t) => t > now - DAY),
-    iso = (t) => (t > now ? new Date(t).toISOString() : undefined),
+    contactsToday = (subject.contacts || []).filter(
+      (/** @type {number} */ t) => t > now - DAY,
+    ),
+    iso = (/** @type {number} */ t) =>
+      t > now ? new Date(t).toISOString() : undefined,
     lastAt = m.db.prepare(
       "SELECT observed_at AS at FROM events WHERE agent_id=? AND conversation=? AND kind=? ORDER BY seq DESC LIMIT 1",
     );
@@ -209,32 +231,39 @@ export function subjectMaterials(runtime, ctx) {
       (subject.lastContactAt || 0) + a.subject.contactCooldownMs,
     ),
     // Listed in configuration order: whom to think of is the agent's choice.
-    targets: runtime.subject.reachableTargets(a).map((x) => ({
-      ...x,
-      ...cardBrief(
-        m,
-        x.target,
-        now,
-        runtime.connection(a.connectionId).accountId,
-        boundary.allowed,
-      ),
-      lastHeardAt: lastAt.get(a.id, x.target, "message.received")?.at || null,
-      lastSaidAt: lastAt.get(a.id, x.target, "message.sent")?.at || null,
-      cooldownUntil: iso(m.state(x.target).proactiveCooldownUntil || 0),
-    })),
+    targets: runtime.subject
+      .reachableTargets(a)
+      .map((/** @type {any} */ x) => ({
+        ...x,
+        ...cardBrief(
+          m,
+          x.target,
+          now,
+          runtime.connection(a.connectionId).accountId,
+          boundary.allowed,
+        ),
+        lastHeardAt: lastAt.get(a.id, x.target, "message.received")?.at || null,
+        lastSaidAt: lastAt.get(a.id, x.target, "message.sent")?.at || null,
+        cooldownUntil: iso(m.state(x.target).proactiveCooldownUntil || 0),
+      })),
   };
   const reads = (m.state(APP_LEDGER).calls || []).filter(
-    (t) => t > now - DAY,
+    (/** @type {number} */ t) => t > now - DAY,
   ).length;
   const appsOpen =
     a.apps.enabled && inAppHours(a.apps, runtime.clock(), { requested: false });
   const platforms = a.apps.enabled
     ? a.apps.platforms
-        .filter((p) => APP_CAPABILITIES[p])
-        .map((p) => ({
+        .filter(
+          (/** @type {string} */ p) =>
+            /** @type {Record<string, any>} */ (APP_CAPABILITIES)[p],
+        )
+        .map((/** @type {string} */ p) => ({
           platform: p,
           entries: Object.keys(browseEntries(p, a.apps.bilibiliReader) || {}),
-          search: !!APP_CAPABILITIES[p].search,
+          search: !!(
+            /** @type {Record<string, any>} */ (APP_CAPABILITIES)[p].search
+          ),
         }))
     : [];
   // Everything shown here becomes part of what the turn has read.
@@ -242,7 +271,9 @@ export function subjectMaterials(runtime, ctx) {
   trackMindRecords(runtime, ctx, shares, "intent");
   trackMindRecords(runtime, ctx, notes);
   for (const d of diaries) ctx.privateRead.add(d.id);
-  for (const repo of logs.flatMap((l) => l.protectedRepositories || []))
+  for (const repo of logs.flatMap(
+    (/** @type {any} */ l) => l.protectedRepositories || [],
+  ))
     ctx.privateRead.add(githubMarker(repo));
   ctx.persistTaint?.();
   const roleMailNotes =
@@ -250,7 +281,7 @@ export function subjectMaterials(runtime, ctx) {
     runtime.desktopRoleMailbox.unified(a.id)
       ? m.identity
           .notes(SUBJECT)
-          .filter((note) =>
+          .filter((/** @type {any} */ note) =>
             runtime.desktopRoleMailbox.draftSourceAllowed(ctx, note.id, note),
           )
           .slice(0, 4)
@@ -258,11 +289,13 @@ export function subjectMaterials(runtime, ctx) {
   // Only the preview enters the ordinary prompt. Keep the selected source's
   // observed version available to the tool for an exact digest comparison.
   if (roleMailNotes.length)
-    ctx.desktopRoleMailSources = roleMailNotes.map(({ id, body }) => ({
-      kind: "subject-note",
-      sourceId: id,
-      text: body,
-    }));
+    ctx.desktopRoleMailSources = roleMailNotes.map(
+      (/** @type {any} */ { id, body }) => ({
+        kind: "subject-note",
+        sourceId: id,
+        text: body,
+      }),
+    );
   const withheldNotes = allNotes.length - visibleNotes.length;
   const openNotes = {
     notice:
@@ -273,7 +306,7 @@ export function subjectMaterials(runtime, ctx) {
       (withheldNotes
         ? ` 另有 ${withheldNotes} 条受保护笔记未列出，不要推测内容。`
         : ""),
-    items: notes.map((x) =>
+    items: notes.map((/** @type {any} */ x) =>
       noteBrief({ ...x, ...m.corrections.annotation("note", x.id) }),
     ),
     ...(visibleNotes.length > notes.length
@@ -300,6 +333,7 @@ export function subjectMaterials(runtime, ctx) {
     protection.protectedSocialSources.length > 0 ||
     protection.protectedOperations ||
     protection.protectedRepositories.length > 0;
+  /** @param {any} entry */
   const strip = ({
     protectedSocialSources,
     protectedPeerQzoneTargets: _peerQzone,
@@ -318,15 +352,19 @@ export function subjectMaterials(runtime, ctx) {
     pendingCorrections: m.corrections
       .list()
       .filter(
-        (c) => !c.supersededBy && c.targets.some((t) => t.state === "pending"),
+        (/** @type {any} */ c) =>
+          !c.supersededBy &&
+          c.targets.some((/** @type {any} */ t) => t.state === "pending"),
       )
       .slice(0, 5)
-      .map((c) => ({
+      .map((/** @type {any} */ c) => ({
         id: c.id,
         personId: c.personId,
         current: c.current,
         scope: c.scope,
-        pending: c.targets.filter((t) => t.state === "pending"),
+        pending: c.targets.filter(
+          (/** @type {any} */ t) => t.state === "pending",
+        ),
       })),
     notice: ctx.freshSubject
       ? "新的空闲上下文，已隔离受保护内容；权限以当前工具配置与回执为准。"
@@ -334,14 +372,17 @@ export function subjectMaterials(runtime, ctx) {
     ...(focus ? { focus: { until: focus.until, note: focus.note } } : {}),
     lastLogs: logs.map(strip),
     ...(roleMailNotes.length && {
-      roleMailNotes: roleMailNotes.map(({ id, body }) => ({
+      roleMailNotes: roleMailNotes.map((/** @type {any} */ { id, body }) => ({
         id,
         text: clip(body, NOTE_CHARS),
       })),
     }),
     recent: {
       conversations,
-      diaryTitles: diaries.map((d) => ({ title: d.title, at: d.updatedAt })),
+      diaryTitles: diaries.map((/** @type {any} */ d) => ({
+        title: d.title,
+        at: d.updatedAt,
+      })),
     },
     inbox,
     ...(ctx.allowedTools?.includes("garden_read")
@@ -369,7 +410,9 @@ export function subjectMaterials(runtime, ctx) {
       readsPerTurn: a.apps.maxReadsPerTurn,
       webSearch:
         a.network?.autonomous && !restricted
-          ? a.subject.externalReads.map((x) => `${x.serverId}/${x.tool}`)
+          ? a.subject.externalReads.map(
+              (/** @type {any} */ x) => `${x.serverId}/${x.tool}`,
+            )
           : [],
       toolCallsThisTurn: a.subject.maxToolCallsPerTurn,
     },
@@ -380,11 +423,11 @@ export function subjectMaterials(runtime, ctx) {
             notice: "可选用 creative_intention 保存点子或查看关联项目。",
             ideas: creative
               .filter(
-                (item) =>
+                (/** @type {any} */ item) =>
                   item.status === "idea" && item.inspirationAvailable !== false,
               )
               .slice(0, 3)
-              .map((item) => ({
+              .map((/** @type {any} */ item) => ({
                 id: item.id,
                 title: item.title,
                 why: clip(item.why, NOTE_CHARS),
@@ -395,15 +438,15 @@ export function subjectMaterials(runtime, ctx) {
       : {}),
     ...(active.length ||
     paused.length ||
-    ownProjects.some((p) => !byProject.has(p.id))
+    ownProjects.some((/** @type {any} */ p) => !byProject.has(p.id))
       ? {
           projects: {
             notice:
               "你的小项目；续写先 file_read 再 file_revise。" +
-              (active.some((p) => byProject.has(p.id))
+              (active.some((/** @type {any} */ p) => byProject.has(p.id))
                 ? "有 currentDraft 时从其 fileId 读起。"
                 : ""),
-            active: active.map((project) => {
+            active: active.map((/** @type {any} */ project) => {
               const intention = byProject.get(project.id);
               const draft =
                 intention && currentPersonalDraft(runtime, a.id, project, ctx);
@@ -420,7 +463,12 @@ export function subjectMaterials(runtime, ctx) {
               };
             }),
             ...(paused.length
-              ? { paused: paused.map((p) => ({ id: p.id, title: p.title })) }
+              ? {
+                  paused: paused.map((/** @type {any} */ p) => ({
+                    id: p.id,
+                    title: p.title,
+                  })),
+                }
               : {}),
           },
         }
@@ -433,7 +481,7 @@ export function subjectMaterials(runtime, ctx) {
               : "未交代的承诺；在世界里向本人交代后用 person_item 关掉。",
             items: owed
               .slice(0, OWED)
-              .map((x) => owedBrief(m, x, boundary.allowed)),
+              .map((/** @type {any} */ x) => owedBrief(m, x, boundary.allowed)),
             ...(owed.length > OWED ? { more: owed.length - OWED } : {}),
           },
         }
@@ -456,37 +504,41 @@ export function subjectMaterials(runtime, ctx) {
   };
 }
 
+/** @param {any} value */
 const digest = (value) =>
   createHash("sha256")
     .update(JSON.stringify(value === undefined ? null : value))
     .digest("hex");
 
+/** @param {any} value */
 const isEmptyValue = (value) =>
   value === undefined ||
   value === null ||
   (Array.isArray(value) && value.length === 0);
 
+/** @param {any} target */
 function reachTargetFingerprint(target) {
   const { interaction: _interaction, ...stable } = target;
   return digest(stable);
 }
 
+/** @param {any} materials @param {any} [previous] @returns {Record<string, any>} */
 export function subjectMaterialsSnapshot(materials, previous = null) {
   const logIds = [
     ...new Set([
-      ...(materials.lastLogs || []).map((l) => l.id),
+      ...(materials.lastLogs || []).map((/** @type {any} */ l) => l.id),
       ...(previous?.logIds || []),
     ]),
   ].slice(0, 24);
   const reachTargets = Object.fromEntries(
-    (materials.reach?.targets || []).map((t) => [
+    (materials.reach?.targets || []).map((/** @type {any} */ t) => [
       t.target,
       reachTargetFingerprint(t),
     ]),
   );
   const openItems = materials.openNotes?.items || [];
   const currentNoteMap = Object.fromEntries(
-    openItems.map((item) => [item.id, digest(item)]),
+    openItems.map((/** @type {any} */ item) => [item.id, digest(item)]),
   );
   const retainedNotes = { ...currentNoteMap };
   for (const [id, hash] of Object.entries(previous?.openNoteItems || {})) {
@@ -517,7 +569,7 @@ export function subjectMaterialsSnapshot(materials, previous = null) {
       nextContactAt: materials.reach?.nextContactAt ?? null,
     }),
     reachTargetOrder: digest(
-      (materials.reach?.targets || []).map((t) => t.target),
+      (materials.reach?.targets || []).map((/** @type {any} */ t) => t.target),
     ),
     reachTargets,
     exploreConfig: digest({
@@ -538,7 +590,7 @@ export function subjectMaterialsSnapshot(materials, previous = null) {
             notice: materials.openNotes.notice,
             more: materials.openNotes.more ?? 0,
             protectedNotListed: materials.openNotes.protectedNotListed ?? 0,
-            ids: openItems.map((i) => i.id),
+            ids: openItems.map((/** @type {any} */ i) => i.id),
           }
         : null,
     ),
@@ -561,6 +613,10 @@ export function subjectMaterialsSnapshot(materials, previous = null) {
   };
 }
 
+/**
+ * @param {any} full
+ * @param {{ fresh?: boolean, shown?: Record<string, any> | null }} [options]
+ */
 export function projectSubjectMaterials(
   full,
   { fresh = true, shown = null } = {},
@@ -568,6 +624,7 @@ export function projectSubjectMaterials(
   const nextShown = subjectMaterialsSnapshot(full, fresh ? null : shown);
   if (fresh || !shown) return { materials: full, shown: nextShown };
 
+  /** @type {Record<string, any>} */
   const delta = {};
   let omitted = false;
 
@@ -586,7 +643,9 @@ export function projectSubjectMaterials(
   } else if (full.focus) omitted = true;
 
   const prevLogIds = new Set(shown.logIds || []);
-  const newLogs = (full.lastLogs || []).filter((l) => !prevLogIds.has(l.id));
+  const newLogs = (full.lastLogs || []).filter(
+    (/** @type {any} */ l) => !prevLogIds.has(l.id),
+  );
   if (newLogs.length) delta.lastLogs = newLogs;
   if (newLogs.length < (full.lastLogs || []).length) omitted = true;
 
@@ -595,6 +654,7 @@ export function projectSubjectMaterials(
     else if (shown.hasRoleMailNotes) delta.roleMailNotes = [];
   } else if (full.roleMailNotes?.length) omitted = true;
 
+  /** @type {Record<string, any>} */
   const recent = {};
   if (nextShown.recentConversations !== shown.recentConversations) {
     if (full.recent?.conversations?.length || shown.hasRecentConversations)
@@ -621,7 +681,8 @@ export function projectSubjectMaterials(
   const anyTargetChanged =
     nextShown.reachTargetOrder !== shown.reachTargetOrder ||
     targets.some(
-      (t) => nextShown.reachTargets[t.target] !== prevTargets[t.target],
+      (/** @type {any} */ t) =>
+        nextShown.reachTargets[t.target] !== prevTargets[t.target],
     );
   if (nextShown.reachQuota !== shown.reachQuota || anyTargetChanged) {
     delta.reach = {
@@ -629,7 +690,7 @@ export function projectSubjectMaterials(
       ...(full.reach.nextContactAt !== undefined && {
         nextContactAt: full.reach.nextContactAt,
       }),
-      targets: targets.map((t) => {
+      targets: targets.map((/** @type {any} */ t) => {
         if (nextShown.reachTargets[t.target] === prevTargets[t.target]) {
           omitted = true;
           return { target: t.target, unchanged: true };
@@ -656,13 +717,15 @@ export function projectSubjectMaterials(
     const prevNotes = shown.openNoteItems || {};
     const allNotesSame =
       nextShown.openNotesMeta === shown.openNotesMeta &&
-      full.openNotes.items.every((i) => digest(i) === prevNotes[i.id]);
+      full.openNotes.items.every(
+        (/** @type {any} */ i) => digest(i) === prevNotes[i.id],
+      );
     if (allNotesSame) {
       omitted = true;
     } else {
       delta.openNotes = {
         ...full.openNotes,
-        items: full.openNotes.items.map((item) => {
+        items: full.openNotes.items.map((/** @type {any} */ item) => {
           if (digest(item) === prevNotes[item.id]) {
             omitted = true;
             return {
@@ -683,14 +746,14 @@ export function projectSubjectMaterials(
     else if (full.creativeIntentions) omitted = true;
   } else if (full.creativeIntentions) omitted = true;
 
-  for (const [key, hasKey, emptyVal] of [
+  for (const [key, hasKey, emptyVal] of /** @type {const} */ ([
     ["projects", "hasProjects", { active: [] }],
     ["owed", "hasOwed", { items: [] }],
     ["shares", "hasShares", []],
     ["desktopInvitation", "hasDesktopInvitation", null],
     ["board", "hasBoard", null],
     ["sharedWorkspaces", "hasSharedWorkspaces", []],
-  ]) {
+  ])) {
     if (nextShown[key] !== shown[key]) {
       if (!isEmptyValue(full[key])) delta[key] = full[key];
       else if (shown[hasKey]) delta[key] = emptyVal;

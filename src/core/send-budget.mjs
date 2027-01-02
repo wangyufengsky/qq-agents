@@ -1,6 +1,8 @@
+// @ts-check
 // Persist alongside conversation state so exports/restores retain consumed budget.
 const key = "internal:send-budget";
-function recent(times = [], now) {
+/** @param {any} [times] @param {number} [now] */
+function recent(times = [], now = 0) {
   if (
     !Array.isArray(times) ||
     times.some((n) => !Number.isSafeInteger(n) || n < 0)
@@ -8,14 +10,18 @@ function recent(times = [], now) {
     throw Error("SEND_BUDGET_CORRUPT");
   return times.filter((n) => now - n < 3600000);
 }
+/** @param {any} mem @param {number} now */
 function legacyTimes(mem, now) {
   return mem.db
     .prepare(
       "SELECT value FROM runtime WHERE agent_id=? AND conversation GLOB '[gp]*:*'",
     )
     .all(mem.agentId)
-    .flatMap((row) => recent(JSON.parse(row.value).sendTimes, now));
+    .flatMap((/** @type {any} */ row) =>
+      recent(JSON.parse(row.value).sendTimes, now),
+    );
 }
+/** @param {any} mem @param {number} now */
 function load(mem, now) {
   const budget = mem.state(key);
   if (budget.version === undefined) return legacyTimes(mem, now);
@@ -23,6 +29,13 @@ function load(mem, now) {
     throw Error("SEND_BUDGET_CORRUPT");
   return recent(budget.sendTimes, now);
 }
+/**
+ * @param {any} mem
+ * @param {any} behavior
+ * @param {any} conversationTimes
+ * @param {number} now
+ * @param {boolean} [reconcile]
+ */
 export function checkSendBudget(
   mem,
   behavior,
@@ -35,6 +48,7 @@ export function checkSendBudget(
   // Old versions keep writing per-conversation counters. On the first reservation
   // after boot, union the two histories by timestamp multiplicity, not Set.
   if (reconcile) {
+    /** @param {number[]} times */
     const counts = (times) => {
       const result = new Map();
       for (const at of times) result.set(at, (result.get(at) || 0) + 1);
@@ -47,19 +61,27 @@ export function checkSendBudget(
   }
   if (
     total.length >= behavior.maxSendPerHour ||
-    total.filter((n) => now - n < 60000).length >= behavior.maxSendPerMinute
+    total.filter((/** @type {number} */ n) => now - n < 60000).length >=
+      behavior.maxSendPerMinute
   )
     throw Error("SEND_RATE_LIMIT");
   if (
     (behavior.conversationMaxSendPerHour !== undefined &&
       local.length >= behavior.conversationMaxSendPerHour) ||
     (behavior.conversationMaxSendPerMinute !== undefined &&
-      local.filter((n) => now - n < 60000).length >=
+      local.filter((/** @type {number} */ n) => now - n < 60000).length >=
         behavior.conversationMaxSendPerMinute)
   )
     throw Error("CONVERSATION_SEND_RATE_LIMIT");
   return { total, local };
 }
+/**
+ * @param {any} mem
+ * @param {any} behavior
+ * @param {any} conversationTimes
+ * @param {number} now
+ * @param {boolean} [reconcile]
+ */
 export function reserveSendBudget(
   mem,
   behavior,

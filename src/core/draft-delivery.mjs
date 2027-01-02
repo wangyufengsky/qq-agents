@@ -35,7 +35,7 @@ export function assertDraftIdle(runtime, draftId) {
   if (activeDraftExecution(runtime, draftId)) throw Error("DRAFT_EXECUTING");
 }
 
-/** @param {any} draft @param {any} checkpoint */
+/** @param {any} draft @param {any} [checkpoint] */
 export function draftReviewBinding(draft, checkpoint) {
   return {
     draftId: draft.id,
