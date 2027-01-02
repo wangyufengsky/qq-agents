@@ -6,6 +6,12 @@
 
 ## 未发布
 
+### 将 `src/server.mjs` 按路由职责拆分为带类型检查的子模块
+
+- 将原 3,033 行的 `src/server.mjs` 精简为请求管道、鉴权屏障与生命周期协调入口，并把各域路由拆入 `src/server/` 下的 8 个模块：`http-helpers.mjs`、`desktop-routes.mjs`、`agent-routes.mjs`、`home-routes.mjs`、`collaboration-routes.mjs`、`mind-routes.mjs`、`gaia-routes.mjs` 与 `admin-routes.mjs`。
+- 为 `src/server.mjs` 与 `src/server/*.mjs` 全部启用 `// @ts-check` 并纳入 `tsconfig.json`，同步更新 `AGENTS.md` 入口说明。
+- `createServer()` 导出签名、路由匹配顺序、Host/Origin 校验、`/api/home-social/read` 审计边界、流式下载响应与错误码行为保持不变，无需修改配置、迁移数据库或退休既有模型会话。
+
 ### 补齐 Gaia、小窝、梦境、共享工作区与多模态子系统文档入口（[#665](https://github.com/wangyufengsky/qq-agents/pull/665)）
 
 - 在 `AGENTS.md` 的「项目入口与模块」与「按任务找入口」表中补齐 `src/gaia/`、`src/home/`（含 `desktop/home/`）、`src/dream/`、`src/workspace/` 与 `src/multimodal/` 五大子系统及对应设计/操作指南链接。
