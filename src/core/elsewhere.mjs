@@ -34,7 +34,7 @@ export function elsewhereLine(elsewhere) {
       ? "社区经历的时间是你本人得知这件事的时间。"
       : "",
   ].join("");
-  return `别处近况（索引非原文，按 continuation 回查；fromPrivate 勿在群里主动提；yourWords 的 unclear 无明确对象，truncated 涉及承诺先回查${worldHints}）：${JSON.stringify(
+  return `别处近况（索引非原文，按 continuation 回查；fromPrivate 勿在群里主动提；yourWords 的 unclear 无明确对象，truncated 涉及承诺先回查${worldHints ? "；" + worldHints : ""}）：${JSON.stringify(
     {
       ...(withThem
         ? {

@@ -74,7 +74,7 @@ test("chat starts with speech, keeps IDs and reading gaps, and leaves the durabl
   );
 });
 
-test("old unresolved receipts stay out of opening prompts and can be paged via qq_delivery_status", async (t) => {
+test("opening shows only an unresolved-delivery count; details page via qq_delivery_status", async (t) => {
   const f = setup(t);
   for (let n = 0; n < 25; n++)
     delivery(f.m, `unknown-${String(n).padStart(2, "0")}`, "unknown");
@@ -87,6 +87,10 @@ test("old unresolved receipts stay out of opening prompts and can be paged via q
   message(f.m, 1);
   await f.runtime.wake("agent-0", scope);
   assert.doesNotMatch(f.prompts[0], /待核对投递：|最近一次投递：|unknown-00/);
+  assert.match(f.prompts[0], /25 条投递结果未确认/);
+  message(f.m, 2, "继续聊天");
+  await f.runtime.wake("agent-0", scope);
+  assert.doesNotMatch(f.prompts[1], /投递结果未确认/);
   const ctx = context(f.runtime);
   const first = await f.runtime.callTool(ctx, "qq_delivery_status", {});
   assert.equal(first.total, 25);

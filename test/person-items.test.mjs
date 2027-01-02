@@ -345,6 +345,26 @@ test("open items reach a chat when the person comes up, once per revision, bound
       "一起给反派起了外号",
     ],
   );
+
+  // Closing an already-shown item keeps the field legend alongside the update note.
+  const closedAt = said(m, "结局不用查了");
+  m.identity.savePersonItem(
+    {
+      id: promise.id,
+      personId: "30000",
+      status: "dropped",
+      outcome: "他说不用查了",
+      evidence: [closedAt.id],
+      expectedRevision: 2,
+    },
+    { writtenIn: scope, now: now() + 10 },
+  );
+  await f.runtime.wake("agent-0", scope);
+  const updatePart = prompts[6]
+    .split("\n\n")
+    .find((p) => p.startsWith("相处记录有更新（"));
+  assert.ok(updatePart);
+  assert.match(updatePart, /boundary 照着调整/);
 });
 
 test("free time lists promises still owed, the longest waiting first", async (t) => {

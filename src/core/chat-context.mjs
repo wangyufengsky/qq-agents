@@ -228,71 +228,73 @@ export function chatHandoff(
 
 export function subjectHandoff(handoff) {
   if (!handoff) return null;
-  const result = {};
-  if (handoff.subjectState)
+  const {
+    deliveries: _deliveries,
+    notes: _notes,
+    notesOverflow: _notesOverflow,
+    notice: _notice,
+    processedThroughSeq: _processedThroughSeq,
+    seenThroughSeq: _seenThroughSeq,
+    conversation: _conversation,
+    subjectState,
+    continuity,
+    recentContacts,
+    ...rest
+  } = handoff;
+  const result = { ...rest };
+  if (subjectState)
     result.subjectState = {
-      contactsLast24h: handoff.subjectState.contactsLast24h,
-      ...(handoff.subjectState.lastContactAt !== undefined && {
-        lastContactAt: handoff.subjectState.lastContactAt,
+      contactsLast24h: subjectState.contactsLast24h,
+      ...(subjectState.lastContactAt !== undefined && {
+        lastContactAt: subjectState.lastContactAt,
       }),
-      ...(handoff.subjectState.nextCheckAt !== undefined && {
-        nextCheckAt: handoff.subjectState.nextCheckAt,
+      ...(subjectState.nextCheckAt !== undefined && {
+        nextCheckAt: subjectState.nextCheckAt,
       }),
     };
-  if (handoff.continuity?.sources?.length) {
-    const sources = handoff.continuity.sources.map((s) => ({
-      id: s.id,
-      available: s.available,
-      ...(s.corrections?.length ? { corrections: s.corrections } : {}),
-      ...(s.recalled ? { recalled: s.recalled } : {}),
-      ...(s.recallNotice ? { recallNotice: s.recallNotice } : {}),
-      kind: s.kind,
-      epistemic: s.epistemic,
-      ...(s.platform ? { platform: s.platform } : {}),
-      ...(s.key ? { key: s.key } : {}),
-      ...(s.readingScope ? { readingScope: s.readingScope } : {}),
-      ...(s.coverage ? { coverage: s.coverage } : {}),
-      ...(s.excerpt !== undefined ? { excerpt: s.excerpt.slice(0, 200) } : {}),
-      ...(s.excerptTruncated || (s.excerpt?.length || 0) > 200
-        ? { excerptTruncated: true }
-        : {}),
-      ...(s.sourceMayBeTruncated ? { sourceMayBeTruncated: true } : {}),
-      ...(s.protectedPeerQzoneTargets?.length
-        ? {
-            protectedPeerQzoneTargets: s.protectedPeerQzoneTargets,
-            notice: s.notice || PEER_QZONE_NOTICE,
-          }
-        : {}),
-      ...(s.continuation ? { continuation: s.continuation } : {}),
-    }));
-    const hasPeerQzone = sources.some(
-      (s) => s.protectedPeerQzoneTargets?.length,
-    );
+  if (continuity?.sources?.length) {
+    const { maxExcerptChars: _maxExcerptChars, ...continuityRest } = continuity;
+    const sources = continuity.sources.map(({ excerpt, ...s }) => {
+      if (excerpt === undefined) return s;
+      const chars = Array.from(excerpt);
+      const truncated = chars.length > 200;
+      return {
+        ...s,
+        excerpt: truncated ? chars.slice(0, 200).join("") : excerpt,
+        ...(s.excerptTruncated || truncated ? { excerptTruncated: true } : {}),
+      };
+    });
     result.continuity = {
+      ...continuityRest,
       sources,
       notice: [
-        "其他来源摘录最多 200 字，完整内容按 continuation 回查。",
-        hasPeerQzone ? PEER_QZONE_NOTICE : "",
+        continuity.notice,
+        "本视图每条摘录最多 200 字，完整内容按 continuation 回查。",
       ]
         .filter(Boolean)
         .join(" "),
     };
   }
-  if (handoff.intents?.length) result.intents = handoff.intents;
-  if (handoff.intentsOverflow) {
-    result.intentsOverflow = handoff.intentsOverflow;
-    result.intentsContinuation = handoff.intentsContinuation;
-  }
-  if (handoff.recentContacts?.length)
-    result.recentContacts = handoff.recentContacts.slice(0, 8).map((i) => ({
+  if (recentContacts?.length) {
+    result.recentContacts = recentContacts.slice(0, 8).map((i) => ({
       ...i,
       ...(i.history ? { history: i.history.slice(-2) } : {}),
     }));
-  if (handoff.scheduled?.length) result.scheduled = handoff.scheduled;
+    if (recentContacts.length > 8)
+      result.recentContactsOmitted = recentContacts.length - 8;
+    result.contactHistoryNotice = [
+      rest.contactHistoryNotice,
+      "本视图只列前 8 项、每项最近 2 条进展，其余用 intent_list 回查。",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  } else if ("contactHistoryNotice" in result) {
+    delete result.contactHistoryNotice;
+  }
   return Object.keys(result).length ? result : null;
 }
 
-export function chatStatus(runtime, ctx, history, _handoff, compact = false) {
+export function chatStatus(runtime, ctx, history, handoff, compact = false) {
   const memory = runtime.memory.bind(ctx.agentId),
     state = memory.state(ctx.conversation);
   const lines = [
@@ -314,13 +316,24 @@ export function chatStatus(runtime, ctx, history, _handoff, compact = false) {
     lines.push(
       `还有未展示的消息：${JSON.stringify({ tool: "conversation_read", afterSeq: history.nextAfterSeq })}`,
     );
+  if (handoff && ctx.allowedTools?.includes("qq_delivery_status")) {
+    const unresolved = memory.db
+      .prepare(
+        "SELECT count(*) AS n FROM deliveries WHERE agent_id=? AND conversation=? AND status IN ('pending','unknown')",
+      )
+      .get(ctx.agentId, ctx.conversation).n;
+    if (unresolved > 0)
+      lines.push(
+        `本聊天有 ${unresolved} 条投递结果未确认（pending/unknown），可能已部分送达；发送相近内容前先用 qq_delivery_status 核对，不换 requestId 重发。`,
+      );
+  }
   return lines;
 }
 
 export function chatFloor(floor, compact, focusId) {
   if (!floor) return "";
   if (!compact)
-    return `群聊现场（按 @ 与引用推断，仅供参考）：${JSON.stringify(floor)}`;
+    return `群聊现场（按 @ 与引用推断，仅供参考，拿不准以消息本身为准；toYou 是对你说的，betweenOthers 是别人之间的对话，answeredByOthers 是已有人接的问题，${floor.recent ? `recent 是最近 ${floor.recent.of} 条里你说了几条，` : ""}说得多就少说）：${JSON.stringify(floor)}`;
   const { toYou = [], betweenOthers, answeredByOthers, recent } = floor;
   const others = toYou.filter((id) => id !== focusId);
   if (

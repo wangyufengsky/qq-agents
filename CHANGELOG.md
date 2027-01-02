@@ -6,12 +6,12 @@
 
 ## 未发布
 
-### 精简新会话开场、每轮增量与稳定层提示（[#660](https://github.com/wangyufengsky/qq-agents/pull/660)）
+### 精简新会话开场、每轮增量与稳定层提示（[#660](https://github.com/wangyufengsky/qq-agents/pull/660)、[#661](https://github.com/wangyufengsky/qq-agents/pull/661)）
 
-- 移除开场提示中的 `待核对投递` / `最近一次投递` 注入（保留 `qq_delivery_status` 按需查询）；每轮 `本聊天待处理草稿` 仅列出仍包含 `unsubmitted` 或 `pending` 条目的草稿，避免历史 `unknown` 旧账反复占用上下文。
+- 移除开场提示中的投递流水与 `最近一次投递` 注入，新会话仅在存在未决（`pending`/`unknown`）投递时提示数量并引导按需用 `qq_delivery_status` 核对；每轮 `本聊天待处理草稿` 仅列出仍包含 `unsubmitted` 或 `pending` 条目的草稿，避免历史 `unknown` 旧账反复占用上下文。
 - 聊天启用 `conversation_read` 时不再每轮注入最多 30 条 `processingPending` 清单；有旧输入缺口时统一提示按 `readGap` 续页。
-- `turnEnvironmentForTurn` 对 `当前同伴配置` 与 `当前聊天策略` 按会话状态去重（新会话及变化时发出，未提交回合自动回滚），时间合并为单行，并移除与工具定义重复的每轮样板说明。
-- 新增 `subjectHandoff()` 精简 `@subject` 新会话交接（保留完整 `session_history` 归档），同时压缩 `elsewhereLine`、`chatFloor`、`subjectMaterials` 与常规场景 `stableInstructions` 中的重复教学文案。本次稳定层变化会让既有模型会话在下一轮自然回合按契约优雅交接一次；无需修改配置或迁移数据库，已有记忆、日记、人物卡和 Self 全部保留。
+- `turnEnvironmentForTurn` 对 `当前同伴配置` 与 `当前聊天策略`（含同伴私聊策略）按会话状态去重（新会话及变化时发出，非群非同伴私聊清空 `chatPolicyShown`，未提交回合自动回滚），时间合并为单行，并移除与工具定义重复的每轮样板说明。
+- 新增排除式 `subjectHandoff()` 精简 `@subject` 新会话交接（保留完整 `session_history` 归档及未知新增字段，来源摘录按码点截断至 200 字，保留原提示并标明 `recentContactsOmitted` 与回查入口），修复 `elsewhereLine` 的世界提示分隔符，补齐相处记录更新分支的字段说明与群聊现场字段说明，恢复自主联网"不以缺少搜索命令拒答"与"检索失败或无结果不能推断为尚未公布"两条约束以及群聊"最近说得多就少说"提醒，同时压缩 `subjectMaterials` 与常规场景 `stableInstructions` 中的重复教学文案。本次稳定层再次变化会让既有模型会话在下一轮自然回合按契约优雅交接一次；无需修改配置或迁移数据库，已有记忆、日记、人物卡和 Self 全部保留。
 
 ### 取消未决投递对新消息的拦截（[#659](https://github.com/wangyufengsky/qq-agents/pull/659)）
 

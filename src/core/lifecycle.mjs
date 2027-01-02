@@ -1021,6 +1021,8 @@ export class ContextLifecycle {
                 ),
               ),
           });
+    const betweenLegend =
+      "boundary 照着调整；promise 交代后用 person_item 关掉；shared 合适时自然接回；fromPrivate 留意场合";
     const details = [
       activities.length
         ? `共同活动（继续时先用 projects 读原稿，轮到对方时等待真实来信）：${JSON.stringify(activities)}`
@@ -1037,7 +1039,7 @@ export class ContextLifecycle {
         : "",
       elsewhereLine(elsewhere),
       between?.items.length
-        ? `${between.items.some((x) => x.status) ? "相处记录有更新（done 已办完，dropped 已取消）：" : "相处记录（boundary 照着调整；promise 交代后用 person_item 关掉；shared 合适时自然接回；fromPrivate 留意场合）："}${JSON.stringify({ items: between.items, ...(Object.keys(between.more).length ? { more: between.more } : {}) })}`
+        ? `${between.items.some((x) => x.status) ? `相处记录有更新（done 已办完，dropped 已取消；${betweenLegend}）：` : `相处记录（${betweenLegend}）：`}${JSON.stringify({ items: between.items, ...(Object.keys(between.more).length ? { more: between.more } : {}) })}`
         : "",
     ];
     const projectedHandoff =
@@ -1140,9 +1142,7 @@ export class ContextLifecycle {
           : {}),
       ...(schedule ? { scheduleShown: schedule.shown } : {}),
       peersShown: env.peersShown,
-      ...(env.chatPolicyShown !== null
-        ? { chatPolicyShown: env.chatPolicyShown }
-        : {}),
+      chatPolicyShown: env.chatPolicyShown,
       moodShown: mood.shown,
       lifecycle: {
         ...s.lifecycle,

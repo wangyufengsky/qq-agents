@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fixture, config, context } from "./helpers.mjs";
 import { groupRecallLine } from "../src/core/group-recall.mjs";
 import { sourceHandoff } from "../src/core/context-handoff.mjs";
+import { subjectHandoff } from "../src/core/chat-context.mjs";
 
 const scope = "group:20000";
 const event = (m, n, body) =>
@@ -246,4 +247,66 @@ test("a partial replay does not replace a relationship quote or its corrections"
     const projection = JSON.parse(line.split("）：")[1]);
     assert.deepEqual(projection.optional, [quote]);
   }
+});
+
+test("subjectHandoff drops duplicates, keeps unknown future fields, slices code points, and marks omissions", () => {
+  const emojiExcerpt = "a".repeat(199) + "😀" + "b".repeat(100);
+  const recentContacts = Array.from({ length: 10 }, (_, idx) => ({
+    id: `contact-${idx}`,
+    history: [
+      { status: "queued" },
+      { status: "awaiting-response" },
+      { status: "completed" },
+    ],
+  }));
+  const projected = subjectHandoff({
+    conversation: "@subject",
+    processedThroughSeq: 10,
+    seenThroughSeq: 12,
+    notes: [{ id: "n1" }],
+    notesOverflow: 1,
+    notice: "note notice",
+    deliveries: [{ request_id: "d1" }],
+    subjectState: {
+      activityCursor: 5,
+      contactsLast24h: 2,
+      lastContactAt: 1000,
+      policy: { enabled: true },
+    },
+    continuity: {
+      bounded: true,
+      maxExcerptChars: 12000,
+      notice: "原有说明。",
+      sources: [
+        {
+          id: "src-1",
+          kind: "message.received",
+          excerpt: emojiExcerpt,
+          continuation: { tool: "memory_read", id: "src-1", offset: 0 },
+        },
+      ],
+      continuation: { tool: "conversation_read", afterSeq: 0 },
+    },
+    recentContacts,
+    contactHistoryNotice: "最近联系结果最多 20 项。",
+    futureField: 1,
+  });
+  assert.equal(projected.futureField, 1);
+  assert.equal(projected.deliveries, undefined);
+  assert.equal(projected.notes, undefined);
+  assert.equal(projected.subjectState.policy, undefined);
+  assert.equal(projected.subjectState.activityCursor, undefined);
+  assert.equal(projected.subjectState.contactsLast24h, 2);
+  assert.equal(projected.recentContacts.length, 8);
+  assert.equal(projected.recentContactsOmitted, 2);
+  for (const c of projected.recentContacts) assert.equal(c.history.length, 2);
+  assert.match(projected.contactHistoryNotice, /intent_list/);
+  const [src] = projected.continuity.sources;
+  assert.equal(Array.from(src.excerpt).length, 200);
+  assert.equal(Array.from(src.excerpt).at(-1), "😀");
+  assert.equal(src.excerptTruncated, true);
+  assert.equal(projected.continuity.maxExcerptChars, undefined);
+  assert.equal(projected.continuity.bounded, true);
+  assert.match(projected.continuity.notice, /原有说明。/);
+  assert.match(projected.continuity.notice, /最多 200 字/);
 });
