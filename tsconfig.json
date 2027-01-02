@@ -237,6 +237,8 @@
     "src/core/outbound-policy.mjs",
     "src/core/delivery.mjs",
     "src/tools/qq-drafts.mjs",
-    "src/core/config.mjs"
+    "src/core/config.mjs",
+    "src/server.mjs",
+    "src/server/*.mjs"
   ]
 }
