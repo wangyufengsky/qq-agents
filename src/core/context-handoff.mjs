@@ -1,3 +1,4 @@
+// @ts-check
 import { chatText } from "../memory/chat-word-mask.mjs";
 import { qqFaces } from "../transport/qq-faces.mjs";
 import {
@@ -6,6 +7,7 @@ import {
 } from "./peer-qzone-protection.mjs";
 // Retain source handles automatically, independently of optional model-written notes.
 // A bounded excerpt is orientation, never an acknowledgement or a new evidence root.
+/** @param {any} memory @param {string} conversation @param {any} state */
 function retainedSources(memory, conversation, state) {
   if (state.continuity) return state.continuity;
   const legacy = memory.db
@@ -14,9 +16,13 @@ function retainedSources(memory, conversation, state) {
     )
     .all(memory.agentId, conversation, state.readThroughSeq || 0)
     .reverse();
-  return { anchors: [], recent: legacy.map((row) => row.id) };
+  return {
+    anchors: [],
+    recent: legacy.map((/** @type {any} */ row) => row.id),
+  };
 }
 
+/** @param {any} memory @param {string} conversation @param {any[]} items */
 export function rememberSources(memory, conversation, items) {
   const state = memory.state(conversation),
     old = retainedSources(memory, conversation, state),
@@ -35,13 +41,14 @@ export function rememberSources(memory, conversation, items) {
   const incoming = rows.map((row) => row.id);
   const recent = [
     ...new Set([
-      ...old.recent.filter((id) => !incoming.includes(id)),
+      ...old.recent.filter((/** @type {any} */ id) => !incoming.includes(id)),
       ...incoming,
     ]),
   ].slice(-12);
   memory.setState(conversation, { ...state, continuity: { anchors, recent } });
 }
 
+/** @param {any} memory @param {string} conversation */
 export function sourceHandoff(memory, conversation) {
   const state = memory.state(conversation);
   // Initialize before new observations can suppress the legacy fallback.

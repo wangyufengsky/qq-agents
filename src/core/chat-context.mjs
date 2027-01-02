@@ -1,3 +1,4 @@
+// @ts-check
 export {
   cognitionContext,
   commitCognitionContext,
@@ -5,6 +6,11 @@ export {
 import { PEER_QZONE_NOTICE } from "./peer-qzone-protection.mjs";
 
 // A model-facing projection. The full handoff and delivery ledger remain intact.
+/**
+ * @param {any} memory
+ * @param {string} conversation
+ * @param {{ offset?: number, limit?: number, unresolvedOnly?: boolean }} [options]
+ */
 export function deliveryPage(
   memory,
   conversation,
@@ -55,6 +61,7 @@ export function deliveryPage(
   };
 }
 
+/** @param {any[]} items */
 export function compactOpeningRecords(items) {
   const confirmed = new Set(
     items
@@ -70,11 +77,12 @@ export function compactOpeningRecords(items) {
   );
 }
 
+/** @param {any} history @param {((entry: any) => boolean) | undefined} [correctionAllowed] */
 export function chatHistory(history, correctionAllowed) {
   return {
     ...history,
     source: undefined,
-    items: history.items.map((row) => {
+    items: history.items.map((/** @type {any} */ row) => {
       const keys = [
         "id",
         "seq",
@@ -120,15 +128,17 @@ export function chatHistory(history, correctionAllowed) {
 }
 
 // Keep revision tracking in personCardsForTurn and the turn log, not the opening.
+/** @param {any[]} cards */
 export function chatPersonCards(cards) {
   return cards.map(
     ({ revision: _revision, updatedAt: _updatedAt, ...card }) => card,
   );
 }
 
+/** @param {any} note @param {((entry: any) => boolean) | undefined} [correctionAllowed] */
 function chatNote(note, correctionAllowed) {
   const unavailable = (note.sources || []).filter(
-    (source) => !source.available,
+    (/** @type {any} */ source) => !source.available,
   ).length;
   return {
     body: note.body,
@@ -146,16 +156,21 @@ function chatNote(note, correctionAllowed) {
   };
 }
 
+/**
+ * @param {any} handoff
+ * @param {{ replay?: boolean, correctionAllowed?: (entry: any) => boolean }} [options]
+ */
 export function chatHandoff(
   handoff,
   { replay = false, correctionAllowed } = {},
 ) {
   if (!handoff) return null;
+  /** @type {Record<string, any>} */
   const result = {};
   const sources = replay
     ? handoff.continuity.sources
         .filter(
-          (s) =>
+          (/** @type {any} */ s) =>
             ![
               "message.received",
               "message.sent",
@@ -163,7 +178,7 @@ export function chatHandoff(
               "legacy.message-observation",
             ].includes(s.kind),
         )
-        .map((s) => ({
+        .map((/** @type {any} */ s) => ({
           id: s.id,
           available: s.available,
           corrections: correctionAllowed
@@ -190,7 +205,9 @@ export function chatHandoff(
           continuation: s.continuation,
         }))
     : handoff.continuity.sources;
-  const hasPeerQzone = sources.some((s) => s.protectedPeerQzoneTargets?.length);
+  const hasPeerQzone = sources.some(
+    (/** @type {any} */ s) => s.protectedPeerQzoneTargets?.length,
+  );
   if (sources.length)
     result.continuity = replay
       ? {
@@ -204,7 +221,7 @@ export function chatHandoff(
         }
       : handoff.continuity;
   if (handoff.notes?.length) {
-    result.notes = handoff.notes.map((note) =>
+    result.notes = handoff.notes.map((/** @type {any} */ note) =>
       chatNote(note, correctionAllowed),
     );
     result.notesNotice =
@@ -226,6 +243,7 @@ export function chatHandoff(
   return result;
 }
 
+/** @param {any} handoff */
 export function subjectHandoff(handoff) {
   if (!handoff) return null;
   const {
@@ -254,16 +272,20 @@ export function subjectHandoff(handoff) {
     };
   if (continuity?.sources?.length) {
     const { maxExcerptChars: _maxExcerptChars, ...continuityRest } = continuity;
-    const sources = continuity.sources.map(({ excerpt, ...s }) => {
-      if (excerpt === undefined) return s;
-      const chars = Array.from(excerpt);
-      const truncated = chars.length > 200;
-      return {
-        ...s,
-        excerpt: truncated ? chars.slice(0, 200).join("") : excerpt,
-        ...(s.excerptTruncated || truncated ? { excerptTruncated: true } : {}),
-      };
-    });
+    const sources = continuity.sources.map(
+      (/** @type {any} */ { excerpt, ...s }) => {
+        if (excerpt === undefined) return s;
+        const chars = Array.from(excerpt);
+        const truncated = chars.length > 200;
+        return {
+          ...s,
+          excerpt: truncated ? chars.slice(0, 200).join("") : excerpt,
+          ...(s.excerptTruncated || truncated
+            ? { excerptTruncated: true }
+            : {}),
+        };
+      },
+    );
     result.continuity = {
       ...continuityRest,
       sources,
@@ -276,10 +298,12 @@ export function subjectHandoff(handoff) {
     };
   }
   if (recentContacts?.length) {
-    result.recentContacts = recentContacts.slice(0, 8).map((i) => ({
-      ...i,
-      ...(i.history ? { history: i.history.slice(-2) } : {}),
-    }));
+    result.recentContacts = recentContacts
+      .slice(0, 8)
+      .map((/** @type {any} */ i) => ({
+        ...i,
+        ...(i.history ? { history: i.history.slice(-2) } : {}),
+      }));
     if (recentContacts.length > 8)
       result.recentContactsOmitted = recentContacts.length - 8;
     result.contactHistoryNotice = [
@@ -294,6 +318,13 @@ export function subjectHandoff(handoff) {
   return Object.keys(result).length ? result : null;
 }
 
+/**
+ * @param {any} runtime
+ * @param {any} ctx
+ * @param {any} history
+ * @param {any} handoff
+ * @param {boolean} [compact]
+ */
 export function chatStatus(runtime, ctx, history, handoff, compact = false) {
   const memory = runtime.memory.bind(ctx.agentId),
     state = memory.state(ctx.conversation);
@@ -306,11 +337,11 @@ export function chatStatus(runtime, ctx, history, handoff, compact = false) {
   )
     lines.push("旧输入有缺口，按 readGap 调用 conversation_read 续页。");
   const incomplete = history.items.filter(
-    (x) => x.bodyTruncated || x.summaryOmitted,
+    (/** @type {any} */ x) => x.bodyTruncated || x.summaryOmitted,
   );
   if (incomplete.length && !compact)
     lines.push(
-      `未完整读取（先按入口续读，不能当作已读全文）：${JSON.stringify(incomplete.map(({ id, seq }) => ({ id, seq, continuation: { tool: "memory_read", id, offset: 0 } })))}`,
+      `未完整读取（先按入口续读，不能当作已读全文）：${JSON.stringify(incomplete.map((/** @type {any} */ { id, seq }) => ({ id, seq, continuation: { tool: "memory_read", id, offset: 0 } })))}`,
     );
   if (history.truncated)
     lines.push(
@@ -330,12 +361,13 @@ export function chatStatus(runtime, ctx, history, handoff, compact = false) {
   return lines;
 }
 
+/** @param {any} floor @param {boolean} [compact] @param {string} [focusId] */
 export function chatFloor(floor, compact, focusId) {
   if (!floor) return "";
   if (!compact)
     return `群聊现场（按 @ 与引用推断，仅供参考，拿不准以消息本身为准；toYou 是对你说的，betweenOthers 是别人之间的对话，answeredByOthers 是已有人接的问题，${floor.recent ? `recent 是最近 ${floor.recent.of} 条里你说了几条，` : ""}说得多就少说）：${JSON.stringify(floor)}`;
   const { toYou = [], betweenOthers, answeredByOthers, recent } = floor;
-  const others = toYou.filter((id) => id !== focusId);
+  const others = toYou.filter((/** @type {any} */ id) => id !== focusId);
   if (
     focusId &&
     !others.length &&
@@ -351,6 +383,7 @@ export function chatFloor(floor, compact, focusId) {
   })}`;
 }
 
+/** @param {any[]} reasons @param {number | undefined} [focusSeq] */
 export function wakeBackground(reasons, focusSeq) {
   const scheduled = reasons.filter(
     (r) => r.reason === "scheduled" && r.taskRunId,

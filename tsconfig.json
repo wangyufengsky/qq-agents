@@ -4,7 +4,7 @@
     "checkJs": false,
     "noEmit": true,
     "strict": true,
-    "target": "ES2023",
+    "target": "ES2024",
     "module": "NodeNext",
     "types": ["node"],
     "skipLibCheck": true
@@ -227,6 +227,16 @@
     "src/core/message-images.mjs",
     "src/dream/*.mjs",
     "src/tools/dream.mjs",
-    "src/multimodal/contract.mjs"
+    "src/multimodal/contract.mjs",
+    "src/core/prompts.mjs",
+    "src/core/chat-context.mjs",
+    "src/core/chat-recall.mjs",
+    "src/core/context-handoff.mjs",
+    "src/core/subject-materials.mjs",
+    "src/core/send-budget.mjs",
+    "src/core/outbound-policy.mjs",
+    "src/core/delivery.mjs",
+    "src/tools/qq-drafts.mjs",
+    "src/core/config.mjs"
   ]
 }

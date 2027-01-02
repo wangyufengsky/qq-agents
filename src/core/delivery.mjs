@@ -1,3 +1,4 @@
+// @ts-check
 import {
   contextCognitions,
   recordCognitionContext,
@@ -37,6 +38,7 @@ import {
 // addresses (the one at-mentioned, else the private peer) and the mood then in
 // effect. References only, so a later look can tell a wrong address or tone
 // from a card or mood that was itself wrong.
+/** @param {any} mem @param {string} conversation @param {any} atUserId @param {number} now */
 function sendBasis(mem, conversation, atUserId, now) {
   const personId = atUserId
     ? String(atUserId)
@@ -59,6 +61,7 @@ function sendBasis(mem, conversation, atUserId, now) {
 
 // Serializes deliveries per connection, and commits budget, outbox and receipts.
 export class DeliveryService {
+  /** @param {any} runtime */
   constructor(runtime) {
     this.runtime = runtime;
     this.chains = new Map();
@@ -66,6 +69,11 @@ export class DeliveryService {
     this.conversations = new Map();
     this.reconciled = new Set();
   }
+  /**
+   * @param {any} ctx
+   * @param {any} messageInput
+   * @param {{ archiveBody?: string, submission?: any, replyEventId?: string }} [options]
+   */
   async send(
     ctx,
     {
@@ -103,6 +111,7 @@ export class DeliveryService {
       !mem.delivery(requestId)
     )
       checkTone(ctx, a, requestId, text);
+    /** @type {any[]} */
     const segments = [];
     const connection = runtime.connection(a.connectionId),
       namespace = connection.messageIdNamespace || "onebot",
@@ -125,7 +134,7 @@ export class DeliveryService {
               scope.connectionId,
               scope.conversation,
             )
-        : resolveMessage(mem.db, scope, replyTo);
+        : resolveMessage(mem.db, /** @type {any} */ (scope), replyTo);
       if (!own) throw Error("UNKNOWN_REPLY_TARGET");
       replyTo = gatewayMessageId(
         mem.db,
@@ -176,9 +185,11 @@ export class DeliveryService {
           ? {}
           : sendBasis(mem, ctx.conversation, atUserId, runtime.now())),
       },
-      send: (transport) => transport.send(ctx.conversation, segments),
+      send: (/** @type {any} */ transport) =>
+        transport.send(ctx.conversation, segments),
     });
   }
+  /** @param {any} ctx @param {any} operation */
   async deliver(ctx, operation) {
     const runtime = this.runtime;
     const a = runtime.assertActive(ctx);
@@ -243,6 +254,7 @@ export class DeliveryService {
         this.conversations.delete(key);
     }
   }
+  /** @param {any} ctx @param {any} operation @param {any} checked */
   review(ctx, operation, checked) {
     if (
       ctx.internalDelivery ||
@@ -266,6 +278,7 @@ export class DeliveryService {
       operation.inputReview,
     );
   }
+  /** @param {any} ctx @param {any} operation */
   async enqueue(ctx, operation) {
     const capture =
       operation.timingIndex === undefined
@@ -326,7 +339,9 @@ export class DeliveryService {
     );
     // Keep the conversation and drain promises until verification finishes.
     // Other chats may use the connection once the gateway owns the message.
-    const slot = Promise.withResolvers();
+    const slot = /** @type {PromiseWithResolvers<void>} */ (
+      Promise.withResolvers()
+    );
     this.queues.set(a.connectionId, slot.promise);
     const release = () => {
       if (this.queues.get(a.connectionId) === slot.promise)
@@ -340,6 +355,12 @@ export class DeliveryService {
       release();
     }
   }
+  /**
+   * @param {any} ctx
+   * @param {any} operation
+   * @param {{ beforeQueue?: boolean }} [options]
+   * @returns {any}
+   */
   checkDelivery(
     ctx,
     {
@@ -426,6 +447,7 @@ export class DeliveryService {
     }
     return { a, mem, proactive, requestId, contactFreeAction };
   }
+  /** @param {any} ctx @param {any} operation @param {any} checked */
   checkSendPolicy(ctx, operation, { a, mem, proactive }) {
     const { actionBudget, validate } = operation;
     const runtime = this.runtime;
@@ -475,13 +497,14 @@ export class DeliveryService {
     if (!transport?.connected) throw Error("QQ_NOT_CONNECTED");
     return { state, now, batchUsed, transport };
   }
+  /** @param {any} ctx @param {any} operation @param {() => void} release */
   async deliverNow(ctx, operation, release) {
     const runtime = this.runtime;
     const capture =
       operation.timingIndex === undefined ? undefined : runtime.messageTiming;
     const mark =
       capture &&
-      ((phase) =>
+      ((/** @type {string} */ phase) =>
         capture.markDelivery(
           ctx.messageTimingId,
           operation.timingIndex,
@@ -532,6 +555,7 @@ export class DeliveryService {
     const connectionId = a.connectionId;
     const connection = runtime.connection(connectionId);
     const messageNamespace = connection.messageIdNamespace || "onebot";
+    /** @type {any} */
     const event = {
       connectionId,
       conversation: ctx.conversation,
@@ -549,7 +573,10 @@ export class DeliveryService {
       },
     };
     const reservedEpoch = ctx.inputEpoch;
-    let inputReview, submitted;
+    /** @type {any} */
+    let inputReview;
+    /** @type {any} */
+    let submitted;
     mem.store.transaction(() => {
       const sendTimes = reserveSendBudget(
         mem,
@@ -647,7 +674,9 @@ export class DeliveryService {
       throw e;
     }
     let acknowledged = false,
+      /** @type {any} */
       provisional,
+      /** @type {any} */
       mismatch;
     try {
       mark?.("submitted");
@@ -681,6 +710,7 @@ export class DeliveryService {
       }
       if (receipt.gatewayTime) event.payload.gatewayTime = receipt.gatewayTime;
       acknowledged = true;
+      /** @param {any} error */
       const reportAuditFailure = (error) =>
         runtime.diagnostics.report(
           Error("DELIVERY_CONFIRMED_AUDIT_FAILED", { cause: error }),
@@ -710,7 +740,7 @@ export class DeliveryService {
         confirmation,
         runtime.drafts,
       );
-      let reviewed = [],
+      let /** @type {any[]} */ reviewed = [],
         reviewRecorded = true;
       try {
         reviewed = mem.projectConfirmedDeliveryReview(requestId);
@@ -804,14 +834,15 @@ export class DeliveryService {
       };
     } catch (e) {
       // A gateway timeout is not a refusal: QQ may still deliver the message.
-      const status = provisional ? "unknown" : deliveryOutcome(e);
+      const err = /** @type {any} */ (e);
+      const status = provisional ? "unknown" : deliveryOutcome(err);
       const reason =
         mismatch?.reason ??
         ((status === "failed"
           ? ["PACKET_BACKEND_DISABLED", "PACKET_BACKEND_UNAVAILABLE"]
           : ["GATEWAY_TIMEOUT"]
-        ).includes(e.reason)
-          ? e.reason
+        ).includes(err.reason)
+          ? err.reason
           : undefined);
       // A later audit failure must never downgrade an already-confirmed receipt.
       if (acknowledged)
@@ -844,7 +875,7 @@ export class DeliveryService {
         runtime.deliveryRecovery.checkInBackground(draftScope(runtime, ctx));
       if (
         status === "failed" &&
-        e.reason === "ACTION_UNSUPPORTED" &&
+        err.reason === "ACTION_UNSUPPORTED" &&
         actionBudget?.kind === "recall"
       )
         throw Error("RECALL_UNSUPPORTED", { cause: e });

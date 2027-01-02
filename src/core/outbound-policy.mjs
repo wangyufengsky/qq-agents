@@ -1,3 +1,4 @@
+// @ts-check
 import { groupCognitionReferences } from "../dream/library.mjs";
 import { parseSocialMarker } from "./social-protection.mjs";
 import { restrictedSources } from "./protected-mind.mjs";
@@ -9,7 +10,9 @@ import { isGroupConversation } from "../home/desktop-archive.mjs";
 import { DESKTOP_BROWSER_CONTROL } from "../tools/names.mjs";
 import { WORLD } from "./world-scope.mjs";
 
+/** @param {any} v */
 const stable = (v) => JSON.stringify(sort(v));
+/** @param {any} v @returns {any} */
 function sort(v) {
   if (Array.isArray(v)) return v.map(sort);
   return v && typeof v === "object"
@@ -20,11 +23,13 @@ function sort(v) {
       )
     : v;
 }
+/** @param {string} value */
 export function publicRequestUrl(value) {
   const u = publicUrl(value);
   u.hash = "";
   return u.href;
 }
+/** @param {any} runtime @param {any} ctx @param {string} id */
 export function sourceClass(runtime, ctx, id) {
   if (id.startsWith("@project-work:")) return "project-work";
   if (parseSocialMarker(id)) return "social-private";
@@ -95,6 +100,7 @@ export function sourceClass(runtime, ctx, id) {
 }
 // Only a verified story belonging to this role is an authored fiction receipt.
 // Unknown handles and the other records in the input keep their own policy.
+/** @param {any} runtime @param {any} ctx @param {string} id */
 export function ownedStoryReceipt(runtime, ctx, id) {
   return (
     id.startsWith("story:") &&
@@ -108,13 +114,14 @@ export function ownedStoryReceipt(runtime, ctx, id) {
   );
 }
 // Cache only within one authorization decision: sources and direct reads can change between calls.
+/** @param {any} runtime @param {any} ctx */
 export function groupCognitionCitationCheck(runtime, ctx) {
   const groups = new Map();
-  return (id) => {
+  return (/** @type {string} */ id) => {
     const refs = ctx.privateRead.cognitionCitations?.get(id);
     return (
       !!refs?.length &&
-      refs.every((ref) => {
+      refs.every((/** @type {any} */ ref) => {
         if (!groups.has(ref))
           groups.set(ref, groupCognitionReferences(runtime, ctx, ref));
         return groups.get(ref)?.has(id);
@@ -122,7 +129,9 @@ export function groupCognitionCitationCheck(runtime, ctx) {
     );
   };
 }
+/** @param {any} runtime @param {any} ctx */
 export function sourceCounts(runtime, ctx) {
+  /** @type {Record<string, number>} */
   const counts = {};
   for (const id of ctx.privateRead) {
     const type = sourceClass(runtime, ctx, id);
@@ -130,6 +139,7 @@ export function sourceCounts(runtime, ctx) {
   }
   return counts;
 }
+/** @param {any} runtime @param {any} ctx @param {any} request */
 export function assertCredentials(runtime, ctx, request) {
   const raw = stable(request);
   let decoded = raw;
@@ -154,7 +164,7 @@ export function assertCredentials(runtime, ctx, request) {
     )
   )
     throw Error("SENSITIVE_OUTPUT_BLOCKED");
-  const envs = runtime.config.connections.flatMap((c) => [
+  const envs = runtime.config.connections.flatMap((/** @type {any} */ c) => [
     c.tokenEnv,
     c.satori?.tokenEnv,
     ...Object.values(c.process?.env || {}),
@@ -185,6 +195,7 @@ export function assertCredentials(runtime, ctx, request) {
   for (const url of raw.match(/https?:\/\/[^\s"<>]+/g) || [])
     publicRequestUrl(url);
 }
+/** @param {any} runtime @param {any} ctx @param {string} tool */
 function publicUrlRequest(runtime, ctx, tool) {
   return (
     tool === "web_fetch" ||
@@ -196,6 +207,7 @@ function publicUrlRequest(runtime, ctx, tool) {
           runtime.worldResidents?.desktopCurrent?.(ctx) === true)))
   );
 }
+/** @param {any} request */
 function isReadOnlyPublicUrlRequest(request) {
   if (request.tool !== DESKTOP_BROWSER_CONTROL) return true;
   const args = request.args || {};
@@ -216,6 +228,13 @@ function isReadOnlyPublicUrlRequest(request) {
 }
 
 // Authority comes from a visible transport-authenticated human message, never a model flag.
+/**
+ * @param {any} runtime
+ * @param {any} ctx
+ * @param {any} request
+ * @param {any} [eventId]
+ * @param {((row: any, args: any) => boolean) | undefined} [matchesHumanInput]
+ */
 export function requestedByHuman(
   runtime,
   ctx,
@@ -248,7 +267,7 @@ export function requestedByHuman(
     tool === "app_comments"
   ) {
     const urls = text.match(/https?:\/\/[^\s<>"'，。！？、）]+/g) || [];
-    return urls.some((url) => {
+    return urls.some((/** @type {string} */ url) => {
       try {
         return publicRequestUrl(url) === publicRequestUrl(args.url);
       } catch {
@@ -257,6 +276,7 @@ export function requestedByHuman(
     });
   }
   if (!row) return false;
+  /** @type {Record<string, [string, string]>} */
   const platforms = {
     B站: ["bilibili", "hot"],
     哔哩哔哩: ["bilibili", "hot"],
@@ -312,6 +332,7 @@ export function requestedByHuman(
   }
   return false;
 }
+/** @param {any} runtime @param {any} ctx @param {any} request */
 function autonomouslyAllowed(runtime, ctx, request) {
   const agent = runtime.agent(ctx.agentId);
   if (agent.network?.autonomous !== true) return false;
@@ -335,14 +356,22 @@ function autonomouslyAllowed(runtime, ctx, request) {
   if (request.tool === "video_read" && ctx.conversation === "@subject")
     return agent.apps.enabled && agent.apps.platforms.includes("bilibili");
   if (request.tool !== "external_tool" || request.args.audioInput) return false;
-  const backend = runtime.config.backends.find((b) => b.id === agent.backendId);
+  const backend = runtime.config.backends.find(
+    (/** @type {any} */ b) => b.id === agent.backendId,
+  );
   return !!backend?.toolServers.some(
-    (server) =>
+    (/** @type {any} */ server) =>
       server.id === request.args.serverId &&
       server.allowedTools.includes(request.args.tool),
   );
 }
 
+/**
+ * @param {any} runtime
+ * @param {any} ctx
+ * @param {any} request
+ * @param {{ requestEventId?: any, fixed?: boolean, privateRepository?: string, matchesHumanInput?: (row: any, args: any) => boolean }} [options]
+ */
 export function authorizeExternal(
   runtime,
   ctx,
@@ -393,13 +422,15 @@ export function authorizeExternal(
   const configured =
     publicUrlRequest(runtime, ctx, request.tool) &&
     isReadOnlyPublicUrlRequest(request) &&
-    (runtime.agent(ctx.agentId).network?.publicUrls || []).some((url) => {
-      try {
-        return publicRequestUrl(url) === publicRequestUrl(request.args.url);
-      } catch {
-        return false;
-      }
-    });
+    (runtime.agent(ctx.agentId).network?.publicUrls || []).some(
+      (/** @type {string} */ url) => {
+        try {
+          return publicRequestUrl(url) === publicRequestUrl(request.args.url);
+        } catch {
+          return false;
+        }
+      },
+    );
   // Fixed reads have no model-controlled outbound text/URLs; only caller-owned provenance may set this flag.
   if (!githubRestricted && (fixed || requested || configured))
     return {
@@ -451,6 +482,7 @@ export function authorizeExternal(
   });
   throw Error("AUTONOMOUS_NETWORK_REQUIRED");
 }
+/** @param {any} ctx @param {string[]} ids @param {string} requestId */
 export function grantExternal(ctx, ids, requestId) {
   const pending = ctx.disclosureRequest;
   if (

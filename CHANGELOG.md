@@ -6,6 +6,12 @@
 
 ## 未发布
 
+### 为核心提示、聊天接续、投递、草稿与配置模块启用 TypeScript 静态检查
+
+- 为 `src/core/prompts.mjs`、`src/core/chat-context.mjs`、`src/core/chat-recall.mjs`、`src/core/context-handoff.mjs`、`src/core/subject-materials.mjs`、`src/core/send-budget.mjs`、`src/core/outbound-policy.mjs`、`src/core/delivery.mjs`、`src/tools/qq-drafts.mjs` 和 `src/core/config.mjs` 这 10 个核心链路模块补充 `// @ts-check` 与 JSDoc 类型标注，并纳入 `tsconfig.json` `include`。
+- 同步将 `tsconfig.json` 的 `target` 升至 `ES2024`（匹配 Node.js 24+ 内置的 `Promise.withResolvers()`），并修正 `src/core/draft-delivery.mjs` 中 `draftReviewBinding()` 的可选参数 JSDoc 标注。
+- 仅新增类型注释与检查配置，不改变任何运行时逻辑、配置、数据库结构或既有模型会话。
+
 ### 连续模式 `@subject` 空闲素材与补充块按会话增量去重（[#663](https://github.com/wangyufengsky/qq-agents/pull/663)）
 
 - 新增 `projectSubjectMaterials()`（`src/core/subject-materials.mjs`）：连续模式 `@subject` 会话在续轮仅发送实际发生变化的素材分区（`lastLogs` 仅发本会话未展示过的新日志，`openNotes` 与 `reach.targets` 对未变条目做 `{ unchanged: true }` 紧凑投影，`explore` 在配置未变且仅动态余量变化时输出紧凑字段，所有未变分区整块省略并标注 `unchangedOmitted: true`，分区结清变空时显式发送一次空值）；新模型会话与 `sessionMode="fresh"` 保持全量输出，来源污染追踪（`trackMindRecords` / `disclosureTaint`）与 `desktop_role_mail` 可引用来源不变。
