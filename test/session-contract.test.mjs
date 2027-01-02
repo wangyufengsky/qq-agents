@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { config, fixture } from "./helpers.mjs";
 import { CodexBackend } from "../src/backends/codex.mjs";
 import { DESKTOP_SCREEN_VIEW } from "../src/tools/names.mjs";
+import { toolSpecs } from "../src/tools/specs.mjs";
 import {
   acceptsSession,
+  configuredBackendSession,
   sessionSignature,
   sessionContract,
   legacySessionSignature,
@@ -332,5 +334,96 @@ test("CodexBackend acceptsSession keeps prose updates but hands off structural a
       adapter.acceptsSession(session, schemaExtended, previous),
       false,
     );
+  }
+});
+
+test("startup upgradeInstructions respects Codex structural handoff while upgrading dynamic-catalogue backends in place", (t) => {
+  const cfg = config(4);
+  cfg.backends = [
+    { ...cfg.backends[0], id: "codex-b", type: "codex" },
+    {
+      id: "oc2-b",
+      type: "opencode2",
+      label: "OpenCode 2",
+      model: "opencode-go/demo",
+    },
+    {
+      id: "agy-b",
+      type: "antigravity",
+      label: "Antigravity",
+      cliProtocol: "acp",
+      model: "gemini-demo",
+    },
+    {
+      id: "dsh-b",
+      type: "dsh",
+      label: "DSH CLI",
+      dshMode: "cli",
+      provider: "deepseek",
+      model: "dsh-demo",
+    },
+  ];
+  cfg.agents[0].backendId = "codex-b";
+  cfg.agents[1].backendId = "oc2-b";
+  cfg.agents[2].backendId = "agy-b";
+  cfg.agents[3].backendId = "dsh-b";
+  const f = fixture(t, { cfg });
+
+  const scope = "group:20000";
+  for (const agent of f.runtime.config.agents) {
+    const mem = f.store.bind(agent.id);
+    const self = mem.identity.initialize(agent, f.runtime.now());
+    const currentSpecs = toolSpecs(f.runtime.toolsFor(agent, scope));
+    // Simulate a pre-restart persisted session whose qq_mark_read lacked noReply
+    // and whose qq_draft oneOf lacked one action branch.
+    const oldSpecs = structuredClone(currentSpecs);
+    const markRead = oldSpecs.find((s) => s.name === "qq_mark_read");
+    delete markRead.inputSchema.properties.noReply;
+    const draftSpec = oldSpecs.find((s) => s.name === "qq_draft");
+    if (draftSpec?.inputSchema.oneOf?.length > 1)
+      draftSpec.inputSchema.oneOf.pop();
+
+    const backendCfg = f.runtime.config.backends.find(
+      (b) => b.id === agent.backendId,
+    );
+    const oldTarget = configuredBackendSession(backendCfg, oldSpecs);
+    const { instructionsHash } = f.runtime.contexts.instructionContract(
+      agent,
+      scope,
+      self,
+      oldSpecs.map((s) => s.name),
+    );
+    mem.setState(scope, {
+      loadedSelfVersion: self.version,
+      loadedInstructionsHash: instructionsHash,
+      session: {
+        id: `session-${agent.id}`,
+        backend: backendCfg.type,
+        signature: oldTarget.signature,
+      },
+      backendContract: sessionContract(oldTarget.backend, oldSpecs),
+    });
+
+    f.runtime.contexts.upgradeInstructions(agent, self);
+
+    const after = mem.state(scope);
+    const currentTarget = configuredBackendSession(backendCfg, currentSpecs);
+    if (backendCfg.type === "codex") {
+      assert.equal(
+        after.session.signature,
+        oldTarget.signature,
+        "Codex startup migration must preserve old signature so next turn hands off",
+      );
+    } else {
+      assert.equal(
+        after.session.signature,
+        currentTarget.signature,
+        "Dynamic-catalogue backend upgrades signature in place across restart",
+      );
+      assert.deepEqual(
+        after.backendContract,
+        sessionContract(currentTarget.backend, currentSpecs),
+      );
+    }
   }
 });

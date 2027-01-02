@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { canonical } from "../core/canonical-value.mjs";
+import { DESKTOP_SCREEN_VIEW } from "../tools/names.mjs";
 import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "./capabilities.mjs";
 export { canonical } from "../core/canonical-value.mjs";
 
@@ -411,6 +412,47 @@ export function acceptsSession(backend, session, tools, previous) {
             compatibleSchema(tool.inputSchema, next.tools[index].inputSchema),
         )))
   );
+}
+/** Resolve the static session protocol and compatibility check for a configured
+ * backend without instantiating its transport or child processes.
+ * @param {BackendConfig} config @param {ToolSpec[]} tools */
+export function configuredBackendSession(config, tools) {
+  const effective = effectiveBackendConfig(config);
+  const hasScreen =
+    effective.type === "codex" &&
+    tools.some(({ name }) => name === DESKTOP_SCREEN_VIEW);
+  const sessionProtocol =
+    effective.type === "antigravity"
+      ? (effective.cliProtocol ?? DEFAULT_ANTIGRAVITY_PROTOCOL) === "acp"
+        ? "antigravity-acp-v1"
+        : "antigravity-tools-v3"
+      : effective.type === "dsh" && effective.dshMode === "cli"
+        ? "dsh-acp-v1"
+        : effective.type === "opencode2" || effective.type === "claude"
+          ? "managed-acp-v1"
+          : hasScreen
+            ? "desktop-visual-v1"
+            : undefined;
+  const backend = { config: effective, sessionProtocol };
+  const signature = sessionSignature(backend, tools);
+  return {
+    backend,
+    signature,
+    accepts: (
+      /** @type {StoredSession | null | undefined} */ session,
+      /** @type {SessionContract | undefined} */ previous,
+    ) =>
+      hasScreen
+        ? session?.backend === "codex" && session.signature === signature
+        : acceptsSession(
+            backend,
+            session,
+            tools,
+            // Codex thread/resume keeps thread/start dynamicTools, so startup
+            // migration must not rewrite a structural schema diff in place.
+            effective.type === "codex" ? undefined : previous,
+          ),
+  };
 }
 /** @param {StoredSession | null | undefined} session @param {string} backend @param {string} signature */
 export function assertSession(session, backend, signature) {

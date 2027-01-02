@@ -9,7 +9,7 @@
 ### 向后兼容的工具 Schema 扩展保留既有模型会话（[#662](https://github.com/wangyufengsky/qq-agents/pull/662)）
 
 - 扩展 `src/backends/session-contract.mjs` 的 `compatibleSchema()`：在保留闭合对象可选字段新增的基础上，支持数组元素 schema 递归兼容、枚举选项追加（含 `const` 扩为 `enum`），以及 `anyOf` 与两两不相交判别式 `oneOf` 联合工具（如 `gaia_act`、`workspace_*`、`qq_draft`、`story_circle` 等）的新动作分支和分支内可选字段新增；工具增删、必填项增删、旧参数或旧分支移除、非判别重叠 `oneOf`、未闭合对象以及类型/约束变化仍按原契约安全退休交接。
-- 动态提供每轮工具目录的后端（DSH、OpenCode 2、Claude Code、Antigravity、OpenAI）在遇到上述兼容 schema 演进时不再触发 `backend-contract-change`（`tool-schema`）会话退休；`CodexBackend` 因 `thread/resume` 固定保留 `thread/start` 的原生 `dynamicTools` 定义，继续在结构化参数新增时安全交接以安装新参数；`ContextLifecycle.prepare()` 原地升级会话签名时原子同步 `backendContract`。升级无需修改配置或迁移数据库，也不会触发既有模型会话退休。
+- 动态提供每轮工具目录的后端（DSH、OpenCode 2、Claude Code、Antigravity、OpenAI）在遇到上述兼容 schema 演进时不再触发 `backend-contract-change`（`tool-schema`）会话退休；`CodexBackend` 与启动迁移（`ContextLifecycle.upgradeInstructions()`，经统一的 `configuredBackendSession()` 解析各后端 `sessionProtocol` 与兼容性规则）均因 `thread/resume` 固定保留 `thread/start` 的原生 `dynamicTools` 定义，继续在结构化参数新增时安全交接以安装新参数；`ContextLifecycle.prepare()` 原地升级会话签名时原子同步 `backendContract`。升级无需修改配置或迁移数据库，也不会触发既有模型会话退休。
 
 ### 精简新会话开场、每轮增量与稳定层提示（[#660](https://github.com/wangyufengsky/qq-agents/pull/660)、[#661](https://github.com/wangyufengsky/qq-agents/pull/661)）
 
