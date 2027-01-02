@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 连续模式 `@subject` 空闲素材与补充块按会话增量去重
+### 连续模式 `@subject` 空闲素材与补充块按会话增量去重（[#663](https://github.com/wangyufengsky/qq-agents/pull/663)）
 
 - 新增 `projectSubjectMaterials()`（`src/core/subject-materials.mjs`）：连续模式 `@subject` 会话在续轮仅发送实际发生变化的素材分区（`lastLogs` 仅发本会话未展示过的新日志，`openNotes` 与 `reach.targets` 对未变条目做 `{ unchanged: true }` 紧凑投影，`explore` 在配置未变且仅动态余量变化时输出紧凑字段，所有未变分区整块省略并标注 `unchangedOmitted: true`，分区结清变空时显式发送一次空值）；新模型会话与 `sessionMode="fresh"` 保持全量输出，来源污染追踪（`trackMindRecords` / `disclosureTaint`）与 `desktop_role_mail` 可引用来源不变。
 - `ContextLifecycle.prepare()` 与 `subjectDreamOpening()` 同步对连续 `@subject` 会话中已展示的花园礼物、未变化的共同活动与同一认知梦境的 `awakeningSummary` 去重；未成功提交到后端的回合自动回滚全部展示标记。升级无需修改配置或迁移数据库，也不会触发既有模型会话退休。
