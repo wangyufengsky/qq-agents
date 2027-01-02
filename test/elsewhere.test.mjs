@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture, context } from "./helpers.mjs";
 import { interactionEvents } from "../src/core/closeness.mjs";
-import { elsewhereForTurn } from "../src/core/elsewhere.mjs";
+import { elsewhereForTurn, elsewhereLine } from "../src/core/elsewhere.mjs";
 
 test("elsewhere waits for source processing, suppresses repeats and resets for a fresh session", (t) => {
   const { runtime, store } = fixture(t);
@@ -300,4 +300,18 @@ test("recall boundary applies canRead independently to every source", (t) => {
     }),
     null,
   );
+});
+
+test("elsewhereLine separates world hints from the truncation warning", () => {
+  const line = elsewhereLine({
+    items: [
+      {
+        kind: "gaia.heard",
+        continuation: { tool: "memory_read", id: "fixture-heard", offset: 0 },
+      },
+    ],
+    more: {},
+    words: { items: [], more: {}, otherPrivate: 0 },
+  });
+  assert.match(line, /先回查；gaia\.heard/);
 });

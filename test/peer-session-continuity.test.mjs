@@ -75,6 +75,12 @@ for (const scope of ["@subject", "group:20000", "private:30000"]) {
       },
     ];
     for (const change of changes) {
+      const previousPeers = JSON.stringify(
+        identityAnchors(
+          f.runtime.config,
+          f.runtime.config.agents.find((a) => a.id === "agent-0"),
+        ).peers,
+      );
       const next = structuredClone(f.runtime.config);
       change(next);
       await f.runtime.changeConfig(next, f.configStore.revision);
@@ -93,8 +99,9 @@ for (const scope of ["@subject", "group:20000", "private:30000"]) {
       const roster = latest.prompt
         .split("\n")
         .find((line) => line.startsWith("当前同伴配置"));
-      if (roster) assert(roster.includes(expectedPeers));
-      else assert.equal(change, changes[3]);
+      if (expectedPeers !== previousPeers)
+        assert(roster?.includes(expectedPeers));
+      else assert.equal(roster, undefined);
     }
     assert.equal(f.creates(), 1);
   });

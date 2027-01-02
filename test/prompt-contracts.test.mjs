@@ -708,3 +708,40 @@ test("newer unknown-only drafts do not shadow older unsubmitted drafts in prompt
   assert.ok(!prompts[0].includes("hasMore"));
   for (const id of unknownIds) assert.ok(!prompts[0].includes(id));
 });
+
+test("autonomous network instructions keep no-refusal and failed-search guardrails", (t) => {
+  const cfg = config(1);
+  cfg.agents[0].network.autonomous = true;
+  const { runtime, store } = fixture(t, { cfg });
+  const agent = runtime.agent("agent-0");
+  const self = store.bind(agent.id).identity.current();
+  const instructions = stableInstructions(
+    agent,
+    self,
+    false,
+    {},
+    { conversation: "group:20000", toolNames: ["qq_send"] },
+  );
+  assert.match(instructions, /不要以缺少搜索命令为由拒绝/);
+  assert.match(instructions, /不能推断为尚未公布/);
+});
+
+test("peer private chats emit their reply-batch policy once per session", async (t) => {
+  const cfg = config(2);
+  cfg.agents[0].contextPolicy.capacityTokens = 65536;
+  const peerAccount = cfg.connections[1].accountId;
+  cfg.agents[0].allow.users.push(peerAccount);
+  const prompts = [];
+  const { runtime } = fixture(t, {
+    cfg,
+    run: async (p) => {
+      prompts.push(p.prompt);
+      p.saveSession({ id: "peer-private-fixture", backend: "fixture" });
+    },
+  });
+  const scope = `private:${peerAccount}`;
+  await runtime.wake("agent-0", scope);
+  assert.match(prompts[0], /当前聊天策略：同伴私聊/);
+  await runtime.wake("agent-0", scope);
+  assert.doesNotMatch(prompts[1], /当前聊天策略/);
+});
