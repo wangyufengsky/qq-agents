@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { listCreativeIntentions } from "../memory/creative-intentions.mjs";
 import { currentPersonalDraft } from "./project-files.mjs";
 import { CREATIVE_INTENTION, DESKTOP_ROLE_MAIL } from "../tools/names.mjs";
@@ -453,4 +454,266 @@ export function subjectMaterials(runtime, ctx) {
       ? { home: runtime.home.rooms.intents.hint(a.id) }
       : {}),
   };
+}
+
+const digest = (value) =>
+  createHash("sha256")
+    .update(JSON.stringify(value === undefined ? null : value))
+    .digest("hex");
+
+const isEmptyValue = (value) =>
+  value === undefined ||
+  value === null ||
+  (Array.isArray(value) && value.length === 0);
+
+function reachTargetFingerprint(target) {
+  const { interaction: _interaction, ...stable } = target;
+  return digest(stable);
+}
+
+export function subjectMaterialsSnapshot(materials, previous = null) {
+  const logIds = [
+    ...new Set([
+      ...(materials.lastLogs || []).map((l) => l.id),
+      ...(previous?.logIds || []),
+    ]),
+  ].slice(0, 24);
+  const reachTargets = Object.fromEntries(
+    (materials.reach?.targets || []).map((t) => [
+      t.target,
+      reachTargetFingerprint(t),
+    ]),
+  );
+  const openItems = materials.openNotes?.items || [];
+  const currentNoteMap = Object.fromEntries(
+    openItems.map((item) => [item.id, digest(item)]),
+  );
+  const retainedNotes = { ...currentNoteMap };
+  for (const [id, hash] of Object.entries(previous?.openNoteItems || {})) {
+    if (Object.keys(retainedNotes).length >= 32) break;
+    if (!(id in retainedNotes)) retainedNotes[id] = hash;
+  }
+  const explore = materials.explore || {};
+  return {
+    notice: digest(materials.notice),
+    pendingCorrections: digest(materials.pendingCorrections || []),
+    pendingCorrectionsEmpty: isEmptyValue(materials.pendingCorrections),
+    focus: digest(materials.focus ?? null),
+    hasFocus: Boolean(materials.focus),
+    logIds,
+    roleMailNotes: digest(materials.roleMailNotes || []),
+    hasRoleMailNotes: !isEmptyValue(materials.roleMailNotes),
+    recentConversations: digest(materials.recent?.conversations || []),
+    hasRecentConversations: !isEmptyValue(materials.recent?.conversations),
+    diaryTitles: digest(materials.recent?.diaryTitles || []),
+    hasDiaryTitles: !isEmptyValue(materials.recent?.diaryTitles),
+    inbox: digest(materials.inbox || []),
+    hasInbox: !isEmptyValue(materials.inbox),
+    garden: digest(materials.garden ?? null),
+    storyCircle: digest(materials.storyCircle ?? null),
+    home: digest(materials.home ?? null),
+    reachQuota: digest({
+      contactsLeftToday: materials.reach?.contactsLeftToday ?? 0,
+      nextContactAt: materials.reach?.nextContactAt ?? null,
+    }),
+    reachTargetOrder: digest(
+      (materials.reach?.targets || []).map((t) => t.target),
+    ),
+    reachTargets,
+    exploreConfig: digest({
+      platforms: explore.platforms,
+      readsPerTurn: explore.readsPerTurn,
+      webSearch: explore.webSearch,
+      restrictedContext: explore.restrictedContext,
+      fixedPublicReadsOnly: explore.fixedPublicReadsOnly,
+    }),
+    exploreDynamic: digest({
+      appsOpenNow: explore.appsOpenNow,
+      readsLeftToday: explore.readsLeftToday,
+    }),
+    hasOpenNotes: Boolean(materials.openNotes),
+    openNotesMeta: digest(
+      materials.openNotes
+        ? {
+            notice: materials.openNotes.notice,
+            more: materials.openNotes.more ?? 0,
+            protectedNotListed: materials.openNotes.protectedNotListed ?? 0,
+            ids: openItems.map((i) => i.id),
+          }
+        : null,
+    ),
+    openNoteItems: retainedNotes,
+    creativeIntentions: digest(materials.creativeIntentions ?? null),
+    hasCreativeIdeas: !isEmptyValue(materials.creativeIntentions?.ideas),
+    projects: digest(materials.projects ?? null),
+    hasProjects: Boolean(materials.projects),
+    owed: digest(materials.owed ?? null),
+    hasOwed: Boolean(materials.owed),
+    shares: digest(materials.shares || []),
+    hasShares: !isEmptyValue(materials.shares),
+    desktopHome: digest(materials.desktopHome ?? null),
+    desktopInvitation: digest(materials.desktopInvitation ?? null),
+    hasDesktopInvitation: Boolean(materials.desktopInvitation),
+    board: digest(materials.board ?? null),
+    hasBoard: Boolean(materials.board),
+    sharedWorkspaces: digest(materials.sharedWorkspaces || []),
+    hasSharedWorkspaces: !isEmptyValue(materials.sharedWorkspaces),
+  };
+}
+
+export function projectSubjectMaterials(
+  full,
+  { fresh = true, shown = null } = {},
+) {
+  const nextShown = subjectMaterialsSnapshot(full, fresh ? null : shown);
+  if (fresh || !shown) return { materials: full, shown: nextShown };
+
+  const delta = {};
+  let omitted = false;
+
+  if (nextShown.notice !== shown.notice) delta.notice = full.notice;
+  else omitted = true;
+
+  if (nextShown.pendingCorrections !== shown.pendingCorrections) {
+    if (!nextShown.pendingCorrectionsEmpty || !shown.pendingCorrectionsEmpty)
+      delta.pendingCorrections = full.pendingCorrections;
+    else omitted = true;
+  } else omitted = true;
+
+  if (nextShown.focus !== shown.focus) {
+    if (full.focus) delta.focus = full.focus;
+    else if (shown.hasFocus) delta.focus = null;
+  } else if (full.focus) omitted = true;
+
+  const prevLogIds = new Set(shown.logIds || []);
+  const newLogs = (full.lastLogs || []).filter((l) => !prevLogIds.has(l.id));
+  if (newLogs.length) delta.lastLogs = newLogs;
+  if (newLogs.length < (full.lastLogs || []).length) omitted = true;
+
+  if (nextShown.roleMailNotes !== shown.roleMailNotes) {
+    if (full.roleMailNotes?.length) delta.roleMailNotes = full.roleMailNotes;
+    else if (shown.hasRoleMailNotes) delta.roleMailNotes = [];
+  } else if (full.roleMailNotes?.length) omitted = true;
+
+  const recent = {};
+  if (nextShown.recentConversations !== shown.recentConversations) {
+    if (full.recent?.conversations?.length || shown.hasRecentConversations)
+      recent.conversations = full.recent?.conversations || [];
+  } else omitted = true;
+  if (nextShown.diaryTitles !== shown.diaryTitles) {
+    if (full.recent?.diaryTitles?.length || shown.hasDiaryTitles)
+      recent.diaryTitles = full.recent?.diaryTitles || [];
+  } else omitted = true;
+  if (Object.keys(recent).length) delta.recent = recent;
+
+  if (nextShown.inbox !== shown.inbox) {
+    if (full.inbox?.length || shown.hasInbox) delta.inbox = full.inbox || [];
+  } else omitted = true;
+
+  for (const key of ["garden", "storyCircle", "home"]) {
+    if (nextShown[key] !== shown[key]) {
+      if (full[key] !== undefined) delta[key] = full[key];
+    } else if (full[key] !== undefined) omitted = true;
+  }
+
+  const targets = full.reach?.targets || [];
+  const prevTargets = shown.reachTargets || {};
+  const anyTargetChanged =
+    nextShown.reachTargetOrder !== shown.reachTargetOrder ||
+    targets.some(
+      (t) => nextShown.reachTargets[t.target] !== prevTargets[t.target],
+    );
+  if (nextShown.reachQuota !== shown.reachQuota || anyTargetChanged) {
+    delta.reach = {
+      contactsLeftToday: full.reach.contactsLeftToday,
+      ...(full.reach.nextContactAt !== undefined && {
+        nextContactAt: full.reach.nextContactAt,
+      }),
+      targets: targets.map((t) => {
+        if (nextShown.reachTargets[t.target] === prevTargets[t.target]) {
+          omitted = true;
+          return { target: t.target, unchanged: true };
+        }
+        return t;
+      }),
+    };
+  } else omitted = true;
+
+  if (nextShown.exploreConfig !== shown.exploreConfig) {
+    delta.explore = full.explore;
+  } else if (nextShown.exploreDynamic !== shown.exploreDynamic) {
+    omitted = true;
+    delta.explore = {
+      appsOpenNow: full.explore.appsOpenNow,
+      readsLeftToday: full.explore.readsLeftToday,
+      restrictedContext: full.explore.restrictedContext,
+    };
+  } else omitted = true;
+
+  if (!full.openNotes) {
+    if (shown.hasOpenNotes) delta.openNotes = { items: [] };
+  } else {
+    const prevNotes = shown.openNoteItems || {};
+    const allNotesSame =
+      nextShown.openNotesMeta === shown.openNotesMeta &&
+      full.openNotes.items.every((i) => digest(i) === prevNotes[i.id]);
+    if (allNotesSame) {
+      omitted = true;
+    } else {
+      delta.openNotes = {
+        ...full.openNotes,
+        items: full.openNotes.items.map((item) => {
+          if (digest(item) === prevNotes[item.id]) {
+            omitted = true;
+            return {
+              id: item.id,
+              conversation: item.conversation,
+              unchanged: true,
+            };
+          }
+          return item;
+        }),
+      };
+    }
+  }
+
+  if (nextShown.creativeIntentions !== shown.creativeIntentions) {
+    if (full.creativeIntentions?.ideas?.length || shown.hasCreativeIdeas)
+      delta.creativeIntentions = full.creativeIntentions ?? { ideas: [] };
+    else if (full.creativeIntentions) omitted = true;
+  } else if (full.creativeIntentions) omitted = true;
+
+  for (const [key, hasKey, emptyVal] of [
+    ["projects", "hasProjects", { active: [] }],
+    ["owed", "hasOwed", { items: [] }],
+    ["shares", "hasShares", []],
+    ["desktopInvitation", "hasDesktopInvitation", null],
+    ["board", "hasBoard", null],
+    ["sharedWorkspaces", "hasSharedWorkspaces", []],
+  ]) {
+    if (nextShown[key] !== shown[key]) {
+      if (!isEmptyValue(full[key])) delta[key] = full[key];
+      else if (shown[hasKey]) delta[key] = emptyVal;
+      else omitted = true;
+    } else if (full[key] !== undefined) omitted = true;
+  }
+
+  if (nextShown.desktopHome !== shown.desktopHome) {
+    if (full.desktopHome !== undefined) delta.desktopHome = full.desktopHome;
+  } else if (full.desktopHome !== undefined) omitted = true;
+
+  const hasContentKeys = Object.keys(delta).length > 0;
+  if (omitted) {
+    return {
+      materials: {
+        unchangedOmitted: true,
+        ...(!hasContentKeys && {
+          notice: "未列出的空闲素材分区与本会话前文一致，无新增变化。",
+        }),
+        ...delta,
+      },
+      shown: nextShown,
+    };
+  }
+  return { materials: delta, shown: nextShown };
 }

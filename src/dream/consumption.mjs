@@ -1,4 +1,5 @@
 // @ts-check
+import { createHash } from "node:crypto";
 import { CREATIVE_INTENTION } from "../tools/names.mjs";
 import { prepared } from "../core/recall-boundary.mjs";
 import { dreamFictionLabel } from "./story.mjs";
@@ -216,11 +217,28 @@ function awakeningMaterial(runtime, ctx) {
     : null;
 }
 
-/** @param {any} runtime @param {Scope} ctx */
-export function subjectDreamOpening(runtime, ctx) {
+/** @param {any} runtime @param {Scope} ctx @param {{fresh?:boolean}} [options] */
+export function subjectDreamOpening(runtime, ctx, { fresh = false } = {}) {
+  const memory = runtime.memory.bind(ctx.agentId);
+  const shownKey = fresh
+    ? undefined
+    : memory.state("@subject").subjectAwakeningShown;
   const story = storyOpening(runtime, ctx, false);
   const awakening = awakeningMaterial(runtime, ctx);
-  if (!story && !awakening) return null;
+  const keyOf = (/** @type {typeof awakening} */ value) =>
+    value
+      ? createHash("sha256")
+          .update(
+            JSON.stringify({ runId: value.runId, summaries: value.summaries }),
+          )
+          .digest("hex")
+      : null;
+  const initialKey = keyOf(awakening);
+  const visibleAwakening =
+    !fresh && awakening && shownKey === initialKey ? null : awakening;
+  const clearStaleShown =
+    !awakening && Boolean(memory.state("@subject").subjectAwakeningShown);
+  if (!story && !visibleAwakening && !clearStaleShown) return null;
   const render = (
     /** @type {typeof awakening} */ current,
     /** @type {NonNullable<typeof story>["projection"]} */ fictional,
@@ -238,18 +256,32 @@ export function subjectDreamOpening(runtime, ctx) {
     })}`;
   };
   return {
-    line: render(awakening, story?.projection),
+    line: render(visibleAwakening, story?.projection),
     refresh() {
       const current = awakening && awakeningMaterial(runtime, ctx);
       const checked =
         JSON.stringify(current) === JSON.stringify(awakening) ? current : null;
+      const checkedKey = keyOf(checked);
+      const latestShown = fresh
+        ? undefined
+        : memory.state("@subject").subjectAwakeningShown;
+      const deliveredAwakening =
+        !fresh && checked && latestShown === checkedKey ? null : checked;
       const fictional = story?.refresh();
       return {
-        line: render(checked, fictional),
-        cognitionRefs: checked?.cognitionRefs ?? [],
-        citations: checked?.citations,
-        evidenceIds: checked?.evidence.map(([id]) => id) ?? [],
-        commitDream: () => story?.commit(!!fictional),
+        line: render(deliveredAwakening, fictional),
+        cognitionRefs: deliveredAwakening?.cognitionRefs ?? [],
+        citations: deliveredAwakening?.citations,
+        evidenceIds: deliveredAwakening?.evidence.map(([id]) => id) ?? [],
+        commitDream: () => {
+          story?.commit(!!fictional);
+          const state = memory.state("@subject");
+          if (state.subjectAwakeningShown !== checkedKey)
+            memory.setState("@subject", {
+              ...state,
+              subjectAwakeningShown: checkedKey,
+            });
+        },
       };
     },
   };

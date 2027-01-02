@@ -30,6 +30,7 @@ import {
 } from "./memory-recall.mjs";
 import { trackMindRecords } from "./protected-mind.mjs";
 import {
+  projectSubjectMaterials,
   subjectDreamOpening,
   subjectLogDraftText,
   subjectMaterials,
@@ -729,6 +730,9 @@ export class ContextLifecycle {
         "moodShown",
         "peersShown",
         "chatPolicyShown",
+        "subjectMaterialsShown",
+        "subjectGiftsShown",
+        "subjectActivitiesShown",
       ].map((key) => [key, s[key]]),
     );
     ctx.sourceStartSeq =
@@ -932,20 +936,38 @@ export class ContextLifecycle {
         : null;
     const feedback = r.subjectInbox.feedback(ctx, a);
     ctx.persistTaint?.();
-    const materials =
+    const fullMaterials =
       ctx.conversation === SUBJECT ? subjectMaterials(r, ctx) : null;
-    const gifts =
+    const allGifts =
       ctx.conversation === SUBJECT && ctx.allowedTools?.includes("garden_read")
         ? gardenGiftSources(r, a.id)
         : [];
+    const prevGifts = ctx.initialSession ? [] : s.subjectGiftsShown || [];
+    const prevGiftSet = new Set(prevGifts);
+    const gifts = ctx.initialSession
+      ? allGifts
+      : allGifts.filter((g) => !prevGiftSet.has(g.evidenceId));
+    const nextGiftsShown =
+      ctx.conversation === SUBJECT
+        ? [
+            ...new Set([...allGifts.map((g) => g.evidenceId), ...prevGifts]),
+          ].slice(0, 32)
+        : undefined;
+    const projectedSubject = fullMaterials
+      ? projectSubjectMaterials(fullMaterials, {
+          fresh: ctx.initialSession,
+          shown: s.subjectMaterialsShown ?? null,
+        })
+      : null;
+    const materials = projectedSubject?.materials ?? null;
     if (handoff) dropRepeats(handoff, history, materials, schedule);
     if (
-      materials &&
+      fullMaterials &&
       ctx.allowedTools?.includes(DESKTOP_ROLE_MAIL) &&
       r.desktopRoleMailbox.unified(a.id)
     )
       ctx.desktopRoleMailSources = [
-        ...materials.lastLogs
+        ...fullMaterials.lastLogs
           .filter(({ protected: restricted }) => !restricted)
           .map((log) => ({
             kind: "subject-log",
@@ -1002,10 +1024,22 @@ export class ContextLifecycle {
     const corrections = m.corrections
       .forPeople(personIds)
       .filter((entry) => !correctionAllowed || correctionAllowed(entry));
-    const activities = activityForTurn(m, ctx.conversation);
+    const allActivities = activityForTurn(m, ctx.conversation);
+    const nextActivitiesHash =
+      ctx.conversation === SUBJECT
+        ? createHash("sha256")
+            .update(JSON.stringify(allActivities))
+            .digest("hex")
+        : null;
+    const activities =
+      ctx.conversation === SUBJECT &&
+      !ctx.initialSession &&
+      s.subjectActivitiesShown === nextActivitiesHash
+        ? []
+        : allActivities;
     ctx.cognitionOpening =
       ctx.conversation === SUBJECT
-        ? subjectDreamOpening(r, ctx)
+        ? subjectDreamOpening(r, ctx, { fresh: ctx.initialSession })
         : cognitionContext(r, ctx, {
             fresh: ctx.initialSession,
             personIds,
@@ -1142,6 +1176,15 @@ export class ContextLifecycle {
       peersShown: env.peersShown,
       chatPolicyShown: env.chatPolicyShown,
       moodShown: mood.shown,
+      ...(projectedSubject
+        ? { subjectMaterialsShown: projectedSubject.shown }
+        : {}),
+      ...(nextGiftsShown !== undefined
+        ? { subjectGiftsShown: nextGiftsShown }
+        : {}),
+      ...(nextActivitiesHash !== null
+        ? { subjectActivitiesShown: nextActivitiesHash }
+        : {}),
       lifecycle: {
         ...s.lifecycle,
         status: s.lifecycle?.status === "organizing" ? "organizing" : "active",
