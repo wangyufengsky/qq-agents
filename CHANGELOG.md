@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 精简新会话开场、每轮增量与稳定层提示（[#660](https://github.com/wangyufengsky/qq-agents/pull/660)）
+### 精简新会话开场、每轮增量与稳定层提示（[#660](https://github.com/wangyufengsky/qq-agents/pull/660)、[#661](https://github.com/wangyufengsky/qq-agents/pull/661)）
 
 - 移除开场提示中的投递流水与 `最近一次投递` 注入，新会话仅在存在未决（`pending`/`unknown`）投递时提示数量并引导按需用 `qq_delivery_status` 核对；每轮 `本聊天待处理草稿` 仅列出仍包含 `unsubmitted` 或 `pending` 条目的草稿，避免历史 `unknown` 旧账反复占用上下文。
 - 聊天启用 `conversation_read` 时不再每轮注入最多 30 条 `processingPending` 清单；有旧输入缺口时统一提示按 `readGap` 续页。
