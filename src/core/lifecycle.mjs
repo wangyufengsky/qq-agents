@@ -7,9 +7,7 @@ import { activityForTurn } from "../tools/activities.mjs";
 import { recentQqVideoPrompt } from "../multimodal/video-recent.mjs";
 import {
   sessionContract,
-  sessionSignature,
-  acceptsSession,
-  effectiveBackendConfig,
+  configuredBackendSession,
 } from "../backends/session-contract.mjs";
 import { toolSpecs } from "../tools/specs.mjs";
 import {
@@ -545,20 +543,14 @@ export class ContextLifecycle {
       if (contract.legacyHashes.has(s.loadedInstructionsHash))
         s.loadedInstructionsHash = contract.instructionsHash;
       const configured = r.config.backends.find((b) => b.id === a.backendId);
-      const backend = {
-        config: effectiveBackendConfig(roleBackendConfig(a, configured)),
-        sessionProtocol:
-          configured.type === "antigravity"
-            ? "antigravity-tools-v3"
-            : undefined,
-      };
       const tools = toolSpecs(r.toolsFor(a, row.conversation));
-      if (acceptsSession(backend, s.session, tools, s.backendContract)) {
-        s.session = upgradeSessionReference(
-          s.session,
-          sessionSignature(backend, tools),
-        );
-        s.backendContract = sessionContract(backend, tools);
+      const target = configuredBackendSession(
+        roleBackendConfig(a, configured),
+        tools,
+      );
+      if (target.accepts(s.session, s.backendContract)) {
+        s.session = upgradeSessionReference(s.session, target.signature);
+        s.backendContract = sessionContract(target.backend, tools);
       }
       m.setState(row.conversation, s);
     }
@@ -712,7 +704,13 @@ export class ContextLifecycle {
       s = m.state(ctx.conversation);
     }
     if (s.session && signature && s.session.signature !== signature) {
-      s = { ...s, session: upgradeSessionReference(s.session, signature) };
+      s = {
+        ...s,
+        session: upgradeSessionReference(s.session, signature),
+        ...(backend.config && {
+          backendContract: sessionContract(backend, tools),
+        }),
+      };
       m.setState(ctx.conversation, s);
     }
     ctx.selfVersion = self.version;

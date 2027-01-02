@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { canonical } from "../core/canonical-value.mjs";
+import { DESKTOP_SCREEN_VIEW } from "../tools/names.mjs";
 import { DEFAULT_ANTIGRAVITY_PROTOCOL } from "./capabilities.mjs";
 export { canonical } from "../core/canonical-value.mjs";
 
@@ -231,15 +232,145 @@ export function authenticatesSessionContract(backend, session, previous) {
     session.signature === prefix(backend) + "contract-v4:" + digest(previous)
   );
 }
-/** Accept only additive optional object fields: every old call must remain valid.
- * Unknown schema transformations and permission changes still require handoff.
+/** @param {any} schema @returns {string[] | null} */
+function schemaLiterals(schema) {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema))
+    return null;
+  if (Object.hasOwn(schema, "const") && schema.const !== undefined)
+    return [JSON.stringify(canonical(schema.const))];
+  if (Array.isArray(schema.enum) && schema.enum.length > 0)
+    return schema.enum.map((/** @type {unknown} */ v) =>
+      JSON.stringify(canonical(v)),
+    );
+  return null;
+}
+/** @param {any} branch @returns {boolean} */
+function closedBranch(branch) {
+  return (
+    !!branch &&
+    typeof branch === "object" &&
+    !Array.isArray(branch) &&
+    (branch.type !== "object" && !branch.properties
+      ? true
+      : branch.additionalProperties === false)
+  );
+}
+/** @param {any} a @param {any} b @returns {boolean} */
+function disjointBranches(a, b) {
+  if (
+    !a?.properties ||
+    !b?.properties ||
+    !Array.isArray(a.required) ||
+    !Array.isArray(b.required)
+  )
+    return false;
+  const requiredB = new Set(b.required);
+  for (const key of a.required) {
+    if (!requiredB.has(key)) continue;
+    const left = schemaLiterals(a.properties[key]);
+    const right = schemaLiterals(b.properties[key]);
+    if (left && right && left.every((value) => !right.includes(value)))
+      return true;
+  }
+  return false;
+}
+/** @param {any[]} branches @returns {boolean} */
+function pairwiseDisjoint(branches) {
+  for (let i = 0; i < branches.length; i++)
+    for (let j = i + 1; j < branches.length; j++)
+      if (!disjointBranches(branches[i], branches[j])) return false;
+  return true;
+}
+/** Accept only additive schema extensions (optional closed fields, additive
+ * enum values, and new/extended branches in anyOf or pairwise-disjoint oneOf):
+ * every old call must remain valid. Tool set, required-field, type and
+ * constraint changes still require handoff.
  * @param {any} before @param {any} after @returns {boolean} */
 function compatibleSchema(before, after) {
   if (isDeepStrictEqual(before, after)) return true;
   if (
-    before?.type !== "object" ||
-    after?.type !== "object" ||
+    !before ||
+    !after ||
+    typeof before !== "object" ||
+    typeof after !== "object" ||
+    Array.isArray(before) ||
+    Array.isArray(after)
+  )
+    return false;
+  if (Array.isArray(before.anyOf) && Array.isArray(after.anyOf)) {
+    const { anyOf: oldBranches, ...oldRest } = before;
+    const { anyOf: newBranches, ...newRest } = after;
+    return (
+      isDeepStrictEqual(oldRest, newRest) &&
+      newBranches.every(closedBranch) &&
+      oldBranches.every((/** @type {any} */ branch) =>
+        newBranches.some((/** @type {any} */ candidate) =>
+          compatibleSchema(branch, candidate),
+        ),
+      )
+    );
+  }
+  if (
+    Array.isArray(before.oneOf) &&
+    Array.isArray(after.oneOf) &&
+    !before.properties &&
+    !after.properties
+  ) {
+    const { oneOf: oldBranches, ...oldRest } = before;
+    const { oneOf: newBranches, ...newRest } = after;
+    return (
+      isDeepStrictEqual(oldRest, newRest) &&
+      newBranches.every(closedBranch) &&
+      pairwiseDisjoint(newBranches) &&
+      oldBranches.every((/** @type {any} */ branch) =>
+        newBranches.some((/** @type {any} */ candidate) =>
+          compatibleSchema(branch, candidate),
+        ),
+      )
+    );
+  }
+  if (
+    before.type === "array" &&
+    after.type === "array" &&
+    before.items &&
+    after.items
+  ) {
+    const { items: oldItems, ...oldRest } = before;
+    const { items: newItems, ...newRest } = after;
+    if (!isDeepStrictEqual(oldRest, newRest)) return false;
+    if (Array.isArray(oldItems) || Array.isArray(newItems))
+      return (
+        Array.isArray(oldItems) &&
+        Array.isArray(newItems) &&
+        oldItems.length === newItems.length &&
+        oldItems.every((/** @type {any} */ item, /** @type {number} */ i) =>
+          compatibleSchema(item, newItems[i]),
+        )
+      );
+    return compatibleSchema(oldItems, newItems);
+  }
+  if (
+    !before.properties &&
+    !after.properties &&
+    (Array.isArray(before.enum) || Object.hasOwn(before, "const")) &&
+    Array.isArray(after.enum)
+  ) {
+    const oldValues = schemaLiterals(before);
+    const newValues = schemaLiterals(after);
+    const { enum: _oe, const: _oc, ...oldRest } = before;
+    const { enum: _ne, const: _nc, ...newRest } = after;
+    return (
+      !!oldValues &&
+      !!newValues &&
+      isDeepStrictEqual(oldRest, newRest) &&
+      oldValues.every((value) => newValues.includes(value))
+    );
+  }
+  if (
+    before.type !== "object" ||
+    after.type !== "object" ||
     before.additionalProperties !== false ||
+    after.additionalProperties !== false ||
     !before.properties ||
     !after.properties
   )
@@ -252,6 +383,10 @@ function compatibleSchema(before, after) {
       ([key, value]) =>
         Object.hasOwn(newProperties, key) &&
         compatibleSchema(value, newProperties[key]),
+    ) &&
+    Object.entries(newProperties).every(
+      ([key, value]) =>
+        Object.hasOwn(oldProperties, key) || closedBranch(value),
     )
   );
 }
@@ -277,6 +412,47 @@ export function acceptsSession(backend, session, tools, previous) {
             compatibleSchema(tool.inputSchema, next.tools[index].inputSchema),
         )))
   );
+}
+/** Resolve the static session protocol and compatibility check for a configured
+ * backend without instantiating its transport or child processes.
+ * @param {BackendConfig} config @param {ToolSpec[]} tools */
+export function configuredBackendSession(config, tools) {
+  const effective = effectiveBackendConfig(config);
+  const hasScreen =
+    effective.type === "codex" &&
+    tools.some(({ name }) => name === DESKTOP_SCREEN_VIEW);
+  const sessionProtocol =
+    effective.type === "antigravity"
+      ? (effective.cliProtocol ?? DEFAULT_ANTIGRAVITY_PROTOCOL) === "acp"
+        ? "antigravity-acp-v1"
+        : "antigravity-tools-v3"
+      : effective.type === "dsh" && effective.dshMode === "cli"
+        ? "dsh-acp-v1"
+        : effective.type === "opencode2" || effective.type === "claude"
+          ? "managed-acp-v1"
+          : hasScreen
+            ? "desktop-visual-v1"
+            : undefined;
+  const backend = { config: effective, sessionProtocol };
+  const signature = sessionSignature(backend, tools);
+  return {
+    backend,
+    signature,
+    accepts: (
+      /** @type {StoredSession | null | undefined} */ session,
+      /** @type {SessionContract | undefined} */ previous,
+    ) =>
+      hasScreen
+        ? session?.backend === "codex" && session.signature === signature
+        : acceptsSession(
+            backend,
+            session,
+            tools,
+            // Codex thread/resume keeps thread/start dynamicTools, so startup
+            // migration must not rewrite a structural schema diff in place.
+            effective.type === "codex" ? undefined : previous,
+          ),
+  };
 }
 /** @param {StoredSession | null | undefined} session @param {string} backend @param {string} signature */
 export function assertSession(session, backend, signature) {

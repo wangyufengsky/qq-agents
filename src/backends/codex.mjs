@@ -426,8 +426,10 @@ export class CodexBackend {
       );
     return sessionSignature(this, tools);
   }
-  /** @param {StoredSession | null | undefined} session @param {import("./session-contract.mjs").ToolSpec[]} tools @param {import("./session-contract.mjs").SessionContract} [previous] */
-  acceptsSession(session, tools, previous) {
+  /** @param {StoredSession | null | undefined} session @param {import("./session-contract.mjs").ToolSpec[]} tools @param {import("./session-contract.mjs").SessionContract} [_previous] */
+  acceptsSession(session, tools, _previous) {
+    // Codex thread/resume keeps the dynamicTools registered at thread/start,
+    // so structural schema additions must hand off to install the new schema.
     if (hasDesktopScreen(tools))
       return (
         session?.backend === "codex" &&
