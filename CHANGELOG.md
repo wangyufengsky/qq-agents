@@ -6,7 +6,7 @@
 
 ## 未发布
 
-### 补齐 Gaia、小窝、梦境、共享工作区与多模态子系统文档入口
+### 补齐 Gaia、小窝、梦境、共享工作区与多模态子系统文档入口（[#665](https://github.com/wangyufengsky/qq-agents/pull/665)）
 
 - 在 `AGENTS.md` 的「项目入口与模块」与「按任务找入口」表中补齐 `src/gaia/`、`src/home/`（含 `desktop/home/`）、`src/dream/`、`src/workspace/` 与 `src/multimodal/` 五大子系统及对应设计/操作指南链接。
 - 同步更新 `docs/ARCHITECTURE.md` 中的 `backendId` 支持列表（补充 OpenCode 2 / Claude Code ACP 与 Antigravity CLI），并增补梦境长期认知、共享工作区与多模态边界小节。
