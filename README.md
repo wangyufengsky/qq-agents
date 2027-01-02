@@ -115,7 +115,7 @@ npm start
 | 配置角色的访问范围         | [配置与默认值](docs/CONFIGURATION.md) · [共享工作区](docs/SHARED-WORKSPACE.md) · [联网策略](docs/CHAT-NETWORK-POLICY.md) · [GitHub 只读访问](docs/GITHUB-READ.md) · [受保护工作](docs/PROTECTED-WORK.md)                                                |
 | 验证个人项目独立工作       | [项目工作验收与当前支持状态](docs/PROJECT-WORK-ACCEPTANCE.md)                                                                                                                                                                                           |
 | 了解实现或参与开发         | [架构](docs/ARCHITECTURE.md) · [功能矩阵](docs/FEATURE-MATRIX.md) · [扩展后端、工具与外部 MCP](docs/EXTENDING.md) · [贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)                                                                               |
-| 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                                                                                                                                            |
+| 查某个版本或专项功能       | [更新日志](CHANGELOG.md) · [历史更新（0.6–0.7）](docs/history/CHANGELOG-0.6-0.7.md) · [历史更新（0.2–0.5）](docs/history/CHANGELOG-0.2-0.5.md) · [全部文档](docs/) · [历史验收记录](docs/history/)                                                      |
 
 花园、客厅与管理员房间（桌面小窝）共用空间和会话的后续设计、迁移边界及验收场景，见[统一空间与角色世界会话](docs/plans/gaia-world-sessions.md)。
 
