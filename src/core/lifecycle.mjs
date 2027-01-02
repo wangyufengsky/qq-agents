@@ -712,7 +712,13 @@ export class ContextLifecycle {
       s = m.state(ctx.conversation);
     }
     if (s.session && signature && s.session.signature !== signature) {
-      s = { ...s, session: upgradeSessionReference(s.session, signature) };
+      s = {
+        ...s,
+        session: upgradeSessionReference(s.session, signature),
+        ...(backend.config && {
+          backendContract: sessionContract(backend, tools),
+        }),
+      };
       m.setState(ctx.conversation, s);
     }
     ctx.selfVersion = self.version;

@@ -150,7 +150,7 @@ export async function runRetentionCase(
     const b = {
       config: c,
       sessionSignature: (tools) => sessionSignature(b, tools),
-      acceptsSession: (s, t) => acceptsSession(b, s, t),
+      acceptsSession: (s, t, p) => acceptsSession(b, s, t, p),
       close: async () => {},
       cancel: async () => {},
       run: async (p) => {
